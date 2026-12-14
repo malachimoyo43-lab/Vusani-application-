@@ -5,6 +5,22 @@ const config: CapacitorConfig = {
   appName: 'Vusani',
   webDir: 'dist',
   backgroundColor: '#0F5F2F',
+  server: {
+    androidScheme: 'https',
+    cleartext: true,
+    allowNavigation: ['*'],
+  },
+  android: {
+    allowMixedContent: true,
+  },
+  plugins: {
+    SplashScreen: {
+      launchShowDuration: 3000,
+      launchAutoHide: true,
+      backgroundColor: '#0F5F2F',
+      showSpinner: false,
+    },
+  },
 };
 
 export default config;
