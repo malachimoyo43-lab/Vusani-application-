@@ -1,9 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Calculator, Download, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { apiFetch } from '../../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportInvoicePDF, exportTextPDF } from '../../lib/export.ts';
 import { useOnlineStatus } from '../../hooks/usePWA.tsx';
+import {
+  awardLocalXp,
+  enqueueSync,
+  flushSyncQueue,
+  getLocalFinanceData,
+  getSyncQueue,
+  saveLocalFinanceData,
+} from '../../lib/offlineStore.ts';
 
 interface TxRecord {
   id: number;
@@ -38,9 +46,6 @@ interface InvoiceRecord {
   dueDate: string;
 }
 
-const FINANCE_CACHE_KEY = 'vusani_finance_cache_v1';
-const FINANCE_QUEUE_KEY = 'vusani_finance_offline_queue_v1';
-
 function parseQuickSalePrompt(input: string): { qty: number; item: string; total: number } {
   const clean = input.trim();
   const amountMatch = clean.match(/\$?\s*(\d+(?:\.\d+)?)\s*$/);
@@ -55,10 +60,11 @@ export const FinanceTool: React.FC = () => {
   const { activeBusiness, notify, refreshWorkspace } = useAuth();
   const isOnline = useOnlineStatus();
 
-  const [transactions, setTransactions] = useState<TxRecord[]>([]);
-  const [budgets, setBudgets] = useState<BudgetRecord[]>([]);
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
-  const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const initialFin = getLocalFinanceData();
+  const [transactions, setTransactions] = useState<TxRecord[]>(initialFin.transactions);
+  const [budgets, setBudgets] = useState<BudgetRecord[]>(initialFin.budgets);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialFin.invoices);
+  const [offlineQueueCount, setOfflineQueueCount] = useState(() => getSyncQueue().length);
   const [subTab, setSubTab] = useState<'ledger' | 'budgets' | 'invoices' | 'calculator'>('ledger');
 
   const [txForm, setTxForm] = useState({
@@ -103,19 +109,9 @@ export const FinanceTool: React.FC = () => {
     zigRate: '27',
   });
 
-  const getQueue = (): any[] => {
-    try {
-      const raw = localStorage.getItem(FINANCE_QUEUE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  };
-
   const loadFinance = useCallback(async () => {
-    const queued = getQueue();
-    setOfflineQueueCount(queued.length);
+    setOfflineQueueCount(getSyncQueue().length);
+    const local = getLocalFinanceData();
     try {
       const data = await apiFetch<{
         transactions: TxRecord[];
@@ -125,54 +121,37 @@ export const FinanceTool: React.FC = () => {
       const apiTx = Array.isArray(data?.transactions) ? data.transactions : [];
       const apiBudgets = Array.isArray(data?.budgets) ? data.budgets : [];
       const apiInvoices = Array.isArray(data?.invoices) ? data.invoices : [];
-      setTransactions([...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })), ...apiTx]);
-      setBudgets(apiBudgets);
-      setInvoices(apiInvoices);
-      try {
-        localStorage.setItem(
-          FINANCE_CACHE_KEY,
-          JSON.stringify({ transactions: apiTx, budgets: apiBudgets, invoices: apiInvoices })
-        );
-      } catch {
-        // ignore quota errors
-      }
+      const pendingTxs = (local.transactions || []).filter((t: TxRecord) => t.id < 0 || t.offlinePending);
+      const pendingBudgets = (local.budgets || []).filter((b: BudgetRecord) => b.id < 0);
+      const pendingInvoices = (local.invoices || []).filter((inv: InvoiceRecord) => inv.id < 0);
+      const mergedTx = [...pendingTxs, ...apiTx];
+      const mergedBudgets = [...pendingBudgets, ...apiBudgets];
+      const mergedInvoices = [...pendingInvoices, ...apiInvoices];
+      setTransactions(mergedTx);
+      setBudgets(mergedBudgets);
+      setInvoices(mergedInvoices);
+      saveLocalFinanceData({
+        transactions: mergedTx,
+        budgets: mergedBudgets,
+        invoices: mergedInvoices,
+      });
     } catch (err: any) {
-      try {
-        const cachedRaw = localStorage.getItem(FINANCE_CACHE_KEY);
-        if (cachedRaw) {
-          const cached = JSON.parse(cachedRaw);
-          setTransactions([
-            ...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })),
-            ...(Array.isArray(cached?.transactions) ? cached.transactions : []),
-          ]);
-          setBudgets(Array.isArray(cached?.budgets) ? cached.budgets : []);
-          setInvoices(Array.isArray(cached?.invoices) ? cached.invoices : []);
-          notify('Works Without Data: loaded offline financial records.', 'info');
-          return;
-        }
-      } catch {
-        // ignore cache error
+      setTransactions(local.transactions);
+      setBudgets(local.budgets);
+      setInvoices(local.invoices);
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load financial records.', 'error');
       }
-      notify(err.message || 'Could not load financial records.', 'error');
     }
   }, [notify]);
 
   const syncOfflineQueue = useCallback(async () => {
-    const queue = getQueue();
-    if (!queue.length || !navigator.onLine) return;
-    try {
-      for (const item of queue) {
-        await apiFetch('/api/finance/transactions', {
-          method: 'POST',
-          body: JSON.stringify(item),
-        });
-      }
-      localStorage.removeItem(FINANCE_QUEUE_KEY);
-      setOfflineQueueCount(0);
+    if (!navigator.onLine) return;
+    const synced = await flushSyncQueue();
+    setOfflineQueueCount(getSyncQueue().length);
+    if (synced > 0) {
       await Promise.all([loadFinance(), refreshWorkspace()]);
-      notify(`Synced ${queue.length} offline financial record(s) to cloud.`, 'success');
-    } catch {
-      // retry next online event
+      notify(`Synced ${synced} offline record(s) to cloud.`, 'success');
     }
   }, [loadFinance, notify, refreshWorkspace]);
 
@@ -205,6 +184,23 @@ export const FinanceTool: React.FC = () => {
     .filter((t) => t?.type === 'expense')
     .reduce((s, t) => s + Number(t.amount || 0), 0);
 
+  const saveTxLocally = (payload: any) => {
+    const localRecord: TxRecord = {
+      ...payload,
+      id: -Date.now(),
+      offlinePending: true,
+    };
+    const next = [localRecord, ...safeTransactions];
+    setTransactions(next);
+    saveLocalFinanceData({ transactions: next });
+    const q = enqueueSync('POST', '/api/finance/transactions', payload);
+    setOfflineQueueCount(q.length);
+    awardLocalXp(40);
+    setTxForm({ ...txForm, amount: '', description: '', receiptRef: '' });
+    refreshWorkspace();
+    notify('Saved locally (+40 XP) — will sync when online.', 'info');
+  };
+
   const handleAddTx = async (e: React.FormEvent) => {
     e.preventDefault();
     const payload = {
@@ -214,12 +210,7 @@ export const FinanceTool: React.FC = () => {
     };
 
     if (!navigator.onLine) {
-      const nextQueue = [...getQueue(), payload];
-      localStorage.setItem(FINANCE_QUEUE_KEY, JSON.stringify(nextQueue));
-      setOfflineQueueCount(nextQueue.length);
-      setTransactions((prev) => [{ ...payload, id: -Date.now(), offlinePending: true } as TxRecord, ...prev]);
-      setTxForm({ ...txForm, amount: '', description: '', receiptRef: '' });
-      notify('Saved offline ("Works Without Data"). Will auto-sync when back online.', 'info');
+      saveTxLocally(payload);
       return;
     }
 
@@ -232,60 +223,115 @@ export const FinanceTool: React.FC = () => {
       await Promise.all([loadFinance(), refreshWorkspace()]);
       notify('Financial record saved (+40 XP).', 'success');
     } catch (err: any) {
-      const nextQueue = [...getQueue(), payload];
-      localStorage.setItem(FINANCE_QUEUE_KEY, JSON.stringify(nextQueue));
-      setOfflineQueueCount(nextQueue.length);
-      setTransactions((prev) => [{ ...payload, id: -Date.now(), offlinePending: true } as TxRecord, ...prev]);
-      notify(err.message ? `${err.message} — queued offline.` : 'Queued offline for sync.', 'info');
+      if (isBackendUnavailableError(err)) {
+        saveTxLocally(payload);
+      } else {
+        notify(err.message || 'Could not save transaction.', 'error');
+      }
     }
   };
 
   const handleDeleteTx = async (id: number) => {
+    const next = safeTransactions.filter((t) => t.id !== id);
+    setTransactions(next);
+    saveLocalFinanceData({ transactions: next });
     if (id < 0) return;
-    await apiFetch(`/api/finance/transactions/${id}`, { method: 'DELETE' });
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+    try {
+      await apiFetch(`/api/finance/transactions/${id}`, { method: 'DELETE' });
+    } catch (err: any) {
+      if (isBackendUnavailableError(err)) {
+        const q = enqueueSync('DELETE', `/api/finance/transactions/${id}`);
+        setOfflineQueueCount(q.length);
+      }
+    }
   };
 
   const handleAddBudget = async (e: React.FormEvent) => {
     e.preventDefault();
+    const payload = {
+      ...budgetForm,
+      limitAmount: Number(budgetForm.limitAmount),
+      businessId: activeBusiness?.id,
+    };
     try {
       await apiFetch('/api/finance/budgets', {
         method: 'POST',
-        body: JSON.stringify({ ...budgetForm, businessId: activeBusiness?.id }),
+        body: JSON.stringify(payload),
       });
       setBudgetForm({ ...budgetForm, limitAmount: '' });
       await loadFinance();
       notify('Budget target saved.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to save budget.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localBudget: BudgetRecord = {
+          id: -Date.now(),
+          category: payload.category,
+          limitAmount: Number(payload.limitAmount || 0),
+          period: payload.period,
+          currency: payload.currency,
+        };
+        const next = [localBudget, ...(budgets ?? [])];
+        setBudgets(next);
+        saveLocalFinanceData({ budgets: next });
+        const q = enqueueSync('POST', '/api/finance/budgets', payload);
+        setOfflineQueueCount(q.length);
+        setBudgetForm({ ...budgetForm, limitAmount: '' });
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to save budget.', 'error');
+      }
     }
   };
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    const items = [
+      {
+        description: invForm.itemDesc,
+        quantity: Number(invForm.quantity),
+        unitPrice: Number(invForm.unitPrice),
+      },
+    ];
+    const payload = {
+      clientName: invForm.clientName,
+      clientEmail: invForm.clientEmail,
+      dueDate: invForm.dueDate,
+      currency: invForm.currency,
+      businessId: activeBusiness?.id,
+      items,
+    };
     try {
       await apiFetch('/api/finance/invoices', {
         method: 'POST',
-        body: JSON.stringify({
-          clientName: invForm.clientName,
-          clientEmail: invForm.clientEmail,
-          dueDate: invForm.dueDate,
-          currency: invForm.currency,
-          businessId: activeBusiness?.id,
-          items: [
-            {
-              description: invForm.itemDesc,
-              quantity: Number(invForm.quantity),
-              unitPrice: Number(invForm.unitPrice),
-            },
-          ],
-        }),
+        body: JSON.stringify(payload),
       });
       setInvForm({ ...invForm, clientName: '', clientEmail: '' });
       await loadFinance();
       notify('ZIMRA-ready invoice created.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to create invoice.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const totalAmount = items.reduce((s, it) => s + it.quantity * it.unitPrice, 0);
+        const localInv: InvoiceRecord = {
+          id: -Date.now(),
+          invoiceNumber: `INV-${Date.now().toString().slice(-6)}`,
+          clientName: invForm.clientName,
+          clientEmail: invForm.clientEmail,
+          items,
+          totalAmount,
+          currency: invForm.currency,
+          status: 'unpaid',
+          dueDate: invForm.dueDate,
+        };
+        const next = [localInv, ...(invoices ?? [])];
+        setInvoices(next);
+        saveLocalFinanceData({ invoices: next });
+        const q = enqueueSync('POST', '/api/finance/invoices', payload);
+        setOfflineQueueCount(q.length);
+        setInvForm({ ...invForm, clientName: '', clientEmail: '' });
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to create invoice.', 'error');
+      }
     }
   };
 
@@ -293,18 +339,19 @@ export const FinanceTool: React.FC = () => {
     e.preventDefault();
     const parsed = parseQuickSalePrompt(quickSaleText);
     const unitPrice = Number((parsed.total / parsed.qty).toFixed(2));
+    const payload = {
+      clientName: quickClient || 'Walk-in Cash Customer',
+      clientEmail: '',
+      dueDate: new Date().toISOString().slice(0, 10),
+      currency: 'USD',
+      businessId: activeBusiness?.id,
+      items: [{ description: `${parsed.item} (ZIMRA Receipt)`, quantity: parsed.qty, unitPrice }],
+    };
     setQuickBusy(true);
     try {
       const res = await apiFetch<{ invoice: InvoiceRecord }>('/api/finance/invoices', {
         method: 'POST',
-        body: JSON.stringify({
-          clientName: quickClient || 'Walk-in Cash Customer',
-          clientEmail: '',
-          dueDate: new Date().toISOString().slice(0, 10),
-          currency: 'USD',
-          businessId: activeBusiness?.id,
-          items: [{ description: `${parsed.item} (ZIMRA Receipt)`, quantity: parsed.qty, unitPrice }],
-        }),
+        body: JSON.stringify(payload),
       });
       await loadFinance();
       exportInvoicePDF({
@@ -312,18 +359,28 @@ export const FinanceTool: React.FC = () => {
         businessName: `${activeBusiness?.name || 'Vusani SME'} · ZIMRA Ready`,
       });
       notify(`ZIMRA PDF Invoice ${res.invoice.invoiceNumber} created & downloaded!`, 'success');
-    } catch (err: any) {
-      exportInvoicePDF({
+    } catch {
+      const localInv: InvoiceRecord = {
+        id: -Date.now(),
         invoiceNumber: `INV-${Date.now().toString().slice(-6)}`,
-        businessName: `${activeBusiness?.name || 'Vusani SME'} · ZIMRA Ready`,
-        clientName: quickClient || 'Walk-in Cash Customer',
+        clientName: payload.clientName,
+        clientEmail: '',
         currency: 'USD',
-        dueDate: new Date().toISOString().slice(0, 10),
+        dueDate: payload.dueDate,
         status: 'paid',
-        items: [{ description: `${parsed.item} (ZIMRA Receipt)`, quantity: parsed.qty, unitPrice }],
+        items: payload.items,
         totalAmount: parsed.total,
+      };
+      const next = [localInv, ...(invoices ?? [])];
+      setInvoices(next);
+      saveLocalFinanceData({ invoices: next });
+      const q = enqueueSync('POST', '/api/finance/invoices', payload);
+      setOfflineQueueCount(q.length);
+      exportInvoicePDF({
+        ...localInv,
+        businessName: `${activeBusiness?.name || 'Vusani SME'} · ZIMRA Ready`,
       });
-      notify(err.message ? 'Generated instant offline PDF invoice.' : 'Instant PDF invoice downloaded.', 'info');
+      notify('Instant offline PDF invoice downloaded & saved locally.', 'info');
     } finally {
       setQuickBusy(false);
     }

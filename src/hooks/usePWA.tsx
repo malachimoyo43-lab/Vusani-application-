@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, WifiOff } from 'lucide-react';
+import { getOfflineMode, subscribeOfflineMode } from '../lib/api.ts';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -127,12 +128,19 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
+  const [backendOffline, setBackendOffline] = useState<boolean>(() => getOfflineMode());
+
+  useEffect(() => {
+    setBackendOffline(getOfflineMode());
+    return subscribeOfflineMode(setBackendOffline);
+  }, []);
+
+  if (isOnline && !backendOffline) return null;
 
   return (
-    <div className="fixed bottom-28 md:bottom-4 left-4 z-40 pointer-events-none flex items-center gap-2 rounded-lg bg-[#092A1A] text-[#B7F36B] border border-[#B7F36B]/30 px-3.5 py-2 text-xs font-medium shadow-lg">
-      <WifiOff className="w-3.5 h-3.5" />
-      <span>Works Without Data — Offline Finance &amp; Plans Sync Ready</span>
+    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-1.5 rounded-full bg-neutral-200/95 dark:bg-neutral-800/95 text-neutral-700 dark:text-neutral-200 border border-black/10 dark:border-white/10 px-3 py-1 text-[11px] font-medium shadow-sm backdrop-blur-md">
+      <WifiOff className="w-3 h-3 opacity-75" />
+      <span>Offline mode - saved locally</span>
     </div>
   );
 };

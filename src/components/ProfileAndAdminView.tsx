@@ -13,7 +13,14 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
+import {
+  awardLocalXp,
+  enqueueSync,
+  getLocalLeaderboard,
+  getLocalWorkspace,
+  saveLocalWorkspace,
+} from '../lib/offlineStore.ts';
 
 export const ProfileAndAdminView: React.FC<{
   onOpenPayments: () => void;
@@ -32,12 +39,20 @@ export const ProfileAndAdminView: React.FC<{
   } = useAuth();
 
   const [tab, setTab] = useState<'profile' | 'businesses' | 'rewards' | 'admin'>('profile');
-  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [leaderboard, setLeaderboard] = useState<any[]>(() => getLocalLeaderboard());
   const [referralSummary, setReferralSummary] = useState<{
     referralCode: string;
     friendsJoined: number;
     proWeeksEarned: number;
-  } | null>(null);
+  } | null>(() =>
+    profile
+      ? {
+          referralCode: profile.referralCode || 'VUS-INVITE',
+          friendsJoined: 0,
+          proWeeksEarned: profile.referralProWeeksGranted ?? 0,
+        }
+      : null
+  );
   const [adminData, setAdminData] = useState<any>(null);
 
   const [upgradeForm, setUpgradeForm] = useState({
@@ -102,16 +117,27 @@ export const ProfileAndAdminView: React.FC<{
         apiFetch<{ leaderboard: any[] }>('/api/gamification/leaderboard'),
         apiFetch<{ referralCode: string; friendsJoined: number; proWeeksEarned: number }>('/api/referrals/summary'),
       ]);
-      setLeaderboard(Array.isArray(lb?.leaderboard) ? lb.leaderboard : []);
-      setReferralSummary(ref || null);
+      setLeaderboard(Array.isArray(lb?.leaderboard) && lb.leaderboard.length > 0 ? lb.leaderboard : getLocalLeaderboard());
+      setReferralSummary(
+        ref || {
+          referralCode: profile?.referralCode || 'VUS-INVITE',
+          friendsJoined: 0,
+          proWeeksEarned: profile?.referralProWeeksGranted ?? 0,
+        }
+      );
       if (profile?.role === 'admin') {
         const adm = await apiFetch<any>('/api/admin/overview');
         setAdminData(adm || null);
       }
     } catch {
-      // ignore if non-admin
+      setLeaderboard(getLocalLeaderboard());
+      setReferralSummary({
+        referralCode: profile?.referralCode || 'VUS-INVITE',
+        friendsJoined: 0,
+        proWeeksEarned: profile?.referralProWeeksGranted ?? 0,
+      });
     }
-  }, [profile?.role]);
+  }, [profile?.role, profile?.referralCode, profile?.referralProWeeksGranted]);
 
   useEffect(() => {
     loadExtras();
@@ -127,7 +153,17 @@ export const ProfileAndAdminView: React.FC<{
       await refreshWorkspace();
       notify('Profile updated.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not update profile.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const ws = getLocalWorkspace();
+        if (ws.user) {
+          saveLocalWorkspace({ ...ws, user: { ...ws.user, ...profForm } });
+        }
+        enqueueSync('PATCH', '/api/me', profForm);
+        await refreshWorkspace();
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not update profile.', 'error');
+      }
     }
   };
 
@@ -156,59 +192,113 @@ export const ProfileAndAdminView: React.FC<{
       setActiveBusinessId(res.business.id);
       notify('Business profile created (+75 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not create business.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const ws = getLocalWorkspace();
+        const localBiz = {
+          id: -Date.now(),
+          ...bizForm,
+        };
+        saveLocalWorkspace({
+          ...ws,
+          businesses: [localBiz, ...(ws.businesses || [])],
+        });
+        awardLocalXp(75);
+        enqueueSync('POST', '/api/businesses', bizForm);
+        setBizForm({ ...bizForm, name: '', industry: '', description: '', targetMarket: '' });
+        await refreshWorkspace();
+        setActiveBusinessId(localBiz.id);
+        notify('Saved locally (+75 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not create business.', 'error');
+      }
     }
   };
 
   const handleDeleteBusiness = async (id: number) => {
-    await apiFetch(`/api/businesses/${id}`, { method: 'DELETE' });
-    await refreshWorkspace();
-    notify('Business workspace removed.', 'info');
+    const ws = getLocalWorkspace();
+    saveLocalWorkspace({
+      ...ws,
+      businesses: (ws.businesses || []).filter((b: any) => b.id !== id),
+    });
+    if (id < 0) {
+      await refreshWorkspace();
+      notify('Business workspace removed.', 'info');
+      return;
+    }
+    try {
+      await apiFetch(`/api/businesses/${id}`, { method: 'DELETE' });
+      await refreshWorkspace();
+      notify('Business workspace removed.', 'info');
+    } catch (err: any) {
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('DELETE', `/api/businesses/${id}`);
+        await refreshWorkspace();
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not delete business.', 'error');
+      }
+    }
   };
 
   const handleAdminUpdateUser = async (userId: number, patch: any) => {
-    await apiFetch(`/api/admin/users/${userId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    await loadExtras();
-    notify('User permissions updated.', 'success');
+    try {
+      await apiFetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      await loadExtras();
+      notify('User permissions updated.', 'success');
+    } catch (err: any) {
+      notify(err.message || 'Could not update user.', 'error');
+    }
   };
 
   const handleAdminModerateListing = async (listingId: number, moderationStatus: string) => {
-    await apiFetch(`/api/admin/listings/${listingId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ moderationStatus }),
-    });
-    await loadExtras();
-    notify(`Listing marked ${moderationStatus}.`, 'info');
+    try {
+      await apiFetch(`/api/admin/listings/${listingId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ moderationStatus }),
+      });
+      await loadExtras();
+      notify(`Listing marked ${moderationStatus}.`, 'info');
+    } catch (err: any) {
+      notify(err.message || 'Could not moderate listing.', 'error');
+    }
   };
 
   const handleAdminSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiFetch('/api/admin/settings/subscriptions', {
-      method: 'PUT',
-      body: JSON.stringify({
-        value: {
-          free: { name: 'Free', priceUsd: 0, aiLimit: Number(subPricing.freeAiLimit), maxBusinesses: 1 },
-          professional: { name: 'Professional', priceUsd: Number(subPricing.proPrice), aiLimit: Number(subPricing.proAiLimit), maxBusinesses: 3 },
-          business: { name: 'Business', priceUsd: Number(subPricing.bizPrice), aiLimit: Number(subPricing.bizAiLimit), maxBusinesses: 15 },
-        },
-      }),
-    });
-    await refreshWorkspace();
-    notify('Subscription pricing & AI limits updated globally.', 'success');
+    try {
+      await apiFetch('/api/admin/settings/subscriptions', {
+        method: 'PUT',
+        body: JSON.stringify({
+          value: {
+            free: { name: 'Free', priceUsd: 0, aiLimit: Number(subPricing.freeAiLimit), maxBusinesses: 1 },
+            professional: { name: 'Professional', priceUsd: Number(subPricing.proPrice), aiLimit: Number(subPricing.proAiLimit), maxBusinesses: 3 },
+            business: { name: 'Business', priceUsd: Number(subPricing.bizPrice), aiLimit: Number(subPricing.bizAiLimit), maxBusinesses: 15 },
+          },
+        }),
+      });
+      await refreshWorkspace();
+      notify('Subscription pricing & AI limits updated globally.', 'success');
+    } catch (err: any) {
+      notify(err.message || 'Could not save pricing.', 'error');
+    }
   };
 
   const handleAdminAddCourse = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiFetch('/api/admin/courses', {
-      method: 'POST',
-      body: JSON.stringify(newCourse),
-    });
-    setNewCourse({ ...newCourse, title: '', description: '' });
-    await loadExtras();
-    notify('New Academy course published.', 'success');
+    try {
+      await apiFetch('/api/admin/courses', {
+        method: 'POST',
+        body: JSON.stringify(newCourse),
+      });
+      setNewCourse({ ...newCourse, title: '', description: '' });
+      await loadExtras();
+      notify('New Academy course published.', 'success');
+    } catch (err: any) {
+      notify(err.message || 'Could not publish course.', 'error');
+    }
   };
 
   const subLimits = settings?.subscriptions || {};

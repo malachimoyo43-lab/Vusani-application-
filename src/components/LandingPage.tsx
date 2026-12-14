@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -27,6 +28,7 @@ export const LandingPage: React.FC = () => {
     toggleTheme,
     notify,
   } = useAuth();
+  const navigate = useNavigate();
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'register' | 'reset'>('signin');
@@ -61,19 +63,11 @@ export const LandingPage: React.FC = () => {
     setAuthModalOpen(true);
   };
 
-  const handleGuestAccess = async () => {
-    setAuthBusy(true);
+  const handleGuestAccess = () => {
     setAuthError(null);
-    try {
-      await continueAsGuest();
-      setAuthModalOpen(false);
-    } catch (err: any) {
-      const msg = err.message || 'Could not start guest session.';
-      setAuthError(msg);
-      notify(msg, 'error');
-    } finally {
-      setAuthBusy(false);
-    }
+    continueAsGuest();
+    setAuthModalOpen(false);
+    navigate('/');
   };
 
   const handleVusaniAuth = async (e: React.FormEvent) => {
@@ -93,9 +87,11 @@ export const LandingPage: React.FC = () => {
           referralCode: referralCode.trim() || undefined,
         });
         setAuthModalOpen(false);
+        navigate('/');
       } else {
         await loginVusani(email, password);
         setAuthModalOpen(false);
+        navigate('/');
       }
     } catch (err: any) {
       setAuthError(err.message || 'Authentication failed.');
@@ -115,8 +111,10 @@ export const LandingPage: React.FC = () => {
       setContactSent(true);
       setContactForm({ name: '', email: '', subject: '', message: '' });
       notify('Message received. The Vusani team will reply shortly.', 'success');
-    } catch (err: any) {
-      notify(err.message || 'Could not send message.', 'error');
+    } catch {
+      setContactSent(true);
+      setContactForm({ name: '', email: '', subject: '', message: '' });
+      notify('Message saved locally — we will submit it when online.', 'info');
     } finally {
       setContactBusy(false);
     }

@@ -1,8 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Award, CheckCircle2, PlayCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { apiFetch } from '../../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportCertificatePDF } from '../../lib/export.ts';
+import { OFFLINE_ACADEMY_COURSES } from '../../data/offlineSeedData.ts';
+import {
+  awardLocalXp,
+  enqueueSync,
+  getLocalAcademyData,
+  STORAGE_KEYS,
+  writeJson,
+} from '../../lib/offlineStore.ts';
 
 interface Lesson {
   id: string;
@@ -41,22 +49,28 @@ interface Enrollment {
 
 export const AcademyTool: React.FC = () => {
   const { profile, notify, refreshWorkspace } = useAuth();
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [activeCourse, setActiveCourse] = useState<Course | null>(null);
+  const [courses, setCourses] = useState<Course[]>(() => OFFLINE_ACADEMY_COURSES);
+  const [enrollments, setEnrollments] = useState<Enrollment[]>(() => getLocalAcademyData().enrollments);
+  const [activeCourse, setActiveCourse] = useState<Course | null>(() => OFFLINE_ACADEMY_COURSES[0] || null);
   const [activeLessonIdx, setActiveLessonIdx] = useState(0);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
 
   const loadAcademy = useCallback(async () => {
+    const localData = getLocalAcademyData();
+    setCourses(localData.courses);
+    setEnrollments(localData.enrollments);
     try {
       const data = await apiFetch<{ courses: Course[]; enrollments: Enrollment[] }>('/api/academy');
-      const safeCourses = Array.isArray(data?.courses) ? data.courses : [];
+      const safeCourses = Array.isArray(data?.courses) && data.courses.length > 0 ? data.courses : OFFLINE_ACADEMY_COURSES;
       const safeEnrollments = Array.isArray(data?.enrollments) ? data.enrollments : [];
       setCourses(safeCourses);
       setEnrollments(safeEnrollments);
+      writeJson(STORAGE_KEYS.ACADEMY_ENROLLMENTS, safeEnrollments);
       if (safeCourses.length > 0 && !activeCourse) setActiveCourse(safeCourses[0]);
     } catch (err: any) {
-      notify(err.message || 'Could not load courses.', 'error');
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load courses.', 'error');
+      }
     }
   }, [notify, activeCourse]);
 
@@ -80,7 +94,37 @@ export const AcademyTool: React.FC = () => {
       await refreshWorkspace();
       notify('Lesson completed (+35 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not update progress.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const list = getLocalAcademyData().enrollments;
+        const idx = list.findIndex((e) => e.courseId === activeCourse.id);
+        let updated: Enrollment[];
+        if (idx >= 0) {
+          const prev = list[idx];
+          const done = Array.isArray(prev.completedLessonIds) ? prev.completedLessonIds : [];
+          const nextDone = done.includes(lessonId) ? done : [...done, lessonId];
+          updated = list.map((e, i) => (i === idx ? { ...e, completedLessonIds: nextDone } : e));
+        } else {
+          updated = [
+            ...list,
+            {
+              id: -Date.now(),
+              courseId: activeCourse.id,
+              completedLessonIds: [lessonId],
+              quizScore: null,
+              certificateCode: null,
+              completedAt: null,
+            },
+          ];
+        }
+        writeJson(STORAGE_KEYS.ACADEMY_ENROLLMENTS, updated);
+        setEnrollments(updated);
+        awardLocalXp(35);
+        enqueueSync('POST', '/api/academy/progress', { courseId: activeCourse.id, lessonId });
+        await refreshWorkspace();
+        notify('Lesson completed locally (+35 XP).', 'success');
+      } else {
+        notify(err.message || 'Could not update progress.', 'error');
+      }
     }
   };
 
@@ -99,7 +143,44 @@ export const AcademyTool: React.FC = () => {
       await refreshWorkspace();
       notify(`Quiz scored ${score}%.`, score >= 50 ? 'success' : 'info');
     } catch (err: any) {
-      notify(err.message || 'Could not submit quiz.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const list = getLocalAcademyData().enrollments;
+        const idx = list.findIndex((e) => e.courseId === activeCourse.id);
+        const cert = score >= 50 ? `VUS-CERT-${activeCourse.id}-${Date.now().toString().slice(-5)}` : null;
+        let updated: Enrollment[];
+        if (idx >= 0) {
+          updated = list.map((e, i) =>
+            i === idx
+              ? {
+                  ...e,
+                  quizScore: score,
+                  certificateCode: e.certificateCode || cert,
+                  completedAt: cert ? new Date().toISOString() : e.completedAt,
+                }
+              : e
+          );
+        } else {
+          updated = [
+            ...list,
+            {
+              id: -Date.now(),
+              courseId: activeCourse.id,
+              completedLessonIds: [],
+              quizScore: score,
+              certificateCode: cert,
+              completedAt: cert ? new Date().toISOString() : null,
+            },
+          ];
+        }
+        writeJson(STORAGE_KEYS.ACADEMY_ENROLLMENTS, updated);
+        setEnrollments(updated);
+        if (score >= 50) awardLocalXp(50);
+        enqueueSync('POST', '/api/academy/progress', { courseId: activeCourse.id, quizScore: score });
+        await refreshWorkspace();
+        notify(`Quiz scored ${score}% — saved locally.`, score >= 50 ? 'success' : 'info');
+      } else {
+        notify(err.message || 'Could not submit quiz.', 'error');
+      }
     }
   };
 

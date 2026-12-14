@@ -21,8 +21,18 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { exportTextPDF } from '../lib/export.ts';
+import {
+  STORAGE_KEYS,
+  awardLocalXp,
+  enqueueSync,
+  getLocalMarketplaceData,
+  getLocalWorkspace,
+  readJson,
+  saveLocalWorkspace,
+  writeJson,
+} from '../lib/offlineStore.ts';
 
 export type MarketplaceSubTab = 'listings' | 'consultancy' | 'connect' | 'movement' | 'payments';
 
@@ -71,10 +81,14 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const { profile, activeBusiness, notify, refreshWorkspace } = useAuth();
   const [subTab, setSubTab] = useState<MarketplaceSubTab>(initialTab);
 
+  const initialMkt = getLocalMarketplaceData();
+
   // Marketplace state
-  const [listings, setListings] = useState<any[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
-  const [wishlistIds, setWishlistIds] = useState<number[]>([]);
+  const [listings, setListings] = useState<any[]>(initialMkt.listings);
+  const [orders, setOrders] = useState<any[]>(initialMkt.orders);
+  const [wishlistIds, setWishlistIds] = useState<number[]>(() =>
+    Array.isArray(profile?.wishlistListingIds) ? profile.wishlistListingIds : []
+  );
   const [wishlistOnly, setWishlistOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'service'>('all');
@@ -106,13 +120,18 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const [ecoSubmitting, setEcoSubmitting] = useState(false);
 
   // Consultancy state
-  const [services, setServices] = useState<any[]>([]);
-  const [consultRequests, setConsultRequests] = useState<any[]>([]);
-  const [briefForm, setBriefForm] = useState({ serviceId: 0, projectTitle: '', brief: '', budgetUsd: '' });
+  const [services, setServices] = useState<any[]>(initialMkt.services);
+  const [consultRequests, setConsultRequests] = useState<any[]>(initialMkt.consultRequests);
+  const [briefForm, setBriefForm] = useState({
+    serviceId: initialMkt.services[0]?.id || 0,
+    projectTitle: '',
+    brief: '',
+    budgetUsd: '',
+  });
 
   // Connect & Voice Notes state
-  const [posts, setPosts] = useState<any[]>([]);
-  const [messages, setMessages] = useState<any[]>([]);
+  const [posts, setPosts] = useState<any[]>(initialMkt.posts);
+  const [messages, setMessages] = useState<any[]>(initialMkt.messages);
   const [postForm, setPostForm] = useState({
     businessName: activeBusiness?.name || '',
     postType: 'partnership',
@@ -146,7 +165,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const [playingPodcast, setPlayingPodcast] = useState(false);
 
   // Payments state
-  const [paymentOrders, setPaymentOrders] = useState<any[]>([]);
+  const [paymentOrders, setPaymentOrders] = useState<any[]>(initialMkt.paymentOrders);
   const [gateways, setGateways] = useState({ paynowZimbabweConfigured: false, internationalCardsConfigured: false });
   const [payForm, setPayForm] = useState({
     serviceType: 'subscription',
@@ -170,6 +189,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   }, []);
 
   const loadAll = useCallback(async () => {
+    const local = getLocalMarketplaceData();
     try {
       const [mkt, cons, conn, pays] = await Promise.all([
         apiFetch<{ listings: any[]; orders: any[]; wishlistListingIds?: number[] }>('/api/marketplace'),
@@ -184,20 +204,50 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       const safePosts = Array.isArray(conn?.posts) ? conn.posts : [];
       const safeMessages = Array.isArray(conn?.messages) ? conn.messages : [];
       const safePayOrders = Array.isArray(pays?.orders) ? pays.orders : [];
-      setListings(safeListings);
-      setOrders(safeOrders);
-      setWishlistIds(Array.isArray(mkt?.wishlistListingIds) ? mkt.wishlistListingIds : []);
-      setServices(safeServices);
-      setConsultRequests(safeRequests);
-      if (safeServices[0] && !briefForm.serviceId) {
-        setBriefForm((prev) => ({ ...prev, serviceId: safeServices[0].id }));
+
+      const mergedListings = [...local.listings.filter((l) => l.id < 0), ...(safeListings.length ? safeListings : local.listings)];
+      const mergedOrders = [...local.orders.filter((o) => o.id < 0), ...safeOrders];
+      const mergedRequests = [...local.consultRequests.filter((r) => r.id < 0), ...safeRequests];
+      const mergedPosts = [...local.posts.filter((p) => p.id < 0), ...(safePosts.length ? safePosts : local.posts)];
+      const mergedMsgs = [...local.messages.filter((m) => m.id < 0), ...safeMessages];
+      const mergedPays = [...local.paymentOrders.filter((p) => p.id < 0), ...safePayOrders];
+
+      setListings(mergedListings);
+      setOrders(mergedOrders);
+      writeJson(STORAGE_KEYS.MKT_LISTINGS, mergedListings);
+      writeJson(STORAGE_KEYS.MKT_ORDERS, mergedOrders);
+
+      if (Array.isArray(mkt?.wishlistListingIds)) {
+        setWishlistIds(mkt.wishlistListingIds);
       }
-      setPosts(safePosts);
-      setMessages(safeMessages);
-      setPaymentOrders(safePayOrders);
+
+      const nextServices = safeServices.length ? safeServices : local.services;
+      setServices(nextServices);
+      setConsultRequests(mergedRequests);
+      writeJson(STORAGE_KEYS.CONSULT_REQUESTS, mergedRequests);
+      if (nextServices[0] && !briefForm.serviceId) {
+        setBriefForm((prev) => ({ ...prev, serviceId: nextServices[0].id }));
+      }
+
+      setPosts(mergedPosts);
+      setMessages(mergedMsgs);
+      writeJson(STORAGE_KEYS.CONNECT_POSTS, mergedPosts);
+      writeJson(STORAGE_KEYS.CONNECT_MESSAGES, mergedMsgs);
+
+      setPaymentOrders(mergedPays);
+      writeJson(STORAGE_KEYS.PAYMENTS, mergedPays);
       setGateways(pays?.gateways || { paynowZimbabweConfigured: false, internationalCardsConfigured: false });
     } catch (err: any) {
-      notify(err.message || 'Could not load marketplace data.', 'error');
+      setListings(local.listings);
+      setOrders(local.orders);
+      setServices(local.services);
+      setConsultRequests(local.consultRequests);
+      setPosts(local.posts);
+      setMessages(local.messages);
+      setPaymentOrders(local.paymentOrders);
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load marketplace data.', 'error');
+      }
     }
   }, [notify, briefForm.serviceId]);
 
@@ -218,7 +268,35 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await Promise.all([loadAll(), refreshWorkspace()]);
       notify('Marketplace listing published (+80 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to publish listing.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localListing = {
+          id: -Date.now(),
+          sellerUserId: profile?.id ?? 1,
+          businessName: newListing.businessName || activeBusiness?.name || 'My Venture',
+          title: newListing.title,
+          listingType: newListing.listingType,
+          category: newListing.category,
+          location: newListing.location,
+          priceUsd: Number(newListing.priceUsd || 0),
+          description: newListing.description,
+          sellerWhatsapp: newListing.sellerWhatsapp,
+          sellerEcocash: newListing.sellerEcocash,
+          isBoosted: newListing.isBoosted,
+          isVerifiedSeller: (profile?.xp ?? 0) >= 500 || profile?.subscriptionTier !== 'free',
+          ratingAvg: 5,
+          reviewCount: 0,
+        };
+        const nextListings = [localListing, ...(listings ?? [])];
+        setListings(nextListings);
+        writeJson(STORAGE_KEYS.MKT_LISTINGS, nextListings);
+        awardLocalXp(80);
+        enqueueSync('POST', '/api/marketplace/listings', newListing);
+        setNewListing({ ...newListing, title: '', priceUsd: '', description: '', isBoosted: false });
+        await refreshWorkspace();
+        notify('Saved locally (+80 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to publish listing.', 'error');
+      }
     }
   };
 
@@ -228,7 +306,17 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadAll();
       notify('Listing boost updated.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not toggle boost.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const next = (listings ?? []).map((l) =>
+          l.id === listingId ? { ...l, isBoosted: !l.isBoosted } : l
+        );
+        setListings(next);
+        writeJson(STORAGE_KEYS.MKT_LISTINGS, next);
+        if (listingId > 0) enqueueSync('POST', `/api/marketplace/listings/${listingId}/boost`);
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not toggle boost.', 'error');
+      }
     }
   };
 
@@ -242,20 +330,56 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await refreshWorkspace();
       notify(res.saved ? 'Saved to My Wishlist.' : 'Removed from My Wishlist.', 'info');
     } catch (err: any) {
-      notify(err.message || 'Could not update wishlist.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const exists = wishlistIds.includes(listingId);
+        const nextWishlist = exists
+          ? wishlistIds.filter((id) => id !== listingId)
+          : [...wishlistIds, listingId];
+        setWishlistIds(nextWishlist);
+        const ws = getLocalWorkspace();
+        if (ws.user) {
+          saveLocalWorkspace({ ...ws, user: { ...ws.user, wishlistListingIds: nextWishlist } });
+        }
+        enqueueSync('POST', '/api/marketplace/wishlist/toggle', { listingId });
+        await refreshWorkspace();
+        notify(exists ? 'Removed from My Wishlist.' : 'Saved to My Wishlist (offline).', 'info');
+      } else {
+        notify(err.message || 'Could not update wishlist.', 'error');
+      }
     }
   };
 
   const handleOrderListing = async (listingId: number, orderType: 'enquiry' | 'order') => {
+    const payload = { listingId, orderType, quantity: 1 };
     try {
       await apiFetch('/api/marketplace/orders', {
         method: 'POST',
-        body: JSON.stringify({ listingId, orderType, quantity: 1 }),
+        body: JSON.stringify(payload),
       });
       await loadAll();
       notify(orderType === 'order' ? 'Order created (Status: New Order).' : 'Enquiry sent to seller.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to send request.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const listing = (listings ?? []).find((l) => l.id === listingId);
+        const localOrder = {
+          id: -Date.now(),
+          listingId,
+          listingTitle: listing?.title || `Listing #${listingId}`,
+          sellerBusiness: listing?.businessName || 'Vusani Seller',
+          isSellerOrder: false,
+          orderType,
+          quantity: 1,
+          totalUsd: Number(listing?.priceUsd || 0),
+          status: 'new',
+        };
+        const next = [localOrder, ...(orders ?? [])];
+        setOrders(next);
+        writeJson(STORAGE_KEYS.MKT_ORDERS, next);
+        enqueueSync('POST', '/api/marketplace/orders', payload);
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to send request.', 'error');
+      }
     }
   };
 
@@ -286,18 +410,19 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     e.preventDefault();
     if (!ecoModalListing) return;
     setEcoSubmitting(true);
+    const payload = {
+      listingId: ecoModalListing.id,
+      orderType: 'order',
+      quantity: ecoQty,
+      paymentMethod: ecoMethod,
+      paymentRef: ecoRef,
+      proofOfPaymentUrl: ecoProofDataUrl,
+      note: `${ecoMethod.toUpperCase()} Ref: ${ecoRef}`,
+    };
     try {
       await apiFetch('/api/marketplace/orders', {
         method: 'POST',
-        body: JSON.stringify({
-          listingId: ecoModalListing.id,
-          orderType: 'order',
-          quantity: ecoQty,
-          paymentMethod: ecoMethod,
-          paymentRef: ecoRef,
-          proofOfPaymentUrl: ecoProofDataUrl,
-          note: `${ecoMethod.toUpperCase()} Ref: ${ecoRef}`,
-        }),
+        body: JSON.stringify(payload),
       });
       setEcoModalListing(null);
       await loadAll();
@@ -308,7 +433,30 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
         'success'
       );
     } catch (err: any) {
-      notify(err.message || 'Could not submit payment order.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localOrder = {
+          id: -Date.now(),
+          listingId: ecoModalListing.id,
+          listingTitle: ecoModalListing.title,
+          sellerBusiness: ecoModalListing.businessName,
+          isSellerOrder: false,
+          orderType: 'order',
+          quantity: ecoQty,
+          totalUsd: Number(ecoModalListing.priceUsd || 0) * ecoQty,
+          paymentMethod: ecoMethod,
+          paymentRef: ecoRef,
+          proofOfPaymentUrl: ecoProofDataUrl,
+          status: ecoProofDataUrl ? 'paid' : 'new',
+        };
+        const next = [localOrder, ...(orders ?? [])];
+        setOrders(next);
+        writeJson(STORAGE_KEYS.MKT_ORDERS, next);
+        enqueueSync('POST', '/api/marketplace/orders', payload);
+        setEcoModalListing(null);
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not submit payment order.', 'error');
+      }
     } finally {
       setEcoSubmitting(false);
     }
@@ -323,19 +471,33 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadAll();
       notify('Order tracking status updated.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not update order.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const next = (orders ?? []).map((o) => (o.id === orderId ? { ...o, ...patch } : o));
+        setOrders(next);
+        writeJson(STORAGE_KEYS.MKT_ORDERS, next);
+        if (orderId > 0) enqueueSync('PATCH', `/api/marketplace/orders/${orderId}/status`, patch);
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not update order.', 'error');
+      }
     }
   };
 
   const handleReport = async (targetType: string, targetId: number) => {
+    const payload = { targetType, targetId, reason: 'Flagged by community member for admin review' };
     try {
       await apiFetch('/api/moderation/reports', {
         method: 'POST',
-        body: JSON.stringify({ targetType, targetId, reason: 'Flagged by community member for admin review' }),
+        body: JSON.stringify(payload),
       });
       notify('Report submitted to Vusani moderation team.', 'info');
     } catch (err: any) {
-      notify(err.message || 'Could not submit report.', 'error');
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('POST', '/api/moderation/reports', payload);
+        notify('Report saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not submit report.', 'error');
+      }
     }
   };
 
@@ -351,7 +513,23 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadAll();
       notify('Review published.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not submit review.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const nextListings = (listings ?? []).map((l) => {
+          if (l.id !== reviewForm.listingId) return l;
+          const prevCount = Number(l.reviewCount || 0);
+          const prevAvg = Number(l.ratingAvg || 5);
+          const newCount = prevCount + 1;
+          const newAvg = Number(((prevAvg * prevCount + reviewForm.rating) / newCount).toFixed(1));
+          return { ...l, ratingAvg: newAvg, reviewCount: newCount };
+        });
+        setListings(nextListings);
+        writeJson(STORAGE_KEYS.MKT_LISTINGS, nextListings);
+        enqueueSync('POST', '/api/marketplace/reviews', reviewForm);
+        setReviewForm({ listingId: null, rating: 5, comment: '' });
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not submit review.', 'error');
+      }
     }
   };
 
@@ -366,7 +544,24 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadAll();
       notify('Consultancy brief submitted (+40 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not submit consultancy brief.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localReq = {
+          id: -Date.now(),
+          ...briefForm,
+          budgetUsd: Number(briefForm.budgetUsd || 0),
+          status: 'pending_review',
+        };
+        const next = [localReq, ...(consultRequests ?? [])];
+        setConsultRequests(next);
+        writeJson(STORAGE_KEYS.CONSULT_REQUESTS, next);
+        awardLocalXp(40);
+        enqueueSync('POST', '/api/consultancy/requests', briefForm);
+        setBriefForm({ ...briefForm, projectTitle: '', brief: '', budgetUsd: '' });
+        await refreshWorkspace();
+        notify('Saved locally (+40 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not submit consultancy brief.', 'error');
+      }
     }
   };
 
@@ -381,7 +576,24 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadAll();
       notify('Published to Vusani Connect (+50 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to publish post.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localPost = {
+          id: -Date.now(),
+          ...postForm,
+          authorName: profile?.displayName || 'Guest Founder',
+          createdAt: new Date().toISOString(),
+        };
+        const next = [localPost, ...(posts ?? [])];
+        setPosts(next);
+        writeJson(STORAGE_KEYS.CONNECT_POSTS, next);
+        awardLocalXp(50);
+        enqueueSync('POST', '/api/connect/posts', postForm);
+        setPostForm({ ...postForm, title: '', content: '' });
+        await refreshWorkspace();
+        notify('Saved locally (+50 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to publish post.', 'error');
+      }
     }
   };
 
@@ -443,14 +655,15 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
+    const payload = {
+      ...msgForm,
+      voiceDataUrl,
+      voiceDurationSec,
+    };
     try {
       await apiFetch('/api/connect/messages', {
         method: 'POST',
-        body: JSON.stringify({
-          ...msgForm,
-          voiceDataUrl,
-          voiceDurationSec,
-        }),
+        body: JSON.stringify(payload),
       });
       setMsgForm({ recipientBusiness: '', subject: '', body: '' });
       setVoiceDataUrl('');
@@ -458,7 +671,24 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadAll();
       notify(voiceDataUrl ? 'Voice note & message sent.' : 'Direct message sent.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not send message.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localMsg = {
+          id: -Date.now(),
+          senderName: profile?.displayName || 'Guest Founder',
+          ...payload,
+          createdAt: new Date().toISOString(),
+        };
+        const next = [localMsg, ...(messages ?? [])];
+        setMessages(next);
+        writeJson(STORAGE_KEYS.CONNECT_MESSAGES, next);
+        enqueueSync('POST', '/api/connect/messages', payload);
+        setMsgForm({ recipientBusiness: '', subject: '', body: '' });
+        setVoiceDataUrl('');
+        setVoiceDurationSec(0);
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not send message.', 'error');
+      }
     }
   };
 
@@ -477,22 +707,40 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
 
   const handlePublishYouthStory = async (e: React.FormEvent) => {
     e.preventDefault();
+    const payload = {
+      businessName: storyForm.businessName || activeBusiness?.name || 'Vusani Youth Founder',
+      postType: 'youth_story',
+      title: storyForm.title,
+      content: storyForm.content,
+      location: activeBusiness?.location || 'Harare, Zimbabwe',
+    };
     try {
       await apiFetch('/api/connect/posts', {
         method: 'POST',
-        body: JSON.stringify({
-          businessName: storyForm.businessName || activeBusiness?.name || 'Vusani Youth Founder',
-          postType: 'youth_story',
-          title: storyForm.title,
-          content: storyForm.content,
-          location: activeBusiness?.location || 'Harare, Zimbabwe',
-        }),
+        body: JSON.stringify(payload),
       });
       setStoryForm({ ...storyForm, title: '', content: '' });
       await Promise.all([loadAll(), refreshWorkspace()]);
       notify('Youth story shared with the Vusani community (+50 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not publish story.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localStory = {
+          id: -Date.now(),
+          ...payload,
+          authorName: profile?.displayName || 'Guest Founder',
+          createdAt: new Date().toISOString(),
+        };
+        const next = [localStory, ...(posts ?? [])];
+        setPosts(next);
+        writeJson(STORAGE_KEYS.CONNECT_POSTS, next);
+        awardLocalXp(50);
+        enqueueSync('POST', '/api/connect/posts', payload);
+        setStoryForm({ ...storyForm, title: '', content: '' });
+        await refreshWorkspace();
+        notify('Saved locally (+50 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not publish story.', 'error');
+      }
     }
   };
 
@@ -531,7 +779,25 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
         'info'
       );
     } catch (err: any) {
-      notify(err.message || 'Could not initiate payment.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localOrder = {
+          id: -Date.now(),
+          reference: `VUS-PAY-${Date.now().toString().slice(-6)}`,
+          serviceType: payForm.serviceType,
+          description: payForm.description,
+          amountUsd: Number(payForm.amountUsd || 3),
+          method: payForm.method,
+          status: 'saved_offline',
+          gatewayNotice: 'Saved locally in offline mode — will submit to Paynow/gateway automatically when online.',
+        };
+        const next = [localOrder, ...(paymentOrders ?? [])];
+        setPaymentOrders(next);
+        writeJson(STORAGE_KEYS.PAYMENTS, next);
+        enqueueSync('POST', '/api/payments/initiate', payForm);
+        notify(`Order ${localOrder.reference} saved locally — will sync when online.`, 'info');
+      } else {
+        notify(err.message || 'Could not initiate payment.', 'error');
+      }
     }
   };
 

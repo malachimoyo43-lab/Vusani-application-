@@ -31,7 +31,18 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
+import {
+  awardLocalXp,
+  enqueueSync,
+  getLocalLeaderboard,
+  getLocalWorkspace,
+  getOfflineLiveMarketSnapshot,
+  readJson,
+  saveLocalWorkspace,
+  STORAGE_KEYS,
+  writeJson,
+} from '../lib/offlineStore.ts';
 import { streamAiChat } from '../lib/streamAi.ts';
 import { exportCertificatePDF } from '../lib/export.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
@@ -149,25 +160,39 @@ export const MarketHubView: React.FC = () => {
   const chartRef = useRef<IChartApi | null>(null);
 
   const loadSimulator = useCallback(async () => {
+    const ws = getLocalWorkspace();
+    const localTrades = readJson<VirtualTrade[]>(STORAGE_KEYS.MARKET_TRADES, []);
+    setVirtualBalance(typeof ws.user?.virtualBalance === 'number' ? ws.user.virtualBalance : 10000);
+    setTrades(Array.isArray(localTrades) ? localTrades : []);
+    setTopTraders(getLocalLeaderboard());
     try {
       const [sim, lb] = await Promise.all([
         apiFetch<{ virtualBalance: number; trades: VirtualTrade[] }>('/api/market-hub/simulator'),
         apiFetch<{ traders: LeaderboardTrader[] }>('/api/market-hub/leaderboard'),
       ]);
-      setVirtualBalance(typeof sim?.virtualBalance === 'number' ? sim.virtualBalance : 10000);
-      setTrades(Array.isArray(sim?.trades) ? sim.trades : []);
-      setTopTraders(Array.isArray(lb?.traders) ? lb.traders : []);
+      const simTrades = Array.isArray(sim?.trades) ? sim.trades : [];
+      const simBal = typeof sim?.virtualBalance === 'number' ? sim.virtualBalance : 10000;
+      setVirtualBalance(simBal);
+      setTrades(simTrades);
+      writeJson(STORAGE_KEYS.MARKET_TRADES, simTrades);
+      setTopTraders(Array.isArray(lb?.traders) ? lb.traders : getLocalLeaderboard());
     } catch (err: any) {
-      notify(err.message || 'Could not load simulator.', 'error');
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load simulator.', 'error');
+      }
     }
   }, [notify]);
 
   const loadLessonProgress = useCallback(async () => {
+    const localCompleted = readJson<string[]>(STORAGE_KEYS.MARKET_LESSONS, []);
+    setCompletedLessons(Array.isArray(localCompleted) ? localCompleted : []);
     try {
       const data = await apiFetch<{ completedLessonIds: string[] }>('/api/market-hub/lessons/progress');
-      setCompletedLessons(Array.isArray(data?.completedLessonIds) ? data.completedLessonIds : []);
+      const ids = Array.isArray(data?.completedLessonIds) ? data.completedLessonIds : [];
+      setCompletedLessons(ids);
+      writeJson(STORAGE_KEYS.MARKET_LESSONS, ids);
     } catch {
-      // ignore initial progress retry
+      // keep local lesson progress
     }
   }, []);
 
@@ -192,14 +217,25 @@ export const MarketHubView: React.FC = () => {
         setHudCandle(safeCandlesData[safeCandlesData.length - 1]);
       }
     } catch {
-      // silent transient poll retry
+      const offlineSnap = getOfflineLiveMarketSnapshot(symbol, timeframe);
+      setQuotes(offlineSnap.quotes);
+      setCandles(offlineSnap.candles);
+      setOrderBook(offlineSnap.orderBook);
+      if (offlineSnap.candles.length > 0) {
+        setHudCandle(offlineSnap.candles[offlineSnap.candles.length - 1]);
+      }
     }
   }, [symbol, timeframe]);
 
   useEffect(() => {
+    const snap = getOfflineLiveMarketSnapshot(symbol, timeframe);
+    setQuotes(snap.quotes);
+    setCandles(snap.candles);
+    setOrderBook(snap.orderBook);
+    if (snap.candles.length > 0) setHudCandle(snap.candles[snap.candles.length - 1]);
     loadSimulator();
     loadLessonProgress();
-  }, [loadSimulator, loadLessonProgress]);
+  }, [loadSimulator, loadLessonProgress, symbol, timeframe]);
 
   useEffect(() => {
     loadLiveMarket();
@@ -356,24 +392,54 @@ export const MarketHubView: React.FC = () => {
     const slText = stopLoss ? `SL:${stopLoss}` : '';
     const tpText = takeProfit ? `TP:${takeProfit}` : '';
     const noteParts = [orderType.toUpperCase(), slText, tpText, journalReason.trim()].filter(Boolean).join(' · ');
+    const tradePayload = {
+      symbol,
+      direction,
+      units: Number(orderUnits || 0.05),
+      entryPrice: latestPrice,
+      notes: noteParts,
+      journalReason: journalReason.trim(),
+    };
     try {
       await apiFetch('/api/market-hub/simulator/trade', {
         method: 'POST',
-        body: JSON.stringify({
-          symbol,
-          direction,
-          units: Number(orderUnits || 0.05),
-          entryPrice: latestPrice,
-          notes: noteParts,
-          journalReason: journalReason.trim(),
-        }),
+        body: JSON.stringify(tradePayload),
       });
       setJournalReason('');
       triggerHaptic('success');
       await Promise.all([loadSimulator(), refreshWorkspace()]);
       notify(`Executed ${direction} ${orderUnits} ${symbol} @ ${latestPrice.toFixed(decimals)} (+25 XP).`, 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not place simulated order.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const localTrade: VirtualTrade = {
+          id: -Date.now(),
+          symbol,
+          direction,
+          units: tradePayload.units,
+          entryPrice: latestPrice,
+          exitPrice: null,
+          pnl: null,
+          status: 'open',
+          notes: noteParts,
+          journalReason: tradePayload.journalReason,
+          createdAt: new Date().toISOString(),
+        };
+        const nextTrades = [localTrade, ...readJson<VirtualTrade[]>(STORAGE_KEYS.MARKET_TRADES, [])];
+        writeJson(STORAGE_KEYS.MARKET_TRADES, nextTrades);
+        setTrades(nextTrades);
+        awardLocalXp(25, {
+          key: 'first_virtual_trade',
+          title: 'MARKET SIMULATOR TRADER (+25 XP)',
+          description: 'Executed a practice trade with a Trade Journal thesis.',
+        });
+        enqueueSync('POST', '/api/market-hub/simulator/trade', tradePayload);
+        setJournalReason('');
+        triggerHaptic('success');
+        await refreshWorkspace();
+        notify(`Executed ${direction} ${orderUnits} ${symbol} locally (+25 XP).`, 'success');
+      } else {
+        notify(err.message || 'Could not place simulated order.', 'error');
+      }
     }
   };
 
@@ -382,12 +448,13 @@ export const MarketHubView: React.FC = () => {
     if (!closingTrade) return;
     triggerHaptic('medium');
     const exit = quotePriceMap.get(closingTrade.symbol) ?? latestPrice;
+    const lessonText = closeLessonText.trim() || 'Reviewed execution outcome in virtual desk.';
     try {
       await apiFetch(`/api/market-hub/simulator/close/${closingTrade.id}`, {
         method: 'POST',
         body: JSON.stringify({
           exitPrice: exit,
-          journalLesson: closeLessonText.trim() || 'Reviewed execution outcome in virtual desk.',
+          journalLesson: lessonText,
         }),
       });
       setClosingTrade(null);
@@ -395,22 +462,71 @@ export const MarketHubView: React.FC = () => {
       await Promise.all([loadSimulator(), refreshWorkspace()]);
       notify(`Closed ${closingTrade.symbol} position & saved Trade Journal lesson.`, 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not close trade.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const pnl =
+          closingTrade.direction === 'BUY'
+            ? (exit - closingTrade.entryPrice) * closingTrade.units
+            : (closingTrade.entryPrice - exit) * closingTrade.units;
+        const currTrades = readJson<VirtualTrade[]>(STORAGE_KEYS.MARKET_TRADES, []);
+        const nextTrades = currTrades.map((t) =>
+          t.id === closingTrade.id
+            ? { ...t, status: 'closed' as const, exitPrice: exit, pnl: Number(pnl.toFixed(2)), journalLesson: lessonText }
+            : t
+        );
+        writeJson(STORAGE_KEYS.MARKET_TRADES, nextTrades);
+        setTrades(nextTrades);
+        const ws = getLocalWorkspace();
+        const nextBal = Number(((ws.user?.virtualBalance ?? virtualBalance) + pnl).toFixed(2));
+        setVirtualBalance(nextBal);
+        if (ws.user) {
+          saveLocalWorkspace({ ...ws, user: { ...ws.user, virtualBalance: nextBal } });
+        }
+        if (closingTrade.id > 0) {
+          enqueueSync('POST', `/api/market-hub/simulator/close/${closingTrade.id}`, {
+            exitPrice: exit,
+            journalLesson: lessonText,
+          });
+        }
+        setClosingTrade(null);
+        setCloseLessonText('');
+        await refreshWorkspace();
+        notify(`Closed ${closingTrade.symbol} locally & saved Trade Journal lesson.`, 'success');
+      } else {
+        notify(err.message || 'Could not close trade.', 'error');
+      }
     }
   };
 
   const saveJournalReflection = async (tradeId: number) => {
+    const text = editingLessonText.trim();
+    const currTrades = readJson<VirtualTrade[]>(STORAGE_KEYS.MARKET_TRADES, []);
+    const nextTrades = currTrades.map((t) => (t.id === tradeId ? { ...t, journalLesson: text } : t));
+    writeJson(STORAGE_KEYS.MARKET_TRADES, nextTrades);
+    setTrades(nextTrades);
+    if (tradeId < 0) {
+      setEditingJournalId(null);
+      setEditingLessonText('');
+      notify('Trade Journal reflection updated.', 'success');
+      return;
+    }
     try {
       await apiFetch(`/api/market-hub/simulator/trade/${tradeId}/journal`, {
         method: 'PATCH',
-        body: JSON.stringify({ journalLesson: editingLessonText.trim() }),
+        body: JSON.stringify({ journalLesson: text }),
       });
       setEditingJournalId(null);
       setEditingLessonText('');
       await loadSimulator();
       notify('Trade Journal reflection updated.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not update journal.', 'error');
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('PATCH', `/api/market-hub/simulator/trade/${tradeId}/journal`, { journalLesson: text });
+        setEditingJournalId(null);
+        setEditingLessonText('');
+        notify('Trade Journal reflection saved locally.', 'success');
+      } else {
+        notify(err.message || 'Could not update journal.', 'error');
+      }
     }
   };
 
@@ -469,6 +585,12 @@ export const MarketHubView: React.FC = () => {
 
     setCompletingLesson(true);
     triggerHaptic('success');
+    const payload = {
+      lessonId: lesson.id,
+      lessonTitle: lesson.title,
+      xpReward: lesson.xpReward,
+      virtualBonus: lesson.virtualBonus,
+    };
     try {
       const res = await apiFetch<{
         completedLessonIds: string[];
@@ -478,14 +600,10 @@ export const MarketHubView: React.FC = () => {
         alreadyCompleted: boolean;
       }>('/api/market-hub/lessons/complete', {
         method: 'POST',
-        body: JSON.stringify({
-          lessonId: lesson.id,
-          lessonTitle: lesson.title,
-          xpReward: lesson.xpReward,
-          virtualBonus: lesson.virtualBonus,
-        }),
+        body: JSON.stringify(payload),
       });
       setCompletedLessons(res.completedLessonIds || []);
+      writeJson(STORAGE_KEYS.MARKET_LESSONS, res.completedLessonIds || []);
       if (typeof res.virtualBalance === 'number') {
         setVirtualBalance(res.virtualBalance);
       }
@@ -499,7 +617,37 @@ export const MarketHubView: React.FC = () => {
         notify(`Lesson ${lesson.number} already recorded in your achievements.`, 'info');
       }
     } catch (err: any) {
-      notify(err.message || 'Could not save lesson completion.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const currCompleted = readJson<string[]>(STORAGE_KEYS.MARKET_LESSONS, []);
+        const alreadyCompleted = currCompleted.includes(lesson.id);
+        const nextCompleted = alreadyCompleted ? currCompleted : [...currCompleted, lesson.id];
+        writeJson(STORAGE_KEYS.MARKET_LESSONS, nextCompleted);
+        setCompletedLessons(nextCompleted);
+
+        if (!alreadyCompleted) {
+          const ws = getLocalWorkspace();
+          const nextBal = Number((ws.user?.virtualBalance ?? virtualBalance) + lesson.virtualBonus);
+          setVirtualBalance(nextBal);
+          if (ws.user) {
+            saveLocalWorkspace({ ...ws, user: { ...ws.user, virtualBalance: nextBal } });
+          }
+          awardLocalXp(lesson.xpReward, {
+            key: `forex_${lesson.id}`,
+            title: `LESSON ${lesson.number}: ${lesson.title.slice(0, 28)}`,
+            description: `Completed Vusani Forex School lesson (+${lesson.xpReward} XP).`,
+          });
+          enqueueSync('POST', '/api/market-hub/lessons/complete', payload);
+          await refreshWorkspace();
+          notify(
+            `Lesson ${lesson.number} complete! +${lesson.xpReward} XP & +$${lesson.virtualBonus} virtual balance saved locally.`,
+            'success'
+          );
+        } else {
+          notify(`Lesson ${lesson.number} already completed.`, 'info');
+        }
+      } else {
+        notify(err.message || 'Could not save lesson completion.', 'error');
+      }
     } finally {
       setCompletingLesson(false);
     }

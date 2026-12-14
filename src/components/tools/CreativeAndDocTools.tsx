@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Download, Palette, Save } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { apiFetch } from '../../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportDocxDocument, exportTextPDF } from '../../lib/export.ts';
+import {
+  STORAGE_KEYS,
+  awardLocalXp,
+  enqueueSync,
+  generateOfflineCreativeAsset,
+  generateOfflineDocument,
+  readJson,
+  writeJson,
+} from '../../lib/offlineStore.ts';
 
 interface CreativeAsset {
   id: number;
@@ -27,8 +36,13 @@ interface GeneratedDocument {
 
 export const CreativeStudioTool: React.FC = () => {
   const { activeBusiness, notify, refreshWorkspace } = useAuth();
-  const [assets, setAssets] = useState<CreativeAsset[]>([]);
-  const [selected, setSelected] = useState<CreativeAsset | null>(null);
+  const [assets, setAssets] = useState<CreativeAsset[]>(() =>
+    readJson<CreativeAsset[]>(STORAGE_KEYS.CREATIVE, [])
+  );
+  const [selected, setSelected] = useState<CreativeAsset | null>(() => {
+    const cached = readJson<CreativeAsset[]>(STORAGE_KEYS.CREATIVE, []);
+    return cached[0] || null;
+  });
   const [generating, setGenerating] = useState(false);
 
   const [form, setForm] = useState({
@@ -42,13 +56,21 @@ export const CreativeStudioTool: React.FC = () => {
   });
 
   const loadAssets = useCallback(async () => {
+    const localAssets = readJson<CreativeAsset[]>(STORAGE_KEYS.CREATIVE, []);
     try {
       const data = await apiFetch<{ assets: CreativeAsset[] }>('/api/creative');
       const safeAssets = Array.isArray(data?.assets) ? data.assets : [];
-      setAssets(safeAssets);
-      if (safeAssets.length > 0 && !selected) setSelected(safeAssets[0]);
+      const offlineOnly = localAssets.filter((a) => a.id < 0);
+      const merged = [...offlineOnly, ...safeAssets];
+      setAssets(merged);
+      writeJson(STORAGE_KEYS.CREATIVE, merged);
+      if (merged.length > 0 && !selected) setSelected(merged[0]);
     } catch (err: any) {
-      notify(err.message || 'Could not load creative assets.', 'error');
+      setAssets(localAssets);
+      if (localAssets.length > 0 && !selected) setSelected(localAssets[0]);
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load creative assets.', 'error');
+      }
     }
   }, [notify, selected]);
 
@@ -59,17 +81,30 @@ export const CreativeStudioTool: React.FC = () => {
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setGenerating(true);
+    const payload = { ...form, businessId: activeBusiness?.id };
     try {
       const res = await apiFetch<{ asset: CreativeAsset }>('/api/creative/generate', {
         method: 'POST',
-        body: JSON.stringify({ ...form, businessId: activeBusiness?.id }),
+        body: JSON.stringify(payload),
       });
       setSelected(res.asset);
       await loadAssets();
       await refreshWorkspace();
       notify('Brand graphic & 7-day campaign calendar created (+90 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Creative generation failed.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const offlineAsset = generateOfflineCreativeAsset(form) as CreativeAsset;
+        const next = [offlineAsset, ...readJson<CreativeAsset[]>(STORAGE_KEYS.CREATIVE, [])];
+        writeJson(STORAGE_KEYS.CREATIVE, next);
+        setAssets(next);
+        setSelected(offlineAsset);
+        awardLocalXp(90);
+        enqueueSync('POST', '/api/creative/generate', payload);
+        await refreshWorkspace();
+        notify('Saved locally (+90 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Creative generation failed.', 'error');
+      }
     } finally {
       setGenerating(false);
     }
@@ -255,8 +290,13 @@ export const CreativeStudioTool: React.FC = () => {
 
 export const DocumentGeneratorTool: React.FC = () => {
   const { activeBusiness, notify, refreshWorkspace } = useAuth();
-  const [docs, setDocs] = useState<GeneratedDocument[]>([]);
-  const [selected, setSelected] = useState<GeneratedDocument | null>(null);
+  const [docs, setDocs] = useState<GeneratedDocument[]>(() =>
+    readJson<GeneratedDocument[]>(STORAGE_KEYS.DOCUMENTS, [])
+  );
+  const [selected, setSelected] = useState<GeneratedDocument | null>(() => {
+    const cached = readJson<GeneratedDocument[]>(STORAGE_KEYS.DOCUMENTS, []);
+    return cached[0] || null;
+  });
   const [generating, setGenerating] = useState(false);
 
   const [form, setForm] = useState({
@@ -269,13 +309,21 @@ export const DocumentGeneratorTool: React.FC = () => {
   });
 
   const loadDocs = useCallback(async () => {
+    const localDocs = readJson<GeneratedDocument[]>(STORAGE_KEYS.DOCUMENTS, []);
     try {
       const data = await apiFetch<{ documents: GeneratedDocument[] }>('/api/documents');
       const safeDocs = Array.isArray(data?.documents) ? data.documents : [];
-      setDocs(safeDocs);
-      if (safeDocs.length > 0 && !selected) setSelected(safeDocs[0]);
+      const offlineOnly = localDocs.filter((d) => d.id < 0);
+      const merged = [...offlineOnly, ...safeDocs];
+      setDocs(merged);
+      writeJson(STORAGE_KEYS.DOCUMENTS, merged);
+      if (merged.length > 0 && !selected) setSelected(merged[0]);
     } catch (err: any) {
-      notify(err.message || 'Could not load documents.', 'error');
+      setDocs(localDocs);
+      if (localDocs.length > 0 && !selected) setSelected(localDocs[0]);
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load documents.', 'error');
+      }
     }
   }, [notify, selected]);
 
@@ -286,17 +334,30 @@ export const DocumentGeneratorTool: React.FC = () => {
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setGenerating(true);
+    const payload = { ...form, businessId: activeBusiness?.id };
     try {
       const res = await apiFetch<{ document: GeneratedDocument }>('/api/documents/generate', {
         method: 'POST',
-        body: JSON.stringify({ ...form, businessId: activeBusiness?.id }),
+        body: JSON.stringify(payload),
       });
       setSelected(res.document);
       await loadDocs();
       await refreshWorkspace();
       notify('Document drafted and saved (+60 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to draft document.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const offlineDoc = generateOfflineDocument(form) as GeneratedDocument;
+        const next = [offlineDoc, ...readJson<GeneratedDocument[]>(STORAGE_KEYS.DOCUMENTS, [])];
+        writeJson(STORAGE_KEYS.DOCUMENTS, next);
+        setDocs(next);
+        setSelected(offlineDoc);
+        awardLocalXp(60);
+        enqueueSync('POST', '/api/documents/generate', payload);
+        await refreshWorkspace();
+        notify('Saved locally (+60 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to draft document.', 'error');
+      }
     } finally {
       setGenerating(false);
     }
@@ -304,11 +365,30 @@ export const DocumentGeneratorTool: React.FC = () => {
 
   const handleSave = async () => {
     if (!selected) return;
-    await apiFetch(`/api/documents/${selected.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ title: selected.title, content: selected.content }),
-    });
-    notify('Document saved.', 'success');
+    const nextDocs = (docs ?? []).map((d) => (d.id === selected.id ? selected : d));
+    setDocs(nextDocs);
+    writeJson(STORAGE_KEYS.DOCUMENTS, nextDocs);
+    if (selected.id < 0) {
+      notify('Saved locally — will sync when online.', 'info');
+      return;
+    }
+    try {
+      await apiFetch(`/api/documents/${selected.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: selected.title, content: selected.content }),
+      });
+      notify('Document saved.', 'success');
+    } catch (err: any) {
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('PATCH', `/api/documents/${selected.id}`, {
+          title: selected.title,
+          content: selected.content,
+        });
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not save document.', 'error');
+      }
+    }
   };
 
   return (

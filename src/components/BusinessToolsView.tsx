@@ -14,7 +14,8 @@ import { FinanceTool } from './tools/FinanceTool.tsx';
 import { CreativeStudioTool, DocumentGeneratorTool } from './tools/CreativeAndDocTools.tsx';
 import { AcademyTool } from './tools/AcademyTool.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
+import { enqueueSync, getLocalWorkspace, saveLocalWorkspace } from '../lib/offlineStore.ts';
 
 export type BusinessSubTool =
   | 'planner'
@@ -102,6 +103,10 @@ const BusinessRegistrationTracker: React.FC = () => {
     const next = { ...steps, [key]: !steps[key] };
     setSteps(next);
     setSaving(true);
+    const ws = getLocalWorkspace();
+    if (ws.user) {
+      saveLocalWorkspace({ ...ws, user: { ...ws.user, registrationSteps: next } });
+    }
     try {
       await apiFetch('/api/me', {
         method: 'PATCH',
@@ -110,7 +115,13 @@ const BusinessRegistrationTracker: React.FC = () => {
       await refreshWorkspace();
       notify(next[key] ? 'Registration milestone saved!' : 'Milestone unchecked.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not save registration progress.', 'error');
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('PATCH', '/api/me', { registrationSteps: next });
+        await refreshWorkspace();
+        notify(next[key] ? 'Milestone saved locally!' : 'Milestone unchecked locally.', 'success');
+      } else {
+        notify(err.message || 'Could not save registration progress.', 'error');
+      }
     } finally {
       setSaving(false);
     }

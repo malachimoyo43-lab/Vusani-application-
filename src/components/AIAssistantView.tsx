@@ -13,8 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { exportTextPDF } from '../lib/export.ts';
+import { enqueueSync, readJson, STORAGE_KEYS, writeJson } from '../lib/offlineStore.ts';
 import { streamAiChat } from '../lib/streamAi.ts';
 import { shareViaIOSSheet, triggerHaptic } from '../hooks/useIOSExperience.tsx';
 
@@ -43,7 +44,9 @@ const SUGGESTED_PROMPTS = [
 
 export const AIAssistantView: React.FC = () => {
   const { profile, settings, activeBusiness, refreshWorkspace, notify } = useAuth();
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>(() =>
+    readJson<Conversation[]>(STORAGE_KEYS.AI_CONVS, [])
+  );
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -56,11 +59,17 @@ export const AIAssistantView: React.FC = () => {
   const recognitionRef = useRef<any>(null);
 
   const loadConversations = useCallback(async () => {
+    const cached = readJson<Conversation[]>(STORAGE_KEYS.AI_CONVS, []);
+    setConversations(Array.isArray(cached) ? cached : []);
     try {
       const data = await apiFetch<{ conversations: Conversation[] }>('/api/ai/conversations?mode=business');
-      setConversations(Array.isArray(data?.conversations) ? data.conversations : []);
+      const list = Array.isArray(data?.conversations) ? data.conversations : [];
+      setConversations(list);
+      writeJson(STORAGE_KEYS.AI_CONVS, list);
     } catch (err: any) {
-      notify(err.message || 'Could not load chat history.', 'error');
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load chat history.', 'error');
+      }
     }
   }, [notify]);
 
@@ -76,14 +85,24 @@ export const AIAssistantView: React.FC = () => {
 
   const openConversation = async (id: number) => {
     triggerHaptic('light');
+    setActiveConvId(id);
+    const localMap = readJson<Record<string, Message[]>>(STORAGE_KEYS.AI_MSGS, {});
+    if (Array.isArray(localMap[String(id)])) {
+      setMessages(localMap[String(id)]);
+    }
+    if (id < 0) return;
     try {
       const data = await apiFetch<{ conversation: Conversation; messages: Message[] }>(
         `/api/ai/conversations/${id}/messages`
       );
-      setActiveConvId(id);
-      setMessages(Array.isArray(data?.messages) ? data.messages : []);
+      const msgs = Array.isArray(data?.messages) ? data.messages : [];
+      setMessages(msgs);
+      localMap[String(id)] = msgs;
+      writeJson(STORAGE_KEYS.AI_MSGS, localMap);
     } catch (err: any) {
-      notify(err.message || 'Could not load messages.', 'error');
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load messages.', 'error');
+      }
     }
   };
 
@@ -170,6 +189,9 @@ export const AIAssistantView: React.FC = () => {
         message: text,
         mode: 'business',
         businessId: activeBusiness?.id,
+        businessName: activeBusiness?.name || profile?.displayName,
+        industry: activeBusiness?.industry,
+        location: activeBusiness?.location,
         attachmentBase64: pendingAttachment?.base64,
         attachmentMimeType: pendingAttachment?.mimeType,
         attachmentName: pendingAttachment?.name,
@@ -181,12 +203,36 @@ export const AIAssistantView: React.FC = () => {
         },
       });
 
-      setActiveConvId(res.conversationId);
-      setMessages((prev) =>
-        prev.map((m) => (m.id === streamingId ? res.reply : m))
-      );
+      const finalConvId = res.conversationId || activeConvId || -Date.now();
+      setActiveConvId(finalConvId);
+      setMessages((prev) => {
+        const updated = prev.map((m) => (m.id === streamingId ? res.reply : m));
+        const localMap = readJson<Record<string, Message[]>>(STORAGE_KEYS.AI_MSGS, {});
+        localMap[String(finalConvId)] = updated;
+        writeJson(STORAGE_KEYS.AI_MSGS, localMap);
+        return updated;
+      });
+
+      if (res.isOffline) {
+        const currConvs = readJson<Conversation[]>(STORAGE_KEYS.AI_CONVS, []);
+        if (!currConvs.some((c) => c.id === finalConvId)) {
+          const nextConvs: Conversation[] = [
+            {
+              id: finalConvId,
+              title: text.slice(0, 48),
+              mode: 'business',
+              isSaved: false,
+              createdAt: new Date().toISOString(),
+            },
+            ...currConvs,
+          ];
+          writeJson(STORAGE_KEYS.AI_CONVS, nextConvs);
+          setConversations(nextConvs);
+        }
+      } else {
+        await Promise.all([loadConversations(), refreshWorkspace()]);
+      }
       triggerHaptic('success');
-      await Promise.all([loadConversations(), refreshWorkspace()]);
     } catch (err: any) {
       setMessages((prev) => prev.filter((m) => m.id !== streamingId));
       notify(err.message || 'AI Assistant could not respond.', 'error');
@@ -197,14 +243,22 @@ export const AIAssistantView: React.FC = () => {
 
   const toggleSaveConv = async (conv: Conversation) => {
     triggerHaptic('light');
+    const nextVal = !conv.isSaved;
+    const nextConvs = conversations.map((c) => (c.id === conv.id ? { ...c, isSaved: nextVal } : c));
+    setConversations(nextConvs);
+    writeJson(STORAGE_KEYS.AI_CONVS, nextConvs);
+    if (conv.id < 0) return;
     try {
       await apiFetch(`/api/ai/conversations/${conv.id}/save`, {
         method: 'PATCH',
-        body: JSON.stringify({ isSaved: !conv.isSaved }),
+        body: JSON.stringify({ isSaved: nextVal }),
       });
-      await loadConversations();
     } catch (err: any) {
-      notify(err.message || 'Failed to update saved state.', 'error');
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('PATCH', `/api/ai/conversations/${conv.id}/save`, { isSaved: nextVal });
+      } else {
+        notify(err.message || 'Failed to update saved state.', 'error');
+      }
     }
   };
 

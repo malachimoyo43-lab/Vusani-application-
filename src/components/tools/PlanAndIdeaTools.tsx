@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Download, FileText, Lightbulb, Save, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { apiFetch } from '../../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportDocxDocument, exportTextPDF } from '../../lib/export.ts';
 import { useOnlineStatus } from '../../hooks/usePWA.tsx';
+import {
+  STORAGE_KEYS,
+  awardLocalXp,
+  enqueueSync,
+  generateOfflineBusinessIdeas,
+  generateOfflineBusinessPlan,
+  readJson,
+  writeJson,
+} from '../../lib/offlineStore.ts';
 
 interface PlanSections {
   executiveSummary: string;
@@ -126,16 +135,18 @@ const ZIM_BUSINESS_TEMPLATES = [
   },
 ];
 
-const PLANS_CACHE_KEY = 'vusani_plans_cache_v1';
-const PLAN_EDITS_QUEUE_KEY = 'vusani_offline_plan_edits_v1';
-
 export const BusinessPlanGenerator: React.FC<{
   prefill?: Partial<{ businessName: string; industry: string; location: string; description: string; targetMarket: string; availableCapital: string }>;
 }> = ({ prefill }) => {
   const { activeBusiness, notify, refreshWorkspace } = useAuth();
   const isOnline = useOnlineStatus();
-  const [plans, setPlans] = useState<BusinessPlanRecord[]>([]);
-  const [selectedPlan, setSelectedPlan] = useState<BusinessPlanRecord | null>(null);
+  const [plans, setPlans] = useState<BusinessPlanRecord[]>(() =>
+    readJson<BusinessPlanRecord[]>(STORAGE_KEYS.PLANS, [])
+  );
+  const [selectedPlan, setSelectedPlan] = useState<BusinessPlanRecord | null>(() => {
+    const cached = readJson<BusinessPlanRecord[]>(STORAGE_KEYS.PLANS, []);
+    return cached[0] || null;
+  });
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -165,33 +176,23 @@ export const BusinessPlanGenerator: React.FC<{
   }, [prefill]);
 
   const loadPlans = useCallback(async () => {
+    const localPlans = readJson<BusinessPlanRecord[]>(STORAGE_KEYS.PLANS, []);
     try {
       const data = await apiFetch<{ plans: BusinessPlanRecord[] }>('/api/business-plans');
       const safePlans = Array.isArray(data?.plans) ? data.plans : [];
-      setPlans(safePlans);
-      try {
-        localStorage.setItem(PLANS_CACHE_KEY, JSON.stringify(safePlans));
-      } catch {
-        // ignore quota errors
-      }
-      if (safePlans.length > 0 && !selectedPlan) {
-        setSelectedPlan(safePlans[0]);
+      const offlineOnly = localPlans.filter((p) => p.id < 0);
+      const merged = [...offlineOnly, ...safePlans];
+      setPlans(merged);
+      writeJson(STORAGE_KEYS.PLANS, merged);
+      if (merged.length > 0 && !selectedPlan) {
+        setSelectedPlan(merged[0]);
       }
     } catch (err: any) {
-      try {
-        const cached = localStorage.getItem(PLANS_CACHE_KEY);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          const safeParsed = Array.isArray(parsed) ? (parsed as BusinessPlanRecord[]) : [];
-          setPlans(safeParsed);
-          if (safeParsed.length > 0 && !selectedPlan) setSelectedPlan(safeParsed[0]);
-          notify('Works Without Data: loaded cached business plans offline.', 'info');
-          return;
-        }
-      } catch {
-        // ignore cache error
+      setPlans(localPlans);
+      if (localPlans.length > 0 && !selectedPlan) setSelectedPlan(localPlans[0]);
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load saved plans.', 'error');
       }
-      notify(err.message || 'Could not load saved plans.', 'error');
     }
   }, [notify, selectedPlan]);
 
@@ -199,46 +200,37 @@ export const BusinessPlanGenerator: React.FC<{
     loadPlans();
   }, [loadPlans]);
 
-  useEffect(() => {
-    if (!isOnline) return;
-    try {
-      const raw = localStorage.getItem(PLAN_EDITS_QUEUE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      const queued = Array.isArray(parsed)
-        ? (parsed as Array<{ id: number; businessName: string; sections: PlanSections }>)
-        : [];
-      if (!queued.length) return;
-      (async () => {
-        for (const edit of queued) {
-          await apiFetch(`/api/business-plans/${edit.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ businessName: edit.businessName, sections: edit.sections }),
-          });
-        }
-        localStorage.removeItem(PLAN_EDITS_QUEUE_KEY);
-        await loadPlans();
-        notify(`Synced ${queued.length} offline business plan edit(s).`, 'success');
-      })();
-    } catch {
-      // ignore sync error
-    }
-  }, [isOnline, loadPlans, notify]);
-
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setGenerating(true);
+    const payload = { ...form, businessId: activeBusiness?.id };
     try {
       const res = await apiFetch<{ plan: BusinessPlanRecord }>('/api/business-plans/generate', {
         method: 'POST',
-        body: JSON.stringify({ ...form, businessId: activeBusiness?.id }),
+        body: JSON.stringify(payload),
       });
       setSelectedPlan(res.plan);
       await loadPlans();
       await refreshWorkspace();
       notify('13-section business plan generated and saved (+150 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to generate business plan.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const offlinePlan = generateOfflineBusinessPlan(form) as BusinessPlanRecord;
+        const nextPlans = [offlinePlan, ...readJson<BusinessPlanRecord[]>(STORAGE_KEYS.PLANS, [])];
+        writeJson(STORAGE_KEYS.PLANS, nextPlans);
+        setPlans(nextPlans);
+        setSelectedPlan(offlinePlan);
+        awardLocalXp(150, {
+          key: 'first_plan_offline',
+          title: 'Venture Architect',
+          description: 'Generated a 13-section Business Plan.',
+        });
+        enqueueSync('POST', '/api/business-plans/generate', payload);
+        await refreshWorkspace();
+        notify('13-section business plan drafted & saved locally (+150 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to generate business plan.', 'error');
+      }
     } finally {
       setGenerating(false);
     }
@@ -247,22 +239,22 @@ export const BusinessPlanGenerator: React.FC<{
   const handleSaveEdits = async () => {
     if (!selectedPlan) return;
     setSaving(true);
-    if (!navigator.onLine) {
-      try {
-        const raw = localStorage.getItem(PLAN_EDITS_QUEUE_KEY);
-        const queue = raw ? JSON.parse(raw) : [];
-        queue.push({ id: selectedPlan.id, businessName: selectedPlan.businessName, sections: selectedPlan.sections });
-        localStorage.setItem(PLAN_EDITS_QUEUE_KEY, JSON.stringify(queue));
-        localStorage.setItem(
-          PLANS_CACHE_KEY,
-          JSON.stringify(plans.map((p) => (p.id === selectedPlan.id ? selectedPlan : p)))
-        );
-        notify('Saved edits offline ("Works Without Data"). Will sync when back online.', 'info');
-      } finally {
-        setSaving(false);
+    const updatedList = (plans ?? []).map((p) => (p.id === selectedPlan.id ? selectedPlan : p));
+    writeJson(STORAGE_KEYS.PLANS, updatedList);
+    setPlans(updatedList);
+
+    if (!navigator.onLine || selectedPlan.id < 0) {
+      if (selectedPlan.id > 0) {
+        enqueueSync('PATCH', `/api/business-plans/${selectedPlan.id}`, {
+          businessName: selectedPlan.businessName,
+          sections: selectedPlan.sections,
+        });
       }
+      setSaving(false);
+      notify('Saved locally — will sync when online.', 'info');
       return;
     }
+
     try {
       const res = await apiFetch<{ plan: BusinessPlanRecord }>(`/api/business-plans/${selectedPlan.id}`, {
         method: 'PATCH',
@@ -274,7 +266,15 @@ export const BusinessPlanGenerator: React.FC<{
       setSelectedPlan(res.plan);
       notify('Business plan edits saved.', 'success');
     } catch (err: any) {
-      notify(err.message || 'Could not save edits.', 'error');
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('PATCH', `/api/business-plans/${selectedPlan.id}`, {
+          businessName: selectedPlan.businessName,
+          sections: selectedPlan.sections,
+        });
+        notify('Saved locally — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Could not save edits.', 'error');
+      }
     } finally {
       setSaving(false);
     }
@@ -538,7 +538,9 @@ export const BusinessIdeaLab: React.FC<{
   onTurnIntoPlan: (idea: BusinessIdeaRecord) => void;
 }> = ({ onTurnIntoPlan }) => {
   const { notify, refreshWorkspace } = useAuth();
-  const [ideas, setIdeas] = useState<BusinessIdeaRecord[]>([]);
+  const [ideas, setIdeas] = useState<BusinessIdeaRecord[]>(() =>
+    readJson<BusinessIdeaRecord[]>(STORAGE_KEYS.IDEAS, [])
+  );
   const [capitalTier, setCapitalTier] = useState<'zero' | 'low' | 'growth'>('zero');
   const [industry, setIndustry] = useState('');
   const [location, setLocation] = useState('Harare, Zimbabwe');
@@ -546,11 +548,19 @@ export const BusinessIdeaLab: React.FC<{
   const [generating, setGenerating] = useState(false);
 
   const loadIdeas = useCallback(async () => {
+    const localIdeas = readJson<BusinessIdeaRecord[]>(STORAGE_KEYS.IDEAS, []);
     try {
       const data = await apiFetch<{ ideas: BusinessIdeaRecord[] }>('/api/ideas');
-      setIdeas(Array.isArray(data?.ideas) ? data.ideas : []);
+      const apiIdeas = Array.isArray(data?.ideas) ? data.ideas : [];
+      const offlineOnly = localIdeas.filter((i) => i.id < 0);
+      const merged = [...offlineOnly, ...apiIdeas];
+      setIdeas(merged);
+      writeJson(STORAGE_KEYS.IDEAS, merged);
     } catch (err: any) {
-      notify(err.message || 'Could not load ideas.', 'error');
+      setIdeas(localIdeas);
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load ideas.', 'error');
+      }
     }
   }, [notify]);
 
@@ -561,24 +571,45 @@ export const BusinessIdeaLab: React.FC<{
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setGenerating(true);
+    const payload = { capitalTier, industry, location, skills };
     try {
       await apiFetch('/api/ideas/generate', {
         method: 'POST',
-        body: JSON.stringify({ capitalTier, industry, location, skills }),
+        body: JSON.stringify(payload),
       });
       await loadIdeas();
       await refreshWorkspace();
       notify('4 tailored business ideas saved (+100 XP).', 'success');
     } catch (err: any) {
-      notify(err.message || 'Failed to generate ideas.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const offlineIdeas = generateOfflineBusinessIdeas(payload) as BusinessIdeaRecord[];
+        const next = [...offlineIdeas, ...readJson<BusinessIdeaRecord[]>(STORAGE_KEYS.IDEAS, [])];
+        writeJson(STORAGE_KEYS.IDEAS, next);
+        setIdeas(next);
+        awardLocalXp(100);
+        enqueueSync('POST', '/api/ideas/generate', payload);
+        await refreshWorkspace();
+        notify('4 tailored business ideas generated & saved locally (+100 XP) — will sync when online.', 'info');
+      } else {
+        notify(err.message || 'Failed to generate ideas.', 'error');
+      }
     } finally {
       setGenerating(false);
     }
   };
 
   const handleDelete = async (id: number) => {
-    await apiFetch(`/api/ideas/${id}`, { method: 'DELETE' });
-    setIdeas((prev) => prev.filter((i) => i.id !== id));
+    const next = (ideas ?? []).filter((i) => i.id !== id);
+    setIdeas(next);
+    writeJson(STORAGE_KEYS.IDEAS, next);
+    if (id < 0) return;
+    try {
+      await apiFetch(`/api/ideas/${id}`, { method: 'DELETE' });
+    } catch (err: any) {
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('DELETE', `/api/ideas/${id}`);
+      }
+    }
   };
 
   return (

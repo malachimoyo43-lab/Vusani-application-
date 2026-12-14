@@ -19,7 +19,17 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
+import {
+  enqueueSync,
+  getLocalAcademyData,
+  getLocalFinanceData,
+  getLocalMarketplaceData,
+  getLocalWorkspace,
+  readJson,
+  saveLocalWorkspace,
+  STORAGE_KEYS,
+} from '../lib/offlineStore.ts';
 import { shareViaIOSSheet, triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { useResponsive } from '../hooks/useResponsive.ts';
 
@@ -108,14 +118,55 @@ const ActivityRings: React.FC<{ xpPct: number; ledgerPct: number; streakPct: num
   );
 };
 
+function buildLocalDashboardSummary(): DashboardSummary {
+  const fin = getLocalFinanceData();
+  const plans = readJson<any[]>(STORAGE_KEYS.PLANS, []);
+  const ideas = readJson<any[]>(STORAGE_KEYS.IDEAS, []);
+  const academy = getLocalAcademyData();
+  const mkt = getLocalMarketplaceData();
+
+  const txs = Array.isArray(fin.transactions) ? fin.transactions : [];
+  const actuals = txs.filter((t) => t?.recordSource === 'actual');
+  const estimates = txs.filter((t) => t?.recordSource === 'ai_estimate');
+
+  const revenue = actuals
+    .filter((t) => t?.type === 'income' || t?.type === 'sale')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+  const salesTotal = actuals
+    .filter((t) => t?.type === 'sale')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+  const expenses = actuals
+    .filter((t) => t?.type === 'expense')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+  const estimatedRevenue = estimates
+    .filter((t) => t?.type === 'income' || t?.type === 'sale')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+
+  return {
+    metrics: {
+      revenue,
+      salesTotal,
+      expenses,
+      netProfit: revenue - expenses,
+      estimatedRevenue,
+      transactionCount: txs.length,
+      businessPlansCount: Array.isArray(plans) ? plans.length : 0,
+      ideasCount: Array.isArray(ideas) ? ideas.length : 0,
+      coursesActive: Array.isArray(academy.enrollments) ? academy.enrollments.length : 0,
+      ordersCount: Array.isArray(mkt.orders) ? mkt.orders.length : 0,
+    },
+    recentTransactions: txs.slice(0, 8),
+  };
+}
+
 export const DashboardHome: React.FC<DashboardHomeProps> = ({
   onNavigate,
   onOpenQuickActions,
 }) => {
   const { profile, activeBusiness, businesses, achievements, refreshWorkspace, notify } = useAuth();
   const { size } = useResponsive();
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [summary, setSummary] = useState<DashboardSummary>(() => buildLocalDashboardSummary());
+  const [loading, setLoading] = useState(false);
   const [insights, setInsights] = useState<Array<{ title: string; actionStep: string; impactArea: string }>>([]);
   const [loadingInsights, setLoadingInsights] = useState(false);
   const [customizing, setCustomizing] = useState(false);
@@ -125,13 +176,15 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
     : ALL_WIDGETS.map((w) => w.id);
 
   const loadSummary = useCallback(async () => {
-    setLoading(true);
+    setSummary(buildLocalDashboardSummary());
     try {
       const qs = activeBusiness ? `?businessId=${activeBusiness.id}` : '';
       const data = await apiFetch<DashboardSummary>(`/api/dashboard/summary${qs}`);
-      setSummary(data);
+      if (data?.metrics) setSummary(data);
     } catch (err: any) {
-      notify(err.message || 'Could not load dashboard summary.', 'error');
+      if (!isBackendUnavailableError(err)) {
+        notify(err.message || 'Could not load dashboard summary.', 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -142,7 +195,6 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   }, [loadSummary]);
 
   const handleGenerateInsights = async () => {
-    if (!summary) return;
     triggerHaptic('medium');
     setLoadingInsights(true);
     try {
@@ -163,7 +215,35 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
       setInsights(res.insights || []);
       triggerHaptic('success');
     } catch (err: any) {
-      notify(err.message || 'Could not generate AI insights.', 'error');
+      if (isBackendUnavailableError(err)) {
+        const rev = summary.metrics.revenue;
+        const exp = summary.metrics.expenses;
+        setInsights([
+          {
+            impactArea: 'Cashflow & Pricing',
+            title: rev > 0 ? 'Protect Margins Across USD & ZiG' : 'Log Your First 5 Sales Offline',
+            actionStep:
+              exp > rev * 0.7
+                ? 'Your costs exceed 70% of revenue — open Finance > Smart Price Calculator to factor transport and 2% EcoCash fees.'
+                : 'Use Studios > Finance to record daily cash and EcoCash sales so your Profit & Loss stays accurate.',
+          },
+          {
+            impactArea: 'Formalization & Trust',
+            title: 'Complete Zimbabwe Registration Steps',
+            actionStep:
+              'Check off DCIP Name Search, PBC, and ZIMRA BPN inside Studios > Zim Registration to unlock corporate tenders.',
+          },
+          {
+            impactArea: 'Customer Acquisition',
+            title: 'Launch WhatsApp + Marketplace Orders',
+            actionStep:
+              'List your top product in Market Hub with your WhatsApp and EcoCash number so buyers order in one tap.',
+          },
+        ]);
+        triggerHaptic('success');
+      } else {
+        notify(err.message || 'Could not generate AI insights.', 'error');
+      }
     } finally {
       setLoadingInsights(false);
     }
@@ -174,6 +254,10 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
     const next = visibleWidgets.includes(widgetId)
       ? visibleWidgets.filter((id) => id !== widgetId)
       : [...visibleWidgets, widgetId];
+    const ws = getLocalWorkspace();
+    if (ws.user) {
+      saveLocalWorkspace({ ...ws, user: { ...ws.user, dashboardLayout: next } });
+    }
     try {
       await apiFetch('/api/me', {
         method: 'PATCH',
@@ -181,7 +265,12 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
       });
       await refreshWorkspace();
     } catch (err: any) {
-      notify(err.message || 'Could not save layout.', 'error');
+      if (isBackendUnavailableError(err)) {
+        enqueueSync('PATCH', '/api/me', { dashboardLayout: next });
+        await refreshWorkspace();
+      } else {
+        notify(err.message || 'Could not save layout.', 'error');
+      }
     }
   };
 
