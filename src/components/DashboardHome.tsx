@@ -191,8 +191,15 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const founderName = profile?.displayName || profile?.email?.split('@')[0] || 'Founder';
 
-  const cashflowSeries = (summary?.recentTransactions || [])
-    .filter((t) => t.recordSource === 'actual')
+  const safeBusinesses = Array.isArray(businesses) ? businesses : [];
+  const safeAchievements = Array.isArray(achievements) ? achievements : [];
+  const safeInsights = Array.isArray(insights) ? insights : [];
+  const safeRecentTx = Array.isArray(summary?.recentTransactions)
+    ? summary.recentTransactions
+    : [];
+
+  const cashflowSeries = safeRecentTx
+    .filter((t) => t?.recordSource === 'actual')
     .slice(0, 6)
     .reverse();
 
@@ -243,7 +250,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
         <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <p className="text-xs font-medium text-[#B7F36B]">
-              {profile?.role?.replace('_', ' ')} · {activeBusiness ? `${activeBusiness.name} (${activeBusiness.currency})` : `${businesses.length} ventures`}
+              {profile?.role?.replace('_', ' ')} · {activeBusiness ? `${activeBusiness.name} (${activeBusiness.currency})` : `${safeBusinesses.length} ventures`}
             </p>
             <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight">
               {greeting}, {founderName}.
@@ -396,7 +403,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
                 <p className="font-mono-num text-2xl font-bold mt-2">{profile?.xp ?? 0} XP</p>
                 <p className="text-xs text-white/70 mt-1 flex items-center gap-1.5">
                   <Flame className="w-3.5 h-3.5 text-[#B7F36B]" />
-                  {profile?.streakDays ?? 1}-day streak · {achievements.length} badges
+                  {profile?.streakDays ?? 1}-day streak · {safeAchievements.length} badges
                 </p>
               </motion.div>
             </>
@@ -515,13 +522,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
                 </button>
               </div>
 
-              {insights.length === 0 ? (
+              {safeInsights.length === 0 ? (
                 <div className="mt-6 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] p-5 text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75">
                   Click <strong>Analyze</strong> to let Vusani AI inspect your current business profile, plans ({m?.businessPlansCount ?? 0}), and recorded cashflow to suggest 3 immediate growth steps.
                 </div>
               ) : (
                 <div className="mt-5 space-y-3">
-                  {insights.map((ins, i) => (
+                  {safeInsights.map((ins, i) => (
                     <div key={i} className="rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] p-4 border border-black/5 dark:border-white/10">
                       <p className="text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">{ins.impactArea}</p>
                       <p className="text-sm font-semibold mt-0.5">{ins.title}</p>
@@ -548,13 +555,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
         {visibleWidgets.includes('transactions') && (
           <div className="lg:col-span-7 rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
             <h2 className="font-display text-lg font-bold">Recent Activity & Transactions</h2>
-            {!summary?.recentTransactions?.length ? (
+            {safeRecentTx.length === 0 ? (
               <p className="mt-4 text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">
                 Your transaction history is empty. Add income, sales, or expenses in Studios &gt; Finance.
               </p>
             ) : (
               <div className="mt-4 divide-y divide-black/10 dark:divide-white/10">
-                {summary.recentTransactions.map((tx) => (
+                {safeRecentTx.map((tx) => (
                   <div key={tx.id} className="py-3 flex items-center justify-between gap-4 text-sm">
                     <div className="min-w-0">
                       <p className="font-medium truncate">{tx.description}</p>

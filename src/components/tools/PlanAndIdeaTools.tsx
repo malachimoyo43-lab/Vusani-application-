@@ -167,22 +167,24 @@ export const BusinessPlanGenerator: React.FC<{
   const loadPlans = useCallback(async () => {
     try {
       const data = await apiFetch<{ plans: BusinessPlanRecord[] }>('/api/business-plans');
-      setPlans(data.plans);
+      const safePlans = Array.isArray(data?.plans) ? data.plans : [];
+      setPlans(safePlans);
       try {
-        localStorage.setItem(PLANS_CACHE_KEY, JSON.stringify(data.plans));
+        localStorage.setItem(PLANS_CACHE_KEY, JSON.stringify(safePlans));
       } catch {
         // ignore quota errors
       }
-      if (data.plans.length > 0 && !selectedPlan) {
-        setSelectedPlan(data.plans[0]);
+      if (safePlans.length > 0 && !selectedPlan) {
+        setSelectedPlan(safePlans[0]);
       }
     } catch (err: any) {
       try {
         const cached = localStorage.getItem(PLANS_CACHE_KEY);
         if (cached) {
-          const parsed = JSON.parse(cached) as BusinessPlanRecord[];
-          setPlans(parsed);
-          if (parsed.length > 0 && !selectedPlan) setSelectedPlan(parsed[0]);
+          const parsed = JSON.parse(cached);
+          const safeParsed = Array.isArray(parsed) ? (parsed as BusinessPlanRecord[]) : [];
+          setPlans(safeParsed);
+          if (safeParsed.length > 0 && !selectedPlan) setSelectedPlan(safeParsed[0]);
           notify('Works Without Data: loaded cached business plans offline.', 'info');
           return;
         }
@@ -202,7 +204,10 @@ export const BusinessPlanGenerator: React.FC<{
     try {
       const raw = localStorage.getItem(PLAN_EDITS_QUEUE_KEY);
       if (!raw) return;
-      const queued = JSON.parse(raw) as Array<{ id: number; businessName: string; sections: PlanSections }>;
+      const parsed = JSON.parse(raw);
+      const queued = Array.isArray(parsed)
+        ? (parsed as Array<{ id: number; businessName: string; sections: PlanSections }>)
+        : [];
       if (!queued.length) return;
       (async () => {
         for (const edit of queued) {
@@ -428,12 +433,12 @@ export const BusinessPlanGenerator: React.FC<{
         </form>
 
         <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <h3 className="font-display text-base font-bold">Saved Plans ({plans.length})</h3>
+          <h3 className="font-display text-base font-bold">Saved Plans ({(plans ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-60 overflow-y-auto">
-            {plans.length === 0 ? (
+            {(plans ?? []).length === 0 ? (
               <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">No business plans generated yet.</p>
             ) : (
-              plans.map((p) => (
+              (plans ?? []).map((p) => (
                 <button
                   key={p.id}
                   onClick={() => setSelectedPlan(p)}
@@ -543,7 +548,7 @@ export const BusinessIdeaLab: React.FC<{
   const loadIdeas = useCallback(async () => {
     try {
       const data = await apiFetch<{ ideas: BusinessIdeaRecord[] }>('/api/ideas');
-      setIdeas(data.ideas);
+      setIdeas(Array.isArray(data?.ideas) ? data.ideas : []);
     } catch (err: any) {
       notify(err.message || 'Could not load ideas.', 'error');
     }
@@ -626,7 +631,7 @@ export const BusinessIdeaLab: React.FC<{
         </button>
       </form>
 
-      {ideas.length === 0 ? (
+      {(ideas ?? []).length === 0 ? (
         <div className="rounded-2xl border border-dashed border-black/15 dark:border-white/15 p-10 text-center">
           <Lightbulb className="w-8 h-8 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
           <p className="mt-2 font-semibold text-sm">No saved ideas yet</p>
@@ -634,7 +639,7 @@ export const BusinessIdeaLab: React.FC<{
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-5">
-          {ideas.map((idea) => (
+          {(ideas ?? []).map((idea) => (
             <div key={idea.id} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-3">

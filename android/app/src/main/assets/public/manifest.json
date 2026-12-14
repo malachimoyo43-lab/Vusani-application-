@@ -1,0 +1,39 @@
+{
+  "id": "/",
+  "name": "Vusani - Business Assistant",
+  "short_name": "Vusani",
+  "description": "Rise. Work. Build. AI-powered business, fintech education & entrepreneurship ecosystem.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0F5F2F",
+  "theme_color": "#0F5F2F",
+  "orientation": "portrait",
+  "categories": ["business", "finance", "education", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

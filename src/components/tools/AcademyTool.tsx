@@ -50,9 +50,11 @@ export const AcademyTool: React.FC = () => {
   const loadAcademy = useCallback(async () => {
     try {
       const data = await apiFetch<{ courses: Course[]; enrollments: Enrollment[] }>('/api/academy');
-      setCourses(data.courses);
-      setEnrollments(data.enrollments);
-      if (data.courses.length > 0 && !activeCourse) setActiveCourse(data.courses[0]);
+      const safeCourses = Array.isArray(data?.courses) ? data.courses : [];
+      const safeEnrollments = Array.isArray(data?.enrollments) ? data.enrollments : [];
+      setCourses(safeCourses);
+      setEnrollments(safeEnrollments);
+      if (safeCourses.length > 0 && !activeCourse) setActiveCourse(safeCourses[0]);
     } catch (err: any) {
       notify(err.message || 'Could not load courses.', 'error');
     }
@@ -62,8 +64,10 @@ export const AcademyTool: React.FC = () => {
     loadAcademy();
   }, [loadAcademy]);
 
-  const activeEnrollment = enrollments.find((e) => e.courseId === activeCourse?.id);
-  const currentLesson = activeCourse?.lessons[activeLessonIdx];
+  const safeEnrollments = Array.isArray(enrollments) ? enrollments : [];
+  const safeCourses = Array.isArray(courses) ? courses : [];
+  const activeEnrollment = safeEnrollments.find((e) => e.courseId === activeCourse?.id);
+  const currentLesson = activeCourse?.lessons?.[activeLessonIdx];
 
   const markLessonComplete = async (lessonId: string) => {
     if (!activeCourse) return;
@@ -82,8 +86,9 @@ export const AcademyTool: React.FC = () => {
 
   const submitQuiz = async () => {
     if (!activeCourse) return;
-    const total = activeCourse.quiz.length;
-    const correct = activeCourse.quiz.filter((q, idx) => quizAnswers[idx] === q.correctIndex).length;
+    const quizList = Array.isArray(activeCourse.quiz) ? activeCourse.quiz : [];
+    const total = quizList.length;
+    const correct = quizList.filter((q, idx) => quizAnswers[idx] === q.correctIndex).length;
     const score = Math.round((correct / Math.max(1, total)) * 100);
     try {
       await apiFetch('/api/academy/progress', {
@@ -116,9 +121,10 @@ export const AcademyTool: React.FC = () => {
         </div>
 
         <div className="space-y-3">
-          {courses.map((c) => {
-            const enr = enrollments.find((e) => e.courseId === c.id);
-            const doneCount = enr?.completedLessonIds.length ?? 0;
+          {safeCourses.map((c) => {
+            const enr = safeEnrollments.find((e) => e.courseId === c.id);
+            const doneCount = enr?.completedLessonIds?.length ?? 0;
+            const totalLessons = c?.lessons?.length ?? 0;
             return (
               <button
                 key={c.id}
@@ -138,7 +144,7 @@ export const AcademyTool: React.FC = () => {
                 </p>
                 <h3 className="font-display text-sm font-bold mt-1">{c.title}</h3>
                 <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60 mt-2">
-                  Progress: {doneCount}/{c.lessons.length} lessons
+                  Progress: {doneCount}/{totalLessons} lessons
                   {enr?.certificateCode ? ' · Certified' : ''}
                 </p>
               </button>
@@ -179,8 +185,8 @@ export const AcademyTool: React.FC = () => {
 
             {/* Lesson Tabs */}
             <div className="flex flex-wrap gap-2">
-              {activeCourse.lessons.map((l, idx) => {
-                const isDone = activeEnrollment?.completedLessonIds.includes(l.id);
+              {(activeCourse.lessons ?? []).map((l, idx) => {
+                const isDone = (activeEnrollment?.completedLessonIds ?? []).includes(l.id);
                 return (
                   <button
                     key={l.id}
@@ -212,7 +218,7 @@ export const AcademyTool: React.FC = () => {
                 <div className="space-y-1.5">
                   <p className="text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">Key Action Takeaways</p>
                   <ul className="list-disc pl-5 text-sm space-y-1">
-                    {currentLesson.keyTakeaways.map((k) => (
+                    {(currentLesson.keyTakeaways ?? []).map((k) => (
                       <li key={k}>{k}</li>
                     ))}
                   </ul>
@@ -221,7 +227,7 @@ export const AcademyTool: React.FC = () => {
                   onClick={() => markLessonComplete(currentLesson.id)}
                   className="px-4 py-2 rounded-xl bg-[#0F5F2F] text-white text-xs font-semibold"
                 >
-                  {activeEnrollment?.completedLessonIds.includes(currentLesson.id)
+                  {(activeEnrollment?.completedLessonIds ?? []).includes(currentLesson.id)
                     ? 'Completed'
                     : 'Mark Lesson Complete (+35 XP)'}
                 </button>
@@ -238,11 +244,11 @@ export const AcademyTool: React.FC = () => {
                   </span>
                 )}
               </div>
-              {activeCourse.quiz.map((q, qIdx) => (
+              {(activeCourse.quiz ?? []).map((q, qIdx) => (
                 <div key={qIdx} className="space-y-2">
                   <p className="text-sm font-medium">{qIdx + 1}. {q.question}</p>
                   <div className="grid sm:grid-cols-2 gap-2">
-                    {q.options.map((opt, oIdx) => (
+                    {(q.options ?? []).map((opt, oIdx) => (
                       <button
                         key={oIdx}
                         onClick={() => setQuizAnswers({ ...quizAnswers, [qIdx]: oIdx })}

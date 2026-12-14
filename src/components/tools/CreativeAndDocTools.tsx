@@ -44,8 +44,9 @@ export const CreativeStudioTool: React.FC = () => {
   const loadAssets = useCallback(async () => {
     try {
       const data = await apiFetch<{ assets: CreativeAsset[] }>('/api/creative');
-      setAssets(data.assets);
-      if (data.assets.length > 0 && !selected) setSelected(data.assets[0]);
+      const safeAssets = Array.isArray(data?.assets) ? data.assets : [];
+      setAssets(safeAssets);
+      if (safeAssets.length > 0 && !selected) setSelected(safeAssets[0]);
     } catch (err: any) {
       notify(err.message || 'Could not load creative assets.', 'error');
     }
@@ -178,9 +179,9 @@ export const CreativeStudioTool: React.FC = () => {
         </form>
 
         <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <h3 className="font-display text-sm font-bold">Saved Designs ({assets.length})</h3>
+          <h3 className="font-display text-sm font-bold">Saved Designs ({(assets ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
-            {assets.map((a) => (
+            {(assets ?? []).map((a) => (
               <button
                 key={a.id}
                 onClick={() => setSelected(a)}
@@ -232,11 +233,11 @@ export const CreativeStudioTool: React.FC = () => {
               <p className="text-sm mt-1 whitespace-pre-wrap">{selected.caption}</p>
             </div>
 
-            {selected.calendarItems?.length > 0 && (
+            {(selected.calendarItems?.length ?? 0) > 0 && (
               <div>
                 <p className="text-xs font-semibold mb-2">7-Day Social Media Calendar</p>
                 <div className="grid sm:grid-cols-2 gap-2">
-                  {selected.calendarItems.map((c, idx) => (
+                  {(selected.calendarItems ?? []).map((c, idx) => (
                     <div key={idx} className="p-3 rounded-xl border border-black/10 dark:border-white/10 text-xs">
                       <p className="font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">{c.day} · {c.format}</p>
                       <p className="mt-0.5">{c.topic}</p>
@@ -270,8 +271,9 @@ export const DocumentGeneratorTool: React.FC = () => {
   const loadDocs = useCallback(async () => {
     try {
       const data = await apiFetch<{ documents: GeneratedDocument[] }>('/api/documents');
-      setDocs(data.documents);
-      if (data.documents.length > 0 && !selected) setSelected(data.documents[0]);
+      const safeDocs = Array.isArray(data?.documents) ? data.documents : [];
+      setDocs(safeDocs);
+      if (safeDocs.length > 0 && !selected) setSelected(safeDocs[0]);
     } catch (err: any) {
       notify(err.message || 'Could not load documents.', 'error');
     }
@@ -362,9 +364,9 @@ export const DocumentGeneratorTool: React.FC = () => {
         </form>
 
         <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <h3 className="font-display text-sm font-bold">Saved Documents ({docs.length})</h3>
+          <h3 className="font-display text-sm font-bold">Saved Documents ({(docs ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
-            {docs.map((d) => (
+            {(docs ?? []).map((d) => (
               <button
                 key={d.id}
                 onClick={() => setSelected(d)}

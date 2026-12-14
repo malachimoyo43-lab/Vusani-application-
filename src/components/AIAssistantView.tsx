@@ -58,7 +58,7 @@ export const AIAssistantView: React.FC = () => {
   const loadConversations = useCallback(async () => {
     try {
       const data = await apiFetch<{ conversations: Conversation[] }>('/api/ai/conversations?mode=business');
-      setConversations(data.conversations);
+      setConversations(Array.isArray(data?.conversations) ? data.conversations : []);
     } catch (err: any) {
       notify(err.message || 'Could not load chat history.', 'error');
     }
@@ -81,7 +81,7 @@ export const AIAssistantView: React.FC = () => {
         `/api/ai/conversations/${id}/messages`
       );
       setActiveConvId(id);
-      setMessages(data.messages);
+      setMessages(Array.isArray(data?.messages) ? data.messages : []);
     } catch (err: any) {
       notify(err.message || 'Could not load messages.', 'error');
     }
@@ -208,13 +208,16 @@ export const AIAssistantView: React.FC = () => {
     }
   };
 
+  const safeConversations = Array.isArray(conversations) ? conversations : [];
+  const safeMessages = Array.isArray(messages) ? messages : [];
+
   const exportConversation = () => {
-    if (messages.length === 0) return;
+    if (safeMessages.length === 0) return;
     triggerHaptic('medium');
     exportTextPDF(
       'Vusani AI Advisory Transcript',
       activeBusiness ? `Business Context: ${activeBusiness.name}` : 'Vusani Business Assistant',
-      messages.map((m) => ({
+      safeMessages.map((m) => ({
         heading: m.role === 'user' ? 'Founder Question' : 'Vusani AI Guidance',
         body: m.content,
       })),
@@ -222,7 +225,7 @@ export const AIAssistantView: React.FC = () => {
     );
   };
 
-  const filteredConvs = savedOnly ? conversations.filter((c) => c.isSaved) : conversations;
+  const filteredConvs = savedOnly ? safeConversations.filter((c) => c?.isSaved) : safeConversations;
 
   return (
     <div className="grid lg:grid-cols-12 gap-6 min-h-[72vh]">
@@ -249,7 +252,7 @@ export const AIAssistantView: React.FC = () => {
             onClick={() => setSavedOnly(false)}
             className={`flex-1 py-1.5 rounded-lg font-medium transition-colors ${!savedOnly ? 'bg-white dark:bg-[#171C19] shadow-sm' : 'text-[#171C19]/60 dark:text-[#F7F7F0]/60'}`}
           >
-            All ({conversations.length})
+            All ({safeConversations.length})
           </button>
           <button
             onClick={() => setSavedOnly(true)}
@@ -317,7 +320,7 @@ export const AIAssistantView: React.FC = () => {
                 AI credits left
               </span>
             </div>
-            {messages.length > 0 && (
+            {safeMessages.length > 0 && (
               <button
                 onClick={exportConversation}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/5"
@@ -331,7 +334,7 @@ export const AIAssistantView: React.FC = () => {
 
         {/* Messages */}
         <div ref={scrollRef} className="flex-1 p-5 sm:p-6 overflow-y-auto space-y-5 max-h-[540px]">
-          {messages.length === 0 ? (
+          {safeMessages.length === 0 ? (
             <div className="py-6">
               <p className="text-sm font-semibold">Suggested starting questions</p>
               <div className="mt-4 grid sm:grid-cols-2 gap-3">
@@ -349,7 +352,7 @@ export const AIAssistantView: React.FC = () => {
               </div>
             </div>
           ) : (
-            messages.map((m) => (
+            safeMessages.map((m) => (
               <motion.div
                 key={m.id}
                 initial={{ opacity: 0, y: 8 }}

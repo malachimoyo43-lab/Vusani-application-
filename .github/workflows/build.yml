@@ -32,8 +32,11 @@ jobs:
 
       - name: Sync Capacitor
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
-          npx cap add android
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets --legacy-peer-deps
+          if [ ! -d "android" ]; then
+            npx cap add android
+            npx capacitor-assets generate --android --assetPath resources --iconBackgroundColor '#0F5F2F' --iconBackgroundColorDark '#0F5F2F' --splashBackgroundColor '#0F5F2F' --splashBackgroundColorDark '#092A1A'
+          fi
           npx cap sync android
 
       - name: Build APK

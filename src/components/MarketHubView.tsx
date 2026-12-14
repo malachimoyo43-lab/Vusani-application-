@@ -154,9 +154,9 @@ export const MarketHubView: React.FC = () => {
         apiFetch<{ virtualBalance: number; trades: VirtualTrade[] }>('/api/market-hub/simulator'),
         apiFetch<{ traders: LeaderboardTrader[] }>('/api/market-hub/leaderboard'),
       ]);
-      setVirtualBalance(sim.virtualBalance);
-      setTrades(sim.trades);
-      setTopTraders(lb.traders || []);
+      setVirtualBalance(typeof sim?.virtualBalance === 'number' ? sim.virtualBalance : 10000);
+      setTrades(Array.isArray(sim?.trades) ? sim.trades : []);
+      setTopTraders(Array.isArray(lb?.traders) ? lb.traders : []);
     } catch (err: any) {
       notify(err.message || 'Could not load simulator.', 'error');
     }
@@ -165,7 +165,7 @@ export const MarketHubView: React.FC = () => {
   const loadLessonProgress = useCallback(async () => {
     try {
       const data = await apiFetch<{ completedLessonIds: string[] }>('/api/market-hub/lessons/progress');
-      setCompletedLessons(data.completedLessonIds || []);
+      setCompletedLessons(Array.isArray(data?.completedLessonIds) ? data.completedLessonIds : []);
     } catch {
       // ignore initial progress retry
     }
@@ -178,11 +178,18 @@ export const MarketHubView: React.FC = () => {
         candles: CandlePoint[];
         orderBook: { bids: OrderBookLevel[]; asks: OrderBookLevel[]; spread: number; spreadPct: number };
       }>(`/api/market-hub/live?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(timeframe)}`);
-      setQuotes(data.quotes || []);
-      setCandles(data.candles || []);
-      setOrderBook(data.orderBook || { bids: [], asks: [], spread: 0, spreadPct: 0 });
-      if (data.candles?.length) {
-        setHudCandle(data.candles[data.candles.length - 1]);
+      const safeQuotesData = Array.isArray(data?.quotes) ? data.quotes : [];
+      const safeCandlesData = Array.isArray(data?.candles) ? data.candles : [];
+      setQuotes(safeQuotesData);
+      setCandles(safeCandlesData);
+      setOrderBook({
+        bids: Array.isArray(data?.orderBook?.bids) ? data.orderBook.bids : [],
+        asks: Array.isArray(data?.orderBook?.asks) ? data.orderBook.asks : [],
+        spread: Number(data?.orderBook?.spread ?? 0),
+        spreadPct: Number(data?.orderBook?.spreadPct ?? 0),
+      });
+      if (safeCandlesData.length > 0) {
+        setHudCandle(safeCandlesData[safeCandlesData.length - 1]);
       }
     } catch {
       // silent transient poll retry
@@ -293,13 +300,19 @@ export const MarketHubView: React.FC = () => {
     };
   }, [candles, chartType, showIndicators]);
 
-  const activeQuote = quotes.find((q) => q.symbol === symbol);
-  const latestPrice = activeQuote?.price ?? candles[candles.length - 1]?.close ?? 0;
+  const safeQuotes = Array.isArray(quotes) ? quotes : [];
+  const safeCandles = Array.isArray(candles) ? candles : [];
+  const safeTrades = Array.isArray(trades) ? trades : [];
+  const safeCompletedLessons = Array.isArray(completedLessons) ? completedLessons : [];
+  const safeTopTraders = Array.isArray(topTraders) ? topTraders : [];
+
+  const activeQuote = safeQuotes.find((q) => q.symbol === symbol);
+  const latestPrice = activeQuote?.price ?? safeCandles[safeCandles.length - 1]?.close ?? 0;
   const decimals = activeQuote?.decimals ?? 2;
 
-  const quotePriceMap = new Map(quotes.map((q) => [q.symbol, q.price]));
-  const openTrades = trades.filter((t) => t.status === 'open');
-  const closedTrades = trades.filter((t) => t.status === 'closed');
+  const quotePriceMap = new Map(safeQuotes.map((q) => [q.symbol, q.price]));
+  const openTrades = safeTrades.filter((t) => t?.status === 'open');
+  const closedTrades = safeTrades.filter((t) => t?.status === 'closed');
   const realizedPnl = closedTrades.reduce((acc, tr) => acc + (tr.pnl ?? 0), 0);
   const unrealizedPnl = openTrades.reduce((acc, tr) => {
     const live = quotePriceMap.get(tr.symbol) ?? tr.entryPrice;
@@ -307,10 +320,10 @@ export const MarketHubView: React.FC = () => {
     return acc + pnl;
   }, 0);
   const weeklyPnlTotal = realizedPnl + unrealizedPnl;
-  const equity = virtualBalance + unrealizedPnl;
+  const equity = (virtualBalance ?? 10000) + unrealizedPnl;
   const usedMargin = openTrades.reduce((acc, tr) => acc + tr.entryPrice * tr.units * 0.2, 0);
 
-  const goldQuote = quotes.find((q) => q.symbol === 'XAUUSD');
+  const goldQuote = safeQuotes.find((q) => q.symbol === 'XAUUSD');
 
   const loadDailyChallenge = () => {
     triggerHaptic('medium');
@@ -492,17 +505,17 @@ export const MarketHubView: React.FC = () => {
     }
   };
 
-  const lessonCompletedCount = MARKET_LESSONS_30.filter((l) => completedLessons.includes(l.id)).length;
+  const lessonCompletedCount = MARKET_LESSONS_30.filter((l) => safeCompletedLessons.includes(l.id)).length;
   const completionPct = Math.round((lessonCompletedCount / MARKET_LESSONS_30.length) * 100);
   const nextIncompleteLesson =
-    MARKET_LESSONS_30.find((l) => !completedLessons.includes(l.id)) || MARKET_LESSONS_30[0];
+    MARKET_LESSONS_30.find((l) => !safeCompletedLessons.includes(l.id)) || MARKET_LESSONS_30[0];
 
   const isLessonUnlocked = (lesson: MarketLessonItem) =>
-    lesson.order === 1 || completedLessons.includes(`lesson-${lesson.order - 1}`);
+    lesson.order === 1 || safeCompletedLessons.includes(`lesson-${lesson.order - 1}`);
 
   const visibleLessons = MARKET_LESSONS_30.filter((l) => l.level === levelFilter);
   const activeLesson = MARKET_LESSONS_30.find((l) => l.id === activeLessonId) || MARKET_LESSONS_30[0];
-  const isLevel3Certified = completedLessons.includes('lesson-30');
+  const isLevel3Certified = safeCompletedLessons.includes('lesson-30');
 
   return (
     <div className="rounded-3xl bg-[#092A1A] text-[#F7F7F0] p-4 sm:p-6 lg:p-7 border border-[#0F5F2F] space-y-5">
@@ -618,7 +631,7 @@ export const MarketHubView: React.FC = () => {
 
       {/* Live 6-Market Watchlist */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        {quotes.map((q) => {
+        {safeQuotes.map((q) => {
           const active = symbol === q.symbol;
           const up = q.change24hPct >= 0;
           return (
@@ -729,7 +742,7 @@ export const MarketHubView: React.FC = () => {
                 <span className="text-right">Size</span>
                 <span className="text-right">Total</span>
               </div>
-              {orderBook.asks.slice(-6).map((ask, i) => (
+              {(orderBook?.asks ?? []).slice(-6).map((ask, i) => (
                 <div key={`ask-${i}`} className="grid grid-cols-3 font-mono-num text-[11px] text-red-400 py-0.5">
                   <span>{ask.price.toFixed(decimals)}</span>
                   <span className="text-right text-white/80">{ask.size.toFixed(2)}</span>
@@ -739,10 +752,10 @@ export const MarketHubView: React.FC = () => {
 
               <div className="my-2 py-1.5 border-y border-white/10 flex items-center justify-between font-mono-num">
                 <span className="text-sm font-bold text-[#B7F36B]">{latestPrice.toFixed(decimals)}</span>
-                <span className="text-[10px] text-white/60">{orderBook.spreadPct}% spread</span>
+                <span className="text-[10px] text-white/60">{orderBook?.spreadPct ?? 0}% spread</span>
               </div>
 
-              {orderBook.bids.slice(0, 6).map((bid, i) => (
+              {(orderBook?.bids ?? []).slice(0, 6).map((bid, i) => (
                 <div key={`bid-${i}`} className="grid grid-cols-3 font-mono-num text-[11px] text-[#B7F36B] py-0.5">
                   <span>{bid.price.toFixed(decimals)}</span>
                   <span className="text-right text-white/80">{bid.size.toFixed(2)}</span>
@@ -933,7 +946,7 @@ export const MarketHubView: React.FC = () => {
                 </form>
               )}
 
-              {trades.length === 0 ? (
+              {safeTrades.length === 0 ? (
                 <p className="mt-4 text-xs text-white/60">
                   No practice positions opened yet. Write your Trade Journal thesis on the left and execute against live market prices.
                 </p>
@@ -951,7 +964,7 @@ export const MarketHubView: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/10">
-                      {trades.map((tr) => {
+                      {safeTrades.map((tr) => {
                         const mark =
                           tr.status === 'open'
                             ? quotePriceMap.get(tr.symbol) ?? tr.entryPrice
@@ -1043,7 +1056,7 @@ export const MarketHubView: React.FC = () => {
               <span className="text-[11px] text-white/60">Top 10 Leaderboard featured on Vusani Instagram</span>
             </div>
             <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
-              {topTraders.slice(0, 10).map((t, idx) => (
+              {safeTopTraders.slice(0, 10).map((t, idx) => (
                 <div
                   key={t.id}
                   className={`rounded-xl p-3 border ${

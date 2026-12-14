@@ -1,0 +1,49 @@
+{
+  "appName": "Vusani",
+  "appId": "com.vusani.app",
+  "assetPath": "resources",
+  "platforms": {
+    "android": {
+      "icon": {
+        "sources": [
+          "resources/icon-only.png"
+        ],
+        "backgroundColor": "#0F5F2F",
+        "backgroundColorDark": "#0F5F2F",
+        "outputDir": "android/app/src/main/res",
+        "densities": [
+          "mipmap-mdpi",
+          "mipmap-hdpi",
+          "mipmap-xhdpi",
+          "mipmap-xxhdpi",
+          "mipmap-xxxhdpi",
+          "mipmap-anydpi-v26"
+        ]
+      },
+      "splash": {
+        "sources": [
+          "resources/splash.png",
+          "resources/splash-only.png",
+          "resources/splash-dark.png"
+        ],
+        "backgroundColor": "#0F5F2F",
+        "backgroundColorDark": "#092A1A",
+        "outputDir": "android/app/src/main/res",
+        "densities": [
+          "drawable",
+          "drawable-port-mdpi",
+          "drawable-port-hdpi",
+          "drawable-port-xhdpi",
+          "drawable-port-xxhdpi",
+          "drawable-port-xxxhdpi",
+          "drawable-land-mdpi",
+          "drawable-land-hdpi",
+          "drawable-land-xhdpi",
+          "drawable-land-xxhdpi",
+          "drawable-land-xxxhdpi"
+        ]
+      }
+    }
+  },
+  "capacitorAssetsCli": "npx capacitor-assets generate --android --assetPath resources --iconBackgroundColor '#0F5F2F' --iconBackgroundColorDark '#0F5F2F' --splashBackgroundColor '#0F5F2F' --splashBackgroundColorDark '#092A1A'"
+}

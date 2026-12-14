@@ -102,11 +102,11 @@ export const ProfileAndAdminView: React.FC<{
         apiFetch<{ leaderboard: any[] }>('/api/gamification/leaderboard'),
         apiFetch<{ referralCode: string; friendsJoined: number; proWeeksEarned: number }>('/api/referrals/summary'),
       ]);
-      setLeaderboard(lb.leaderboard);
-      setReferralSummary(ref);
+      setLeaderboard(Array.isArray(lb?.leaderboard) ? lb.leaderboard : []);
+      setReferralSummary(ref || null);
       if (profile?.role === 'admin') {
         const adm = await apiFetch<any>('/api/admin/overview');
-        setAdminData(adm);
+        setAdminData(adm || null);
       }
     } catch {
       // ignore if non-admin
@@ -213,6 +213,9 @@ export const ProfileAndAdminView: React.FC<{
 
   const subLimits = settings?.subscriptions || {};
   const currentLimit = subLimits[profile?.subscriptionTier || 'free']?.aiLimit ?? 500;
+  const safeBusinesses = Array.isArray(businesses) ? businesses : [];
+  const safeAchievements = Array.isArray(achievements) ? achievements : [];
+  const safeLeaderboard = Array.isArray(leaderboard) ? leaderboard : [];
 
   return (
     <div className="space-y-6">
@@ -220,7 +223,7 @@ export const ProfileAndAdminView: React.FC<{
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'profile', label: 'Account & Subscription', icon: UserCheck },
-            { id: 'businesses', label: `Businesses (${businesses.length})`, icon: Building2 },
+            { id: 'businesses', label: `Businesses (${safeBusinesses.length})`, icon: Building2 },
             { id: 'rewards', label: 'XP & Leaderboard', icon: Trophy },
             ...(profile?.role === 'admin' ? [{ id: 'admin', label: 'Admin Panel', icon: ShieldCheck }] : []),
           ].map((t) => {
@@ -469,12 +472,12 @@ export const ProfileAndAdminView: React.FC<{
           </form>
 
           <div className="lg:col-span-7 space-y-3">
-            {businesses.length === 0 ? (
+            {safeBusinesses.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-black/15 dark:border-white/15 p-10 text-center text-sm text-[#171C19]/60">
                 No businesses added yet. Create your first venture on the left.
               </div>
             ) : (
-              businesses.map((b) => (
+              safeBusinesses.map((b) => (
                 <div
                   key={b.id}
                   className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 bg-white dark:bg-[#171C19] ${
@@ -595,7 +598,7 @@ export const ProfileAndAdminView: React.FC<{
                     target: 1,
                     title: 'Top 10 Leaderboard = Featured on Vusani Instagram',
                     desc: 'Top 10 builders & traders receive a weekly Vusani Instagram spotlight.',
-                    unlocked: leaderboard.slice(0, 10).some((u) => u.id === profile?.id),
+                    unlocked: safeLeaderboard.slice(0, 10).some((u) => u.id === profile?.id),
                   },
                 ].map((tier) => (
                   <div
@@ -623,13 +626,13 @@ export const ProfileAndAdminView: React.FC<{
             <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
               <h2 className="font-display text-lg font-bold flex items-center gap-2">
                 <Award className="w-5 h-5 text-[#0F5F2F] dark:text-[#B7F36B]" />
-                Unlocked Achievements ({achievements.length})
+                Unlocked Achievements ({safeAchievements.length})
               </h2>
               <div className="mt-4 space-y-3 max-h-80 overflow-y-auto">
-                {achievements.length === 0 ? (
+                {safeAchievements.length === 0 ? (
                   <p className="text-sm text-[#171C19]/60">Complete business milestones across Vusani to earn badges and XP.</p>
                 ) : (
-                  achievements.map((a) => (
+                  safeAchievements.map((a) => (
                     <div key={a.id} className="p-4 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] flex items-center justify-between gap-3">
                       <div>
                         <p className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">{a.title}</p>
@@ -645,7 +648,7 @@ export const ProfileAndAdminView: React.FC<{
             <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
               <h2 className="font-display text-lg font-bold">Top 10 Builder Leaderboard (Instagram Spotlight)</h2>
               <div className="mt-4 divide-y divide-black/10 dark:divide-white/10 text-sm">
-                {leaderboard.map((u, idx) => (
+                {safeLeaderboard.map((u, idx) => (
                   <div key={u.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <span className="font-mono-num w-6 text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">#{idx + 1}</span>
@@ -675,11 +678,11 @@ export const ProfileAndAdminView: React.FC<{
         <div className="space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
             {[
-              { label: 'Users', val: adminData.users.length },
-              { label: 'Businesses', val: adminData.businesses.length },
-              { label: 'Listings', val: adminData.listings.length },
-              { label: 'Payments', val: adminData.payments.length },
-              { label: 'Open Reports', val: adminData.reports.filter((r: any) => r.status === 'open').length },
+              { label: 'Users', val: (adminData?.users ?? []).length },
+              { label: 'Businesses', val: (adminData?.businesses ?? []).length },
+              { label: 'Listings', val: (adminData?.listings ?? []).length },
+              { label: 'Payments', val: (adminData?.payments ?? []).length },
+              { label: 'Open Reports', val: (adminData?.reports ?? []).filter((r: any) => r?.status === 'open').length },
             ].map((stat) => (
               <div key={stat.label} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-4">
                 <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">{stat.label}</p>
@@ -703,7 +706,7 @@ export const ProfileAndAdminView: React.FC<{
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/5 dark:divide-white/5">
-                    {adminData.users.map((u: any) => (
+                    {(adminData?.users ?? []).map((u: any) => (
                       <tr key={u.id}>
                         <td className="py-2.5 pr-3">
                           <p className="font-semibold">{u.email}</p>
@@ -799,7 +802,7 @@ export const ProfileAndAdminView: React.FC<{
             <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
               <h3 className="font-display text-base font-bold">Marketplace Moderation & Reports</h3>
               <div className="mt-3 space-y-2 max-h-60 overflow-y-auto text-xs">
-                {adminData.listings.map((l: any) => (
+                {(adminData?.listings ?? []).map((l: any) => (
                   <div key={l.id} className="p-3 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] flex items-center justify-between gap-3">
                     <div>
                       <p className="font-semibold">{l.title}</p>

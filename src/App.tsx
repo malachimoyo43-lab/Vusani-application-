@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { motion } from 'motion/react';
 import {
   Briefcase,
   Home,
@@ -34,13 +35,36 @@ import { getSafeArea, scale } from './lib/responsive.ts';
 
 type MainTab = 'home' | 'assistant' | 'tools' | 'market' | 'marketplace' | 'profile';
 
-const NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'assistant', label: 'AI Partner', icon: MessageSquare },
-  { id: 'tools', label: 'Studios', icon: Briefcase },
-  { id: 'market', label: 'Markets', icon: TrendingUp },
-  { id: 'marketplace', label: 'Market Hub', icon: ShoppingBag },
-  { id: 'profile', label: 'Profile', icon: User },
+const TAB_TO_PATH: Record<MainTab, string> = {
+  home: '/',
+  assistant: '/ai',
+  tools: '/studios',
+  market: '/markets',
+  marketplace: '/market',
+  profile: '/profile',
+};
+
+function pathnameToTab(pathname: string): MainTab {
+  if (pathname.startsWith('/ai')) return 'assistant';
+  if (pathname.startsWith('/studios')) return 'tools';
+  if (pathname.startsWith('/markets')) return 'market';
+  if (pathname.startsWith('/market')) return 'marketplace';
+  if (pathname.startsWith('/profile')) return 'profile';
+  return 'home';
+}
+
+const NAV_ITEMS: Array<{
+  id: MainTab;
+  path: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'home', path: '/', label: 'Home', icon: Home },
+  { id: 'assistant', path: '/ai', label: 'AI Partner', icon: MessageSquare },
+  { id: 'tools', path: '/studios', label: 'Studios', icon: Briefcase },
+  { id: 'market', path: '/markets', label: 'Markets', icon: TrendingUp },
+  { id: 'marketplace', path: '/market', label: 'Market Hub', icon: ShoppingBag },
+  { id: 'profile', path: '/profile', label: 'Profile', icon: User },
 ];
 
 const VusaniShell: React.FC = () => {
@@ -55,14 +79,18 @@ const VusaniShell: React.FC = () => {
     toast,
   } = useAuth();
 
+  const location = useLocation();
+  const navigate = useNavigate();
   const { size, isPhone } = useResponsive();
   const safe = getSafeArea();
 
-  const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const activeTab = pathnameToTab(location.pathname || '/');
   const [subTool, setSubTool] = useState<BusinessSubTool>('planner');
   const [mktTab, setMktTab] = useState<MarketplaceSubTab>('listings');
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [quickPanelOpen, setQuickPanelOpen] = useState(false);
+
+  const safeBusinesses = Array.isArray(businesses) ? businesses : [];
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -77,9 +105,10 @@ const VusaniShell: React.FC = () => {
 
   const handleNavigate = (tab: string, sub?: string) => {
     triggerHaptic('light');
-    setActiveTab(tab as MainTab);
-    if (tab === 'tools' && sub) setSubTool(sub as BusinessSubTool);
-    if (tab === 'marketplace' && sub) setMktTab(sub as MarketplaceSubTab);
+    const resolvedTab = (tab in TAB_TO_PATH ? tab : 'home') as MainTab;
+    if (resolvedTab === 'tools' && sub) setSubTool(sub as BusinessSubTool);
+    if (resolvedTab === 'marketplace' && sub) setMktTab(sub as MarketplaceSubTab);
+    navigate(TAB_TO_PATH[resolvedTab]);
   };
 
   const aiQuota =
@@ -182,22 +211,23 @@ const VusaniShell: React.FC = () => {
         >
           {/* Left Zone: Brand + Business Selector */}
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <button
-              onClick={() => handleNavigate('home')}
+            <Link
+              to="/"
+              onClick={() => triggerHaptic('light')}
               className="flex items-center gap-2 font-display text-lg font-bold text-[#092A1A] dark:text-[#B7F36B] whitespace-nowrap shrink-0"
             >
               <AppIcon size={32} variant={theme === 'dark' ? 'dark' : 'default'} />
               <span className={size === 'smallPhone' ? 'hidden xs:inline' : ''}>Vusani</span>
-            </button>
+            </Link>
 
-            {businesses.length > 0 && (
+            {safeBusinesses.length > 0 && (
               <select
                 aria-label="Active Business Workspace"
                 value={activeBusiness?.id || ''}
                 onChange={(e) => setActiveBusinessId(Number(e.target.value))}
                 className="hidden lg:block max-w-[180px] truncate rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-2.5 py-1 text-xs font-medium"
               >
-                {businesses.map((b) => (
+                {safeBusinesses.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name} ({b.currency})
                   </option>
@@ -220,6 +250,7 @@ const VusaniShell: React.FC = () => {
           {/* Right Zone: Quick Panel + Spotlight + Install + Theme + XP */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => {
                 triggerHaptic('light');
                 setQuickPanelOpen(true);
@@ -231,6 +262,7 @@ const VusaniShell: React.FC = () => {
               <span className="hidden sm:inline">Quick</span>
             </button>
             <button
+              type="button"
               onClick={() => {
                 triggerHaptic('light');
                 setSpotlightOpen(true);
@@ -243,6 +275,7 @@ const VusaniShell: React.FC = () => {
             </button>
             <PWAInstallButton compact />
             <button
+              type="button"
               onClick={() => {
                 triggerHaptic('light');
                 toggleTheme();
@@ -252,12 +285,13 @@ const VusaniShell: React.FC = () => {
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
-            <button
-              onClick={() => handleNavigate('profile')}
+            <Link
+              to="/profile"
+              onClick={() => triggerHaptic('light')}
               className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-semibold whitespace-nowrap shrink-0"
             >
               {profile.xp ?? 0} XP
-            </button>
+            </Link>
           </div>
         </div>
       </header>
@@ -277,11 +311,11 @@ const VusaniShell: React.FC = () => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
-              <motion.button
+              <Link
                 key={item.id}
-                whileTap={{ scale: 0.97 }}
-                onClick={() => handleNavigate(item.id)}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-semibold transition-colors whitespace-nowrap ${
+                to={item.path}
+                onClick={() => triggerHaptic('light')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-semibold transition-colors active:scale-[0.98] whitespace-nowrap ${
                   active
                     ? 'bg-[#092A1A] text-[#B7F36B] shadow-sm'
                     : 'text-[#171C19]/75 dark:text-[#F7F7F0]/75 hover:bg-black/5 dark:hover:bg-white/5'
@@ -289,45 +323,43 @@ const VusaniShell: React.FC = () => {
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span>{item.label}</span>
-              </motion.button>
+              </Link>
             );
           })}
         </aside>
 
-        {/* Active Viewport with smooth iOS transition */}
+        {/* Active Viewport routed via HashRouter */}
         <main className="flex-1 min-w-0">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-            >
-              {activeTab === 'home' && (
+          <Routes>
+            <Route
+              path="/"
+              element={
                 <DashboardHome
                   onNavigate={handleNavigate}
                   onOpenQuickActions={() => setQuickPanelOpen(true)}
                 />
-              )}
-              {activeTab === 'assistant' && <AIAssistantView />}
-              {activeTab === 'tools' && <BusinessToolsView initialTool={subTool} />}
-              {activeTab === 'market' && <MarketHubView />}
-              {activeTab === 'marketplace' && <MarketplaceHubView initialTab={mktTab} />}
-              {activeTab === 'profile' && (
+              }
+            />
+            <Route path="/ai" element={<AIAssistantView />} />
+            <Route path="/studios" element={<BusinessToolsView initialTool={subTool} />} />
+            <Route path="/markets" element={<MarketHubView />} />
+            <Route path="/market" element={<MarketplaceHubView initialTab={mktTab} />} />
+            <Route
+              path="/profile"
+              element={
                 <ProfileAndAdminView
                   onOpenPayments={() => handleNavigate('marketplace', 'payments')}
                 />
-              )}
-            </motion.div>
-          </AnimatePresence>
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         </main>
       </div>
 
       {/* Floating Frosted iOS Bottom Navigation Bar */}
       <IOSBottomNav
         activeTab={activeTab}
-        onTabChange={(tab) => handleNavigate(tab)}
         badges={{ assistant: aiRemaining > 0 }}
       />
 
@@ -363,7 +395,7 @@ const ToastBanner: React.FC<{ toast: { message: string; type: 'success' | 'error
     initial={{ opacity: 0, y: 12, scale: 0.96 }}
     animate={{ opacity: 1, y: 0, scale: 1 }}
     role="status"
-    className={`fixed bottom-16 md:bottom-5 right-4 z-50 max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-xl border backdrop-blur-xl ${
+    className={`fixed bottom-28 md:bottom-5 right-4 z-50 pointer-events-none max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-xl border backdrop-blur-xl ${
       toast.type === 'error'
         ? 'bg-red-950/95 text-red-100 border-red-700'
         : toast.type === 'success'

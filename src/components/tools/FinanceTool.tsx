@@ -106,7 +106,8 @@ export const FinanceTool: React.FC = () => {
   const getQueue = (): any[] => {
     try {
       const raw = localStorage.getItem(FINANCE_QUEUE_KEY);
-      return raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -121,11 +122,17 @@ export const FinanceTool: React.FC = () => {
         budgets: BudgetRecord[];
         invoices: InvoiceRecord[];
       }>('/api/finance');
-      setTransactions([...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })), ...data.transactions]);
-      setBudgets(data.budgets);
-      setInvoices(data.invoices);
+      const apiTx = Array.isArray(data?.transactions) ? data.transactions : [];
+      const apiBudgets = Array.isArray(data?.budgets) ? data.budgets : [];
+      const apiInvoices = Array.isArray(data?.invoices) ? data.invoices : [];
+      setTransactions([...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })), ...apiTx]);
+      setBudgets(apiBudgets);
+      setInvoices(apiInvoices);
       try {
-        localStorage.setItem(FINANCE_CACHE_KEY, JSON.stringify(data));
+        localStorage.setItem(
+          FINANCE_CACHE_KEY,
+          JSON.stringify({ transactions: apiTx, budgets: apiBudgets, invoices: apiInvoices })
+        );
       } catch {
         // ignore quota errors
       }
@@ -134,9 +141,12 @@ export const FinanceTool: React.FC = () => {
         const cachedRaw = localStorage.getItem(FINANCE_CACHE_KEY);
         if (cachedRaw) {
           const cached = JSON.parse(cachedRaw);
-          setTransactions([...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })), ...(cached.transactions || [])]);
-          setBudgets(cached.budgets || []);
-          setInvoices(cached.invoices || []);
+          setTransactions([
+            ...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })),
+            ...(Array.isArray(cached?.transactions) ? cached.transactions : []),
+          ]);
+          setBudgets(Array.isArray(cached?.budgets) ? cached.budgets : []);
+          setInvoices(Array.isArray(cached?.invoices) ? cached.invoices : []);
           notify('Works Without Data: loaded offline financial records.', 'info');
           return;
         }
@@ -176,22 +186,23 @@ export const FinanceTool: React.FC = () => {
     }
   }, [isOnline, offlineQueueCount, syncOfflineQueue]);
 
-  const actuals = transactions.filter((t) => t.recordSource === 'actual');
-  const estimates = transactions.filter((t) => t.recordSource === 'ai_estimate');
+  const safeTransactions = Array.isArray(transactions) ? transactions : [];
+  const actuals = safeTransactions.filter((t) => t?.recordSource === 'actual');
+  const estimates = safeTransactions.filter((t) => t?.recordSource === 'ai_estimate');
 
   const actualRevenue = actuals
-    .filter((t) => t.type === 'income' || t.type === 'sale')
+    .filter((t) => t?.type === 'income' || t?.type === 'sale')
     .reduce((s, t) => s + Number(t.amount || 0), 0);
   const actualExpenses = actuals
-    .filter((t) => t.type === 'expense')
+    .filter((t) => t?.type === 'expense')
     .reduce((s, t) => s + Number(t.amount || 0), 0);
   const netProfit = actualRevenue - actualExpenses;
 
   const estimatedRevenue = estimates
-    .filter((t) => t.type === 'income' || t.type === 'sale')
+    .filter((t) => t?.type === 'income' || t?.type === 'sale')
     .reduce((s, t) => s + Number(t.amount || 0), 0);
   const estimatedExpenses = estimates
-    .filter((t) => t.type === 'expense')
+    .filter((t) => t?.type === 'expense')
     .reduce((s, t) => s + Number(t.amount || 0), 0);
 
   const handleAddTx = async (e: React.FormEvent) => {
@@ -519,7 +530,7 @@ export const FinanceTool: React.FC = () => {
 
           <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
             <h3 className="font-display text-base font-bold">Ledger &amp; Receipts</h3>
-            {transactions.length === 0 ? (
+            {safeTransactions.length === 0 ? (
               <p className="mt-4 text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No financial records yet.</p>
             ) : (
               <div className="mt-4 overflow-x-auto">
@@ -534,7 +545,7 @@ export const FinanceTool: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/5 dark:divide-white/5">
-                    {transactions.map((t) => (
+                    {safeTransactions.map((t) => (
                       <tr key={t.id}>
                         <td className="py-3 pr-3 font-mono-num">{t.txDate}</td>
                         <td className="py-3 pr-3">
@@ -594,12 +605,12 @@ export const FinanceTool: React.FC = () => {
 
           <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
             <h3 className="font-display text-base font-bold">Active Budgets vs Actual Spend</h3>
-            {budgets.length === 0 ? (
+            {(budgets ?? []).length === 0 ? (
               <p className="text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No budgets set yet.</p>
             ) : (
-              budgets.map((b) => {
+              (budgets ?? []).map((b) => {
                 const spent = actuals
-                  .filter((t) => t.type === 'expense' && t.category.toLowerCase() === b.category.toLowerCase())
+                  .filter((t) => t?.type === 'expense' && (t?.category || '').toLowerCase() === (b?.category || '').toLowerCase())
                   .reduce((s, t) => s + Number(t.amount), 0);
                 const pct = Math.min(100, Math.round((spent / Math.max(1, b.limitAmount)) * 100));
                 return (
@@ -719,11 +730,11 @@ export const FinanceTool: React.FC = () => {
             </form>
 
             <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
-              <h3 className="font-display text-base font-bold">Client Invoices &amp; ZIMRA Receipts ({invoices.length})</h3>
-              {invoices.length === 0 ? (
+              <h3 className="font-display text-base font-bold">Client Invoices &amp; ZIMRA Receipts ({(invoices ?? []).length})</h3>
+              {(invoices ?? []).length === 0 ? (
                 <p className="text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No invoices generated yet.</p>
               ) : (
-                invoices.map((inv) => {
+                (invoices ?? []).map((inv) => {
                   const waShareMsg = encodeURIComponent(
                     `Invoice ${inv.invoiceNumber} from ${activeBusiness?.name || 'Vusani Business'}\nBilled To: ${inv.clientName}\nTotal Due: ${inv.currency} ${inv.totalAmount.toFixed(2)}\nDue Date: ${inv.dueDate}\nStatus: ${inv.status.toUpperCase()}`
                   );

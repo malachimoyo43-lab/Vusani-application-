@@ -1,5 +1,7 @@
 let inMemoryToken: string | null = null;
 
+const API_BASE = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
 export function setAuthToken(token: string | null) {
   inMemoryToken = token;
 }
@@ -20,14 +22,16 @@ export async function apiFetch<T = any>(
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
 
-  const res = await fetch(path, {
+  const targetUrl = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const res = await fetch(targetUrl, {
     ...options,
     headers,
     credentials: 'include',
   });
 
   const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : await res.text();
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json() : await res.text();
 
   if (!res.ok) {
     const message =
@@ -35,6 +39,10 @@ export async function apiFetch<T = any>(
         ? String((data as any).error)
         : `Request failed with status ${res.status}`;
     throw new Error(message);
+  }
+
+  if (path.startsWith('/api/') && !isJson) {
+    throw new Error('Backend API unavailable in offline/local mode.');
   }
 
   return data as T;

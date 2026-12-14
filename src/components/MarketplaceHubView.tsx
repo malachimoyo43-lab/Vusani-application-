@@ -177,18 +177,25 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
         apiFetch<{ posts: any[]; messages: any[] }>('/api/connect'),
         apiFetch<{ orders: any[]; gateways: any }>('/api/payments'),
       ]);
-      setListings(mkt.listings);
-      setOrders(mkt.orders);
-      setWishlistIds(mkt.wishlistListingIds || []);
-      setServices(cons.services);
-      setConsultRequests(cons.requests);
-      if (cons.services[0] && !briefForm.serviceId) {
-        setBriefForm((prev) => ({ ...prev, serviceId: cons.services[0].id }));
+      const safeListings = Array.isArray(mkt?.listings) ? mkt.listings : [];
+      const safeOrders = Array.isArray(mkt?.orders) ? mkt.orders : [];
+      const safeServices = Array.isArray(cons?.services) ? cons.services : [];
+      const safeRequests = Array.isArray(cons?.requests) ? cons.requests : [];
+      const safePosts = Array.isArray(conn?.posts) ? conn.posts : [];
+      const safeMessages = Array.isArray(conn?.messages) ? conn.messages : [];
+      const safePayOrders = Array.isArray(pays?.orders) ? pays.orders : [];
+      setListings(safeListings);
+      setOrders(safeOrders);
+      setWishlistIds(Array.isArray(mkt?.wishlistListingIds) ? mkt.wishlistListingIds : []);
+      setServices(safeServices);
+      setConsultRequests(safeRequests);
+      if (safeServices[0] && !briefForm.serviceId) {
+        setBriefForm((prev) => ({ ...prev, serviceId: safeServices[0].id }));
       }
-      setPosts(conn.posts);
-      setMessages(conn.messages);
-      setPaymentOrders(pays.orders);
-      setGateways(pays.gateways);
+      setPosts(safePosts);
+      setMessages(safeMessages);
+      setPaymentOrders(safePayOrders);
+      setGateways(pays?.gateways || { paynowZimbabweConfigured: false, internationalCardsConfigured: false });
     } catch (err: any) {
       notify(err.message || 'Could not load marketplace data.', 'error');
     }
@@ -528,21 +535,31 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     }
   };
 
-  const wishlistItems = listings.filter((l) => wishlistIds.includes(l.id));
-  const filteredListings = listings.filter((l) => {
+  const safeListings = Array.isArray(listings) ? listings : [];
+  const safeWishlistIds = Array.isArray(wishlistIds) ? wishlistIds : [];
+  const safePosts = Array.isArray(posts) ? posts : [];
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const safeServices = Array.isArray(services) ? services : [];
+  const safeConsultRequests = Array.isArray(consultRequests) ? consultRequests : [];
+  const safeMessages = Array.isArray(messages) ? messages : [];
+  const safePaymentOrders = Array.isArray(paymentOrders) ? paymentOrders : [];
+  const safeCompareIds = Array.isArray(compareIds) ? compareIds : [];
+
+  const wishlistItems = safeListings.filter((l) => safeWishlistIds.includes(l.id));
+  const filteredListings = safeListings.filter((l) => {
     const matchesType = typeFilter === 'all' || l.listingType === typeFilter;
-    const matchesWishlist = !wishlistOnly || wishlistIds.includes(l.id);
+    const matchesWishlist = !wishlistOnly || safeWishlistIds.includes(l.id);
     const q = search.toLowerCase();
     const matchesSearch =
       !q ||
-      l.title.toLowerCase().includes(q) ||
-      l.businessName.toLowerCase().includes(q) ||
-      l.category.toLowerCase().includes(q);
+      (l.title || '').toLowerCase().includes(q) ||
+      (l.businessName || '').toLowerCase().includes(q) ||
+      (l.category || '').toLowerCase().includes(q);
     return matchesType && matchesWishlist && matchesSearch;
   });
 
-  const youthStories = posts.filter((p) => p.postType === 'youth_story');
-  const b2bPosts = posts.filter((p) => p.postType !== 'youth_story');
+  const youthStories = safePosts.filter((p) => p?.postType === 'youth_story');
+  const b2bPosts = safePosts.filter((p) => p?.postType !== 'youth_story');
 
   return (
     <div className="space-y-6">
@@ -613,7 +630,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 }`}
               >
                 <Heart className={`w-3.5 h-3.5 ${wishlistOnly ? 'fill-[#B7F36B]' : ''}`} />
-                My Wishlist ({wishlistIds.length})
+                My Wishlist ({safeWishlistIds.length})
               </button>
               <div className="inline-flex p-1 rounded-xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs font-semibold">
                 {(['all', 'product', 'service'] as const).map((f) => (
@@ -631,15 +648,15 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
             </div>
           </div>
 
-          {compareIds.length > 0 && (
+          {safeCompareIds.length > 0 && (
             <div className="rounded-2xl border border-[#0F5F2F] bg-white dark:bg-[#171C19] p-5">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold">Comparing Offerings ({compareIds.length}/2)</h3>
+                <h3 className="font-display text-base font-bold">Comparing Offerings ({safeCompareIds.length}/2)</h3>
                 <button onClick={() => setCompareIds([])} className="text-xs underline">Clear</button>
               </div>
               <div className="mt-3 grid sm:grid-cols-2 gap-4">
-                {listings
-                  .filter((l) => compareIds.includes(l.id))
+                {safeListings
+                  .filter((l) => safeCompareIds.includes(l.id))
                   .map((l) => (
                     <div key={l.id} className="p-4 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-xs space-y-1">
                       <p className="font-bold text-sm">{l.title}</p>
@@ -654,7 +671,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
 
           <div className="grid md:grid-cols-3 gap-6">
             {filteredListings.map((item) => {
-              const isSaved = wishlistIds.includes(item.id);
+              const isSaved = safeWishlistIds.includes(item.id);
               const isMine = item.sellerUserId === profile?.id;
               const waNumber = sanitizeWhatsapp(item.sellerWhatsapp);
               const waText = encodeURIComponent(
@@ -973,13 +990,13 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
             <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
               <h3 className="font-display text-base font-bold flex items-center gap-2">
                 <Package className="w-4 h-4 text-[#0F5F2F]" />
-                Order Tracking ({orders.length}) — New → Paid → Packed → Delivered
+                Order Tracking ({safeOrders.length}) — New → Paid → Packed → Delivered
               </h3>
               <div className="mt-3 space-y-3 max-h-80 overflow-y-auto text-xs">
-                {orders.length === 0 ? (
+                {safeOrders.length === 0 ? (
                   <p className="text-[#171C19]/60 dark:text-[#F7F7F0]/60">No marketplace orders or enquiries submitted yet.</p>
                 ) : (
-                  orders.map((o) => {
+                  safeOrders.map((o) => {
                     const currentStepIdx = ORDER_STEPS.indexOf(o.status as any);
                     return (
                       <div key={o.id} className="p-3.5 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] space-y-2 border border-black/5 dark:border-white/5">
@@ -1085,7 +1102,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       {subTab === 'consultancy' && (
         <div className="grid lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 space-y-4">
-            {services.map((s) => (
+            {safeServices.map((s) => (
               <div key={s.id} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 flex flex-col sm:flex-row justify-between gap-4">
                 <div>
                   <p className="text-xs font-medium text-[#0F5F2F] dark:text-[#B7F36B]">
@@ -1115,7 +1132,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 onChange={(e) => setBriefForm({ ...briefForm, serviceId: Number(e.target.value) })}
                 className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
               >
-                {services.map((s) => (
+                {safeServices.map((s) => (
                   <option key={s.id} value={s.id}>{s.title} (${s.priceUsd})</option>
                 ))}
               </select>
@@ -1149,9 +1166,9 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
             </form>
 
             <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-              <h3 className="font-display text-sm font-bold">Active Requests ({consultRequests.length})</h3>
+              <h3 className="font-display text-sm font-bold">Active Requests ({safeConsultRequests.length})</h3>
               <div className="mt-3 space-y-2 text-xs">
-                {consultRequests.map((r) => (
+                {safeConsultRequests.map((r) => (
                   <div key={r.id} className="p-3 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
                     <p className="font-semibold">{r.projectTitle}</p>
                     <p className="text-[#171C19]/60 dark:text-[#F7F7F0]/60">Budget: ${r.budgetUsd} · Status: {r.status}</p>
@@ -1309,9 +1326,9 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
             </form>
 
             <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-              <h3 className="font-display text-sm font-bold">B2B Chat &amp; Voice History ({messages.length})</h3>
+              <h3 className="font-display text-sm font-bold">B2B Chat &amp; Voice History ({safeMessages.length})</h3>
               <div className="mt-3 space-y-2.5 text-xs max-h-80 overflow-y-auto">
-                {messages.map((m) => (
+                {safeMessages.map((m) => (
                   <div key={m.id} className="p-3 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] space-y-1.5">
                     <p className="font-semibold">
                       {m.senderName} → {m.recipientBusiness} · {m.subject}
@@ -1566,11 +1583,11 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
 
           <div className="lg:col-span-7 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
             <h3 className="font-display text-base font-bold">Payment History &amp; Receipts</h3>
-            {paymentOrders.length === 0 ? (
+            {safePaymentOrders.length === 0 ? (
               <p className="mt-4 text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No payment orders created yet.</p>
             ) : (
               <div className="mt-4 space-y-3">
-                {paymentOrders.map((po) => (
+                {safePaymentOrders.map((po) => (
                   <div key={po.id} className="p-4 rounded-xl border border-black/10 dark:border-white/10 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
