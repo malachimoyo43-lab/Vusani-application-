@@ -1,54 +1,49 @@
-name: Build Vusani APK
+name: build-apk
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Get Code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
-          bun-version: latest
+          node-version: 20
+          cache: npm
 
-      - name: Setup Java 21
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: 17
 
-      - name: Install Packages
-        run: bun install
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Install Capacitor
-        run: bun add @capacitor/cli @capacitor/core @capacitor/android
+      - name: Install dependencies
+        run: npm ci || npm install
 
       - name: Build Web App
-        run: bun run build
+        run: npm run build
 
-      - name: Setup Capacitor Android
-        run: |
-          bunx --package @capacitor/cli cap add android || true
-          bunx --package @capacitor/cli cap sync android
+      - name: Sync Capacitor
+        run: npx cap sync android
 
       - name: Build APK
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: vusani-app
+          name: Vusani-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
