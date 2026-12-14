@@ -27,13 +27,16 @@ jobs:
       - name: Install Packages
         run: bun install
 
+      - name: Install Capacitor
+        run: bun add @capacitor/cli @capacitor/core @capacitor/android
+
       - name: Build Web App
         run: bun run build
 
       - name: Setup Capacitor Android
         run: |
-          bunx cap add android || true
-          bunx cap sync android
+          bunx --package @capacitor/cli cap add android || true
+          bunx --package @capacitor/cli cap sync android
 
       - name: Build APK
         env:
