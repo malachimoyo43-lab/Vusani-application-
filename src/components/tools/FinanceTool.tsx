@@ -1,0 +1,887 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Calculator, Download, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.tsx';
+import { apiFetch } from '../../lib/api.ts';
+import { exportInvoicePDF, exportTextPDF } from '../../lib/export.ts';
+import { useOnlineStatus } from '../../hooks/usePWA.tsx';
+
+interface TxRecord {
+  id: number;
+  type: 'income' | 'expense' | 'sale';
+  category: string;
+  amount: number;
+  currency: string;
+  description: string;
+  recordSource: 'actual' | 'ai_estimate';
+  txDate: string;
+  receiptRef: string;
+  offlinePending?: boolean;
+}
+
+interface BudgetRecord {
+  id: number;
+  category: string;
+  limitAmount: number;
+  period: string;
+  currency: string;
+}
+
+interface InvoiceRecord {
+  id: number;
+  invoiceNumber: string;
+  clientName: string;
+  clientEmail: string;
+  items: Array<{ description: string; quantity: number; unitPrice: number }>;
+  totalAmount: number;
+  currency: string;
+  status: string;
+  dueDate: string;
+}
+
+const FINANCE_CACHE_KEY = 'vusani_finance_cache_v1';
+const FINANCE_QUEUE_KEY = 'vusani_finance_offline_queue_v1';
+
+function parseQuickSalePrompt(input: string): { qty: number; item: string; total: number } {
+  const clean = input.trim();
+  const amountMatch = clean.match(/\$?\s*(\d+(?:\.\d+)?)\s*$/);
+  const total = amountMatch ? Number(amountMatch[1]) : 50;
+  const qtyMatch = clean.match(/(?:sold|sell|invoice|receipt)?\s*(\d+)\s+([a-zA-Z0-9\s]+?)(?:\s*[-–@for]+\s*\$?\d+(?:\.\d+)?\s*)?$/i);
+  const qty = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 1;
+  const item = qtyMatch ? qtyMatch[2].trim() : clean.replace(/\$?\s*\d+(?:\.\d+)?\s*$/, '').trim() || 'Goods Sold';
+  return { qty, item, total };
+}
+
+export const FinanceTool: React.FC = () => {
+  const { activeBusiness, notify, refreshWorkspace } = useAuth();
+  const isOnline = useOnlineStatus();
+
+  const [transactions, setTransactions] = useState<TxRecord[]>([]);
+  const [budgets, setBudgets] = useState<BudgetRecord[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [subTab, setSubTab] = useState<'ledger' | 'budgets' | 'invoices' | 'calculator'>('ledger');
+
+  const [txForm, setTxForm] = useState({
+    type: 'sale' as 'income' | 'expense' | 'sale',
+    category: 'Sales',
+    amount: '',
+    currency: activeBusiness?.currency || 'USD',
+    description: '',
+    recordSource: 'actual' as 'actual' | 'ai_estimate',
+    txDate: new Date().toISOString().slice(0, 10),
+    receiptRef: '',
+  });
+
+  const [budgetForm, setBudgetForm] = useState({
+    category: 'Inventory',
+    limitAmount: '',
+    period: 'Monthly',
+    currency: activeBusiness?.currency || 'USD',
+  });
+
+  const [invForm, setInvForm] = useState({
+    clientName: '',
+    clientEmail: '',
+    dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+    currency: activeBusiness?.currency || 'USD',
+    itemDesc: 'Consulting & Supply Package',
+    quantity: 1,
+    unitPrice: 120,
+  });
+
+  // Quick Sale -> ZIMRA Invoice Maker state
+  const [quickSaleText, setQuickSaleText] = useState('Sold 5 Baobab - $50');
+  const [quickClient, setQuickClient] = useState('Walk-in Cash Customer');
+  const [quickBusy, setQuickBusy] = useState(false);
+
+  // Smart Price Calculator state
+  const [calcForm, setCalcForm] = useState({
+    itemCost: '10',
+    transportCost: '2',
+    ecoCashFeePct: '2',
+    desiredProfit: '6',
+    zigRate: '27',
+  });
+
+  const getQueue = (): any[] => {
+    try {
+      const raw = localStorage.getItem(FINANCE_QUEUE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const loadFinance = useCallback(async () => {
+    const queued = getQueue();
+    setOfflineQueueCount(queued.length);
+    try {
+      const data = await apiFetch<{
+        transactions: TxRecord[];
+        budgets: BudgetRecord[];
+        invoices: InvoiceRecord[];
+      }>('/api/finance');
+      setTransactions([...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })), ...data.transactions]);
+      setBudgets(data.budgets);
+      setInvoices(data.invoices);
+      try {
+        localStorage.setItem(FINANCE_CACHE_KEY, JSON.stringify(data));
+      } catch {
+        // ignore quota errors
+      }
+    } catch (err: any) {
+      try {
+        const cachedRaw = localStorage.getItem(FINANCE_CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          setTransactions([...queued.map((q, i) => ({ ...q, id: -(i + 1), offlinePending: true })), ...(cached.transactions || [])]);
+          setBudgets(cached.budgets || []);
+          setInvoices(cached.invoices || []);
+          notify('Works Without Data: loaded offline financial records.', 'info');
+          return;
+        }
+      } catch {
+        // ignore cache error
+      }
+      notify(err.message || 'Could not load financial records.', 'error');
+    }
+  }, [notify]);
+
+  const syncOfflineQueue = useCallback(async () => {
+    const queue = getQueue();
+    if (!queue.length || !navigator.onLine) return;
+    try {
+      for (const item of queue) {
+        await apiFetch('/api/finance/transactions', {
+          method: 'POST',
+          body: JSON.stringify(item),
+        });
+      }
+      localStorage.removeItem(FINANCE_QUEUE_KEY);
+      setOfflineQueueCount(0);
+      await Promise.all([loadFinance(), refreshWorkspace()]);
+      notify(`Synced ${queue.length} offline financial record(s) to cloud.`, 'success');
+    } catch {
+      // retry next online event
+    }
+  }, [loadFinance, notify, refreshWorkspace]);
+
+  useEffect(() => {
+    loadFinance();
+  }, [loadFinance]);
+
+  useEffect(() => {
+    if (isOnline && offlineQueueCount > 0) {
+      syncOfflineQueue();
+    }
+  }, [isOnline, offlineQueueCount, syncOfflineQueue]);
+
+  const actuals = transactions.filter((t) => t.recordSource === 'actual');
+  const estimates = transactions.filter((t) => t.recordSource === 'ai_estimate');
+
+  const actualRevenue = actuals
+    .filter((t) => t.type === 'income' || t.type === 'sale')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+  const actualExpenses = actuals
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+  const netProfit = actualRevenue - actualExpenses;
+
+  const estimatedRevenue = estimates
+    .filter((t) => t.type === 'income' || t.type === 'sale')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+  const estimatedExpenses = estimates
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + Number(t.amount || 0), 0);
+
+  const handleAddTx = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      ...txForm,
+      amount: Number(txForm.amount),
+      businessId: activeBusiness?.id,
+    };
+
+    if (!navigator.onLine) {
+      const nextQueue = [...getQueue(), payload];
+      localStorage.setItem(FINANCE_QUEUE_KEY, JSON.stringify(nextQueue));
+      setOfflineQueueCount(nextQueue.length);
+      setTransactions((prev) => [{ ...payload, id: -Date.now(), offlinePending: true } as TxRecord, ...prev]);
+      setTxForm({ ...txForm, amount: '', description: '', receiptRef: '' });
+      notify('Saved offline ("Works Without Data"). Will auto-sync when back online.', 'info');
+      return;
+    }
+
+    try {
+      await apiFetch('/api/finance/transactions', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setTxForm({ ...txForm, amount: '', description: '', receiptRef: '' });
+      await Promise.all([loadFinance(), refreshWorkspace()]);
+      notify('Financial record saved (+40 XP).', 'success');
+    } catch (err: any) {
+      const nextQueue = [...getQueue(), payload];
+      localStorage.setItem(FINANCE_QUEUE_KEY, JSON.stringify(nextQueue));
+      setOfflineQueueCount(nextQueue.length);
+      setTransactions((prev) => [{ ...payload, id: -Date.now(), offlinePending: true } as TxRecord, ...prev]);
+      notify(err.message ? `${err.message} — queued offline.` : 'Queued offline for sync.', 'info');
+    }
+  };
+
+  const handleDeleteTx = async (id: number) => {
+    if (id < 0) return;
+    await apiFetch(`/api/finance/transactions/${id}`, { method: 'DELETE' });
+    setTransactions((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const handleAddBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/finance/budgets', {
+        method: 'POST',
+        body: JSON.stringify({ ...budgetForm, businessId: activeBusiness?.id }),
+      });
+      setBudgetForm({ ...budgetForm, limitAmount: '' });
+      await loadFinance();
+      notify('Budget target saved.', 'success');
+    } catch (err: any) {
+      notify(err.message || 'Failed to save budget.', 'error');
+    }
+  };
+
+  const handleCreateInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/finance/invoices', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientName: invForm.clientName,
+          clientEmail: invForm.clientEmail,
+          dueDate: invForm.dueDate,
+          currency: invForm.currency,
+          businessId: activeBusiness?.id,
+          items: [
+            {
+              description: invForm.itemDesc,
+              quantity: Number(invForm.quantity),
+              unitPrice: Number(invForm.unitPrice),
+            },
+          ],
+        }),
+      });
+      setInvForm({ ...invForm, clientName: '', clientEmail: '' });
+      await loadFinance();
+      notify('ZIMRA-ready invoice created.', 'success');
+    } catch (err: any) {
+      notify(err.message || 'Failed to create invoice.', 'error');
+    }
+  };
+
+  const handleQuickInvoicePDF = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseQuickSalePrompt(quickSaleText);
+    const unitPrice = Number((parsed.total / parsed.qty).toFixed(2));
+    setQuickBusy(true);
+    try {
+      const res = await apiFetch<{ invoice: InvoiceRecord }>('/api/finance/invoices', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientName: quickClient || 'Walk-in Cash Customer',
+          clientEmail: '',
+          dueDate: new Date().toISOString().slice(0, 10),
+          currency: 'USD',
+          businessId: activeBusiness?.id,
+          items: [{ description: `${parsed.item} (ZIMRA Receipt)`, quantity: parsed.qty, unitPrice }],
+        }),
+      });
+      await loadFinance();
+      exportInvoicePDF({
+        ...res.invoice,
+        businessName: `${activeBusiness?.name || 'Vusani SME'} · ZIMRA Ready`,
+      });
+      notify(`ZIMRA PDF Invoice ${res.invoice.invoiceNumber} created & downloaded!`, 'success');
+    } catch (err: any) {
+      exportInvoicePDF({
+        invoiceNumber: `INV-${Date.now().toString().slice(-6)}`,
+        businessName: `${activeBusiness?.name || 'Vusani SME'} · ZIMRA Ready`,
+        clientName: quickClient || 'Walk-in Cash Customer',
+        currency: 'USD',
+        dueDate: new Date().toISOString().slice(0, 10),
+        status: 'paid',
+        items: [{ description: `${parsed.item} (ZIMRA Receipt)`, quantity: parsed.qty, unitPrice }],
+        totalAmount: parsed.total,
+      });
+      notify(err.message ? 'Generated instant offline PDF invoice.' : 'Instant PDF invoice downloaded.', 'info');
+    } finally {
+      setQuickBusy(false);
+    }
+  };
+
+  const handleExportReport = () => {
+    exportTextPDF(
+      `${activeBusiness?.name || 'Vusani'} — Financial Performance Report`,
+      `Generated ${new Date().toLocaleDateString()} · Actuals & Forecasts Separated`,
+      [
+        {
+          heading: 'Verified Actuals Summary',
+          body: `Actual Revenue & Sales: $${actualRevenue.toFixed(2)}\nActual Operating Expenses: $${actualExpenses.toFixed(2)}\nActual Net Profit / Loss: $${netProfit.toFixed(2)}\nTotal Actual Transactions: ${actuals.length}`,
+        },
+        {
+          heading: 'Forecast / AI Estimate Summary',
+          body: `Projected Revenue: $${estimatedRevenue.toFixed(2)}\nProjected Expenses: $${estimatedExpenses.toFixed(2)}\nForecasted Net Margin: $${(estimatedRevenue - estimatedExpenses).toFixed(2)}`,
+        },
+        {
+          heading: 'Detailed Ledger Entries',
+          body:
+            transactions
+              .map(
+                (t) =>
+                  `${t.txDate} | ${t.recordSource.toUpperCase()} | ${t.type.toUpperCase()} | ${t.category} | ${t.currency} ${Number(t.amount).toFixed(2)} | ${t.description}`
+              )
+              .join('\n') || 'No entries recorded.',
+        },
+      ],
+      `Vusani_Financial_Report_${Date.now()}.pdf`
+    );
+  };
+
+  // Smart Price Calculator math
+  const costVal = Math.max(0, Number(calcForm.itemCost || 0));
+  const transportVal = Math.max(0, Number(calcForm.transportCost || 0));
+  const profitVal = Math.max(0, Number(calcForm.desiredProfit || 0));
+  const feePct = Math.min(25, Math.max(0, Number(calcForm.ecoCashFeePct || 0))) / 100;
+  const zigRate = Math.max(1, Number(calcForm.zigRate || 27));
+  const baseSubtotal = costVal + transportVal + profitVal;
+  const recommendedUsd = feePct < 1 ? baseSubtotal / (1 - feePct) : baseSubtotal;
+  const ecoCashFeeUsd = recommendedUsd - baseSubtotal;
+  const recommendedZig = recommendedUsd * zigRate;
+
+  return (
+    <div className="space-y-6">
+      {/* Offline Mode Status Banner */}
+      {(!isOnline || offlineQueueCount > 0) && (
+        <div className="rounded-2xl bg-[#092A1A] text-[#B7F36B] border border-[#0F5F2F] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <WifiOff className="w-4 h-4" />
+            Works Without Data: {offlineQueueCount} entry(s) cached locally {isOnline ? '— ready to sync' : '— offline mode active'}
+          </span>
+          {isOnline && offlineQueueCount > 0 && (
+            <button
+              type="button"
+              onClick={syncOfflineQueue}
+              className="px-3 py-1 rounded-lg bg-[#B7F36B] text-[#092A1A] font-bold inline-flex items-center gap-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Sync Now
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
+          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">Actual Revenue &amp; Sales</p>
+          <p className="font-mono-num text-2xl font-bold mt-1.5 text-[#0F5F2F] dark:text-[#B7F36B]">
+            ${actualRevenue.toFixed(2)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
+          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">Actual Expenses</p>
+          <p className="font-mono-num text-2xl font-bold mt-1.5">${actualExpenses.toFixed(2)}</p>
+        </div>
+        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
+          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">Actual Net Profit</p>
+          <p className={`font-mono-num text-2xl font-bold mt-1.5 ${netProfit >= 0 ? 'text-[#0F5F2F] dark:text-[#B7F36B]' : 'text-red-600'}`}>
+            ${netProfit.toFixed(2)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-[#092A1A] text-white p-5">
+          <p className="text-xs text-[#B7F36B]">Forecasted Revenue (Estimates)</p>
+          <p className="font-mono-num text-2xl font-bold mt-1.5">${estimatedRevenue.toFixed(2)}</p>
+        </div>
+      </div>
+
+      {/* Sub-navigation + Export */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap p-1 rounded-xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs font-semibold">
+          {[
+            { id: 'ledger', label: 'Income, Sales & Expenses' },
+            { id: 'budgets', label: 'Budgets' },
+            { id: 'invoices', label: 'ZIMRA Invoices & Receipts' },
+            { id: 'calculator', label: 'Smart Price Calculator' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setSubTab(t.id as any)}
+              className={`px-3.5 py-2 rounded-lg transition-colors ${
+                subTab === t.id ? 'bg-[#0F5F2F] text-white' : 'text-[#171C19]/70 dark:text-[#F7F7F0]/70'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          onClick={handleExportReport}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] text-xs font-semibold hover:bg-black/5"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Download Financial Report PDF
+        </button>
+      </div>
+
+      {subTab === 'ledger' && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form onSubmit={handleAddTx} className="lg:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
+            <h3 className="font-display text-base font-bold">Record Entry (Works Without Data)</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={txForm.type}
+                onChange={(e) => setTxForm({ ...txForm, type: e.target.value as any })}
+                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              >
+                <option value="sale">Sale</option>
+                <option value="income">Income</option>
+                <option value="expense">Expense</option>
+              </select>
+              <select
+                value={txForm.recordSource}
+                onChange={(e) => setTxForm({ ...txForm, recordSource: e.target.value as any })}
+                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              >
+                <option value="actual">Verified Actual</option>
+                <option value="ai_estimate">AI Forecast / Estimate</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                step="0.01"
+                required
+                placeholder="Amount"
+                value={txForm.amount}
+                onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
+                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+              <select
+                value={txForm.currency}
+                onChange={(e) => setTxForm({ ...txForm, currency: e.target.value })}
+                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              >
+                <option value="USD">USD</option>
+                <option value="ZiG">ZiG</option>
+                <option value="ZAR">ZAR</option>
+              </select>
+            </div>
+            <input
+              type="text"
+              required
+              placeholder="Category (e.g. Inventory, Rent, Retail Sales)"
+              value={txForm.category}
+              onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
+              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Description"
+              value={txForm.description}
+              onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
+              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                required
+                value={txForm.txDate}
+                onChange={(e) => setTxForm({ ...txForm, txDate: e.target.value })}
+                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                placeholder="Receipt Ref #"
+                value={txForm.receiptRef}
+                onChange={(e) => setTxForm({ ...txForm, receiptRef: e.target.value })}
+                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              Save Transaction
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
+            <h3 className="font-display text-base font-bold">Ledger &amp; Receipts</h3>
+            {transactions.length === 0 ? (
+              <p className="mt-4 text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No financial records yet.</p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-black/10 dark:border-white/10 text-[#171C19]/60 dark:text-[#F7F7F0]/60">
+                    <tr>
+                      <th className="py-2.5 pr-3">Date</th>
+                      <th className="py-2.5 pr-3">Description</th>
+                      <th className="py-2.5 pr-3">Source</th>
+                      <th className="py-2.5 pr-3 text-right">Amount</th>
+                      <th className="py-2.5" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black/5 dark:divide-white/5">
+                    {transactions.map((t) => (
+                      <tr key={t.id}>
+                        <td className="py-3 pr-3 font-mono-num">{t.txDate}</td>
+                        <td className="py-3 pr-3">
+                          <p className="font-medium text-sm">{t.description}</p>
+                          <p className="text-[11px] text-[#171C19]/55 dark:text-[#F7F7F0]/55">
+                            {t.category} {t.receiptRef ? `· Ref: ${t.receiptRef}` : ''}
+                            {t.offlinePending ? ' · Pending Offline Sync' : ''}
+                          </p>
+                        </td>
+                        <td className="py-3 pr-3">
+                          {t.recordSource === 'ai_estimate' ? 'Forecast Estimate' : 'Actual Record'}
+                        </td>
+                        <td className={`py-3 pr-3 text-right font-mono-num font-semibold ${t.type === 'expense' ? 'text-amber-700 dark:text-amber-400' : 'text-[#0F5F2F] dark:text-[#B7F36B]'}`}>
+                          {t.type === 'expense' ? '-' : '+'}{t.currency} {Number(t.amount).toFixed(2)}
+                        </td>
+                        <td className="py-3 text-right">
+                          {!t.offlinePending && (
+                            <button onClick={() => handleDeleteTx(t.id)} aria-label="Delete record" className="text-[#171C19]/40 hover:text-red-600">
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'budgets' && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form onSubmit={handleAddBudget} className="lg:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
+            <h3 className="font-display text-base font-bold">Create Category Budget</h3>
+            <input
+              type="text"
+              required
+              placeholder="Category (e.g. Marketing, Rent)"
+              value={budgetForm.category}
+              onChange={(e) => setBudgetForm({ ...budgetForm, category: e.target.value })}
+              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+            />
+            <input
+              type="number"
+              required
+              placeholder="Limit Amount"
+              value={budgetForm.limitAmount}
+              onChange={(e) => setBudgetForm({ ...budgetForm, limitAmount: e.target.value })}
+              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+            />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold">
+              Add Budget Target
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
+            <h3 className="font-display text-base font-bold">Active Budgets vs Actual Spend</h3>
+            {budgets.length === 0 ? (
+              <p className="text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No budgets set yet.</p>
+            ) : (
+              budgets.map((b) => {
+                const spent = actuals
+                  .filter((t) => t.type === 'expense' && t.category.toLowerCase() === b.category.toLowerCase())
+                  .reduce((s, t) => s + Number(t.amount), 0);
+                const pct = Math.min(100, Math.round((spent / Math.max(1, b.limitAmount)) * 100));
+                return (
+                  <div key={b.id} className="space-y-1.5">
+                    <div className="flex justify-between text-xs font-medium">
+                      <span>{b.category} ({b.period})</span>
+                      <span className="font-mono-num">{b.currency} {spent.toFixed(2)} / {b.limitAmount.toFixed(2)} ({pct}%)</span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-[#F7F7F0] dark:bg-[#0D1310] overflow-hidden">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className={`h-full rounded-full ${pct > 90 ? 'bg-red-600' : 'bg-[#0F5F2F] dark:bg-[#B7F36B]'}`}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'invoices' && (
+        <div className="space-y-6">
+          {/* Quick Invoice + Receipt PDF Maker */}
+          <form
+            onSubmit={handleQuickInvoicePDF}
+            className="rounded-2xl bg-[#092A1A] text-white border border-[#0F5F2F] p-5 flex flex-col lg:flex-row lg:items-end gap-3"
+          >
+            <div className="flex-1 space-y-1">
+              <p className="text-xs font-bold text-[#B7F36B] flex items-center gap-1.5">
+                <Receipt className="w-3.5 h-3.5" />
+                Quick ZIMRA-Ready Invoice &amp; Receipt Maker
+              </p>
+              <input
+                type="text"
+                required
+                placeholder='Type e.g. "Sold 5 Baobab - $50"'
+                value={quickSaleText}
+                onChange={(e) => setQuickSaleText(e.target.value)}
+                className="w-full rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-sm text-white"
+              />
+            </div>
+            <div className="sm:w-56 space-y-1">
+              <label className="text-[11px] text-white/70">Customer Name</label>
+              <input
+                type="text"
+                value={quickClient}
+                onChange={(e) => setQuickClient(e.target.value)}
+                className="w-full rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-sm text-white"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={quickBusy}
+              className="px-5 py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold shrink-0"
+            >
+              {quickBusy ? 'Creating...' : 'Make PDF Invoice'}
+            </button>
+          </form>
+
+          <div className="grid lg:grid-cols-12 gap-6">
+            <form onSubmit={handleCreateInvoice} className="lg:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
+              <h3 className="font-display text-base font-bold">Detailed Client Invoice</h3>
+              <input
+                type="text"
+                required
+                placeholder="Client Name"
+                value={invForm.clientName}
+                onChange={(e) => setInvForm({ ...invForm, clientName: e.target.value })}
+                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+              <input
+                type="email"
+                placeholder="Client Email"
+                value={invForm.clientEmail}
+                onChange={(e) => setInvForm({ ...invForm, clientEmail: e.target.value })}
+                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Line Item Description"
+                value={invForm.itemDesc}
+                onChange={(e) => setInvForm({ ...invForm, itemDesc: e.target.value })}
+                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={invForm.quantity}
+                  onChange={(e) => setInvForm({ ...invForm, quantity: Number(e.target.value) })}
+                  className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={invForm.unitPrice}
+                  onChange={(e) => setInvForm({ ...invForm, unitPrice: Number(e.target.value) })}
+                  className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                />
+              </div>
+              <input
+                type="date"
+                required
+                value={invForm.dueDate}
+                onChange={(e) => setInvForm({ ...invForm, dueDate: e.target.value })}
+                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              />
+              <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold">
+                Create Invoice
+              </button>
+            </form>
+
+            <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
+              <h3 className="font-display text-base font-bold">Client Invoices &amp; ZIMRA Receipts ({invoices.length})</h3>
+              {invoices.length === 0 ? (
+                <p className="text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No invoices generated yet.</p>
+              ) : (
+                invoices.map((inv) => {
+                  const waShareMsg = encodeURIComponent(
+                    `Invoice ${inv.invoiceNumber} from ${activeBusiness?.name || 'Vusani Business'}\nBilled To: ${inv.clientName}\nTotal Due: ${inv.currency} ${inv.totalAmount.toFixed(2)}\nDue Date: ${inv.dueDate}\nStatus: ${inv.status.toUpperCase()}`
+                  );
+                  return (
+                    <div key={inv.id} className="p-4 rounded-xl border border-black/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <p className="font-semibold text-sm">{inv.invoiceNumber} · {inv.clientName}</p>
+                        <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">
+                          Due {inv.dueDate} · Status: {inv.status.toUpperCase()}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-num font-bold text-sm mr-1">{inv.currency} {inv.totalAmount.toFixed(2)}</span>
+                        <a
+                          href={`https://wa.me/?text=${waShareMsg}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#0F5F2F] text-[#0F5F2F] dark:text-[#B7F36B] text-xs font-semibold"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          WhatsApp
+                        </a>
+                        <button
+                          onClick={() =>
+                            exportInvoicePDF({
+                              ...inv,
+                              businessName: `${activeBusiness?.name || 'Vusani Business'} · ZIMRA Ready`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          PDF
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'calculator' && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
+            <h3 className="font-display text-base font-bold flex items-center gap-2">
+              <Calculator className="w-4 h-4 text-[#0F5F2F]" />
+              Smart Price Calculator (USD &amp; ZiG)
+            </h3>
+            <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">
+              Never underprice stock! Include transport and EcoCash cash-out/merchant fees before quoting customers.
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <label>
+                Product / Stock Cost ($ USD)
+                <input
+                  type="number"
+                  step="0.01"
+                  value={calcForm.itemCost}
+                  onChange={(e) => setCalcForm({ ...calcForm, itemCost: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                />
+              </label>
+              <label>
+                Transport / Packaging ($ USD)
+                <input
+                  type="number"
+                  step="0.01"
+                  value={calcForm.transportCost}
+                  onChange={(e) => setCalcForm({ ...calcForm, transportCost: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                />
+              </label>
+              <label>
+                EcoCash / Payment Fee (%)
+                <input
+                  type="number"
+                  step="0.1"
+                  value={calcForm.ecoCashFeePct}
+                  onChange={(e) => setCalcForm({ ...calcForm, ecoCashFeePct: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                />
+              </label>
+              <label>
+                Profit I Want ($ USD)
+                <input
+                  type="number"
+                  step="0.01"
+                  value={calcForm.desiredProfit}
+                  onChange={(e) => setCalcForm({ ...calcForm, desiredProfit: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                />
+              </label>
+              <label className="sm:col-span-2">
+                Current ZiG per $1 USD Rate
+                <input
+                  type="number"
+                  step="0.1"
+                  value={calcForm.zigRate}
+                  onChange={(e) => setCalcForm({ ...calcForm, zigRate: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 rounded-2xl bg-[#092A1A] text-white border border-[#0F5F2F] p-6 flex flex-col justify-between space-y-5">
+            <div className="space-y-3">
+              <p className="text-xs font-bold text-[#B7F36B]">Recommended Selling Price</p>
+              <p className="font-display text-3xl sm:text-4xl font-bold">
+                Sell at <span className="text-[#B7F36B]">${recommendedUsd.toFixed(2)} USD</span>
+              </p>
+              <p className="font-mono-num text-xl font-bold text-white/90">
+                or ZiG {recommendedZig.toFixed(2)}
+              </p>
+              <div className="pt-3 border-t border-white/15 grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <p className="text-white/60">Stock + Transport</p>
+                  <p className="font-mono-num font-bold">${(costVal + transportVal).toFixed(2)}</p>
+                </div>
+                <div>
+                  <p className="text-white/60">EcoCash Fee Buffer</p>
+                  <p className="font-mono-num font-bold">${ecoCashFeeUsd.toFixed(2)}</p>
+                </div>
+                <div>
+                  <p className="text-white/60">Net Profit Kept</p>
+                  <p className="font-mono-num font-bold text-[#B7F36B]">+${profitVal.toFixed(2)}</p>
+                </div>
+                <div>
+                  <p className="text-white/60">Markup %</p>
+                  <p className="font-mono-num font-bold">
+                    {costVal + transportVal > 0 ? Math.round((profitVal / (costVal + transportVal)) * 100) : 0}%
+                  </p>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTxForm((prev) => ({
+                  ...prev,
+                  type: 'sale',
+                  amount: recommendedUsd.toFixed(2),
+                  currency: 'USD',
+                  description: `Unit sale (${recommendedZig.toFixed(0)} ZiG equiv)`,
+                }));
+                setSubTab('ledger');
+                notify('Selling price loaded into Ledger sale form!', 'info');
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold"
+            >
+              Use This Price in Ledger Sale
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

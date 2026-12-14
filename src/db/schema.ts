@@ -1,0 +1,493 @@
+import { relations } from 'drizzle-orm';
+import {
+  boolean,
+  integer,
+  jsonb,
+  pgTable,
+  real,
+  serial,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
+
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  displayName: text('display_name').default(''),
+  passwordHash: text('password_hash'),
+  isGuest: boolean('is_guest').notNull().default(false),
+  emailVerified: boolean('email_verified').notNull().default(false),
+  role: text('role').notNull().default('entrepreneur'), // entrepreneur | business_owner | service_provider | customer | student | admin
+  country: text('country').notNull().default('Zimbabwe'),
+  city: text('city').notNull().default('Harare'),
+  bio: text('bio').default(''),
+  xp: integer('xp').notNull().default(50),
+  streakDays: integer('streak_days').notNull().default(1),
+  lastActiveDate: text('last_active_date').default(''),
+  subscriptionTier: text('subscription_tier').notNull().default('free'), // free | professional | business
+  aiQueriesUsed: integer('ai_queries_used').notNull().default(0),
+  virtualBalance: real('virtual_balance').notNull().default(10000),
+  dashboardLayout: jsonb('dashboard_layout').$type<string[]>().default([
+    'overview',
+    'cashflow',
+    'transactions',
+    'ai_insights',
+    'challenges',
+    'quick_tools',
+  ]),
+  referralCode: text('referral_code').default(''),
+  referredByUserId: integer('referred_by_user_id'),
+  referralProWeeksGranted: integer('referral_pro_weeks_granted').notNull().default(0),
+  registrationSteps: jsonb('registration_steps').$type<Record<string, boolean>>().default({
+    nameSearch: false,
+    pbc: false,
+    zimra: false,
+    bank: false,
+  }),
+  wishlistListingIds: jsonb('wishlist_listing_ids').$type<number[]>().default([]),
+  isSuspended: boolean('is_suspended').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const businesses = pgTable('businesses', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  industry: text('industry').notNull(),
+  location: text('location').notNull().default('Harare, Zimbabwe'),
+  currency: text('currency').notNull().default('USD'),
+  stage: text('stage').notNull().default('Startup'),
+  description: text('description').default(''),
+  targetMarket: text('target_market').default(''),
+  isPrimary: boolean('is_primary').notNull().default(false),
+  isVerified: boolean('is_verified').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const aiConversations = pgTable('ai_conversations', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  title: text('title').notNull(),
+  mode: text('mode').notNull().default('business'), // business | market_educator
+  isSaved: boolean('is_saved').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const aiMessages = pgTable('ai_messages', {
+  id: serial('id').primaryKey(),
+  conversationId: integer('conversation_id')
+    .references(() => aiConversations.id, { onDelete: 'cascade' })
+    .notNull(),
+  role: text('role').notNull(), // user | assistant
+  content: text('content').notNull(),
+  attachmentName: text('attachment_name'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export interface BusinessPlanSections {
+  executiveSummary: string;
+  businessDescription: string;
+  productsServices: string;
+  marketResearch: string;
+  targetCustomers: string;
+  competitorAnalysis: string;
+  marketingStrategy: string;
+  operationsPlan: string;
+  managementStructure: string;
+  financialProjections: string;
+  startupBudget: string;
+  riskAnalysis: string;
+  growthStrategy: string;
+}
+
+export const businessPlans = pgTable('business_plans', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  businessName: text('business_name').notNull(),
+  industry: text('industry').notNull(),
+  location: text('location').notNull(),
+  currency: text('currency').notNull().default('USD'),
+  availableCapital: text('available_capital').notNull(),
+  targetMarket: text('target_market').notNull(),
+  objectives: text('objectives').notNull(),
+  sections: jsonb('sections').$type<BusinessPlanSections>().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const businessIdeas = pgTable('business_ideas', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  capitalTier: text('capital_tier').notNull().default('low'), // zero | low | growth
+  industry: text('industry').notNull(),
+  location: text('location').notNull(),
+  estimatedCost: text('estimated_cost').notNull(),
+  targetMarket: text('target_market').notNull(),
+  revenueModel: text('revenue_model').notNull(),
+  monetisation: text('monetisation').notNull(),
+  description: text('description').notNull(),
+  isSaved: boolean('is_saved').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const financialTransactions = pgTable('financial_transactions', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  type: text('type').notNull(), // income | expense | sale
+  category: text('category').notNull(),
+  amount: real('amount').notNull(),
+  currency: text('currency').notNull().default('USD'),
+  description: text('description').notNull(),
+  recordSource: text('record_source').notNull().default('actual'), // actual | ai_estimate
+  txDate: text('tx_date').notNull(),
+  receiptRef: text('receipt_ref').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const financialBudgets = pgTable('financial_budgets', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  category: text('category').notNull(),
+  limitAmount: real('limit_amount').notNull(),
+  period: text('period').notNull().default('Monthly'),
+  currency: text('currency').notNull().default('USD'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export interface InvoiceItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export const invoices = pgTable('invoices', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  invoiceNumber: text('invoice_number').notNull(),
+  clientName: text('client_name').notNull(),
+  clientEmail: text('client_email').default(''),
+  items: jsonb('items').$type<InvoiceItem[]>().notNull(),
+  totalAmount: real('total_amount').notNull(),
+  currency: text('currency').notNull().default('USD'),
+  status: text('status').notNull().default('draft'), // draft | sent | paid
+  dueDate: text('due_date').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const creativeAssets = pgTable('creative_assets', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  assetType: text('asset_type').notNull(), // logo | poster | social_graphic | ad | flyer | calendar | brand_kit
+  platform: text('platform').notNull().default('instagram'),
+  title: text('title').notNull(),
+  slogan: text('slogan').default(''),
+  caption: text('caption').default(''),
+  svgMarkup: text('svg_markup').notNull(),
+  palette: jsonb('palette').$type<string[]>().default(['#0F5F2F', '#B7F36B', '#F7F7F0']),
+  calendarItems: jsonb('calendar_items').$type<Array<{ day: string; topic: string; format: string }>>(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const generatedDocuments = pgTable('generated_documents', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessId: integer('business_id').references(() => businesses.id, {
+    onDelete: 'set null',
+  }),
+  docType: text('doc_type').notNull(),
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  requiresLegalReview: boolean('requires_legal_review').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const consultancyServices = pgTable('consultancy_services', {
+  id: serial('id').primaryKey(),
+  providerUserId: integer('provider_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  providerName: text('provider_name').notNull(),
+  title: text('title').notNull(),
+  category: text('category').notNull(),
+  description: text('description').notNull(),
+  packageType: text('package_type').notNull().default('One-Time Project'), // One-Time Project | Monthly Retainer
+  priceUsd: real('price_usd').notNull(),
+  deliveryDays: integer('delivery_days').notNull().default(7),
+  isVerified: boolean('is_verified').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const consultancyRequests = pgTable('consultancy_requests', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  serviceId: integer('service_id')
+    .references(() => consultancyServices.id, { onDelete: 'cascade' })
+    .notNull(),
+  projectTitle: text('project_title').notNull(),
+  brief: text('brief').notNull(),
+  budgetUsd: real('budget_usd').notNull(),
+  status: text('status').notNull().default('submitted'), // submitted | quoted | active | completed
+  providerReply: text('provider_reply').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const marketplaceListings = pgTable('marketplace_listings', {
+  id: serial('id').primaryKey(),
+  sellerUserId: integer('seller_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  businessName: text('business_name').notNull(),
+  title: text('title').notNull(),
+  listingType: text('listing_type').notNull().default('product'), // product | service
+  category: text('category').notNull(),
+  location: text('location').notNull().default('Harare, Zimbabwe'),
+  priceUsd: real('price_usd').notNull(),
+  description: text('description').notNull(),
+  imageUrl: text('image_url').default(''),
+  sellerWhatsapp: text('seller_whatsapp').default(''),
+  sellerEcocash: text('seller_ecocash').default(''),
+  isBoosted: boolean('is_boosted').notNull().default(false),
+  isVerifiedSeller: boolean('is_verified_seller').notNull().default(true),
+  moderationStatus: text('moderation_status').notNull().default('approved'), // approved | flagged | hidden
+  ratingAvg: real('rating_avg').notNull().default(4.8),
+  reviewCount: integer('review_count').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const marketplaceOrders = pgTable('marketplace_orders', {
+  id: serial('id').primaryKey(),
+  buyerUserId: integer('buyer_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  listingId: integer('listing_id')
+    .references(() => marketplaceListings.id, { onDelete: 'cascade' })
+    .notNull(),
+  orderType: text('order_type').notNull().default('enquiry'), // enquiry | order
+  quantity: integer('quantity').notNull().default(1),
+  totalUsd: real('total_usd').notNull(),
+  note: text('note').default(''),
+  status: text('status').notNull().default('new'), // new | paid | packed | delivered | cancelled
+  paymentMethod: text('payment_method').default(''),
+  paymentRef: text('payment_ref').default(''),
+  proofOfPaymentUrl: text('proof_of_payment_url').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const marketplaceReviews = pgTable('marketplace_reviews', {
+  id: serial('id').primaryKey(),
+  listingId: integer('listing_id')
+    .references(() => marketplaceListings.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  authorName: text('author_name').notNull(),
+  rating: integer('rating').notNull(),
+  comment: text('comment').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const connectPosts = pgTable('connect_posts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  authorName: text('author_name').notNull(),
+  businessName: text('business_name').notNull(),
+  postType: text('post_type').notNull().default('collaboration'), // announcement | collaboration | partnership
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  location: text('location').default('Harare, Zimbabwe'),
+  isVerified: boolean('is_verified').notNull().default(true),
+  isFlagged: boolean('is_flagged').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const connectMessages = pgTable('connect_messages', {
+  id: serial('id').primaryKey(),
+  senderUserId: integer('sender_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  senderName: text('sender_name').notNull(),
+  recipientBusiness: text('recipient_business').notNull(),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  voiceDataUrl: text('voice_data_url').default(''),
+  voiceDurationSec: integer('voice_duration_sec').default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const moderationReports = pgTable('moderation_reports', {
+  id: serial('id').primaryKey(),
+  reporterUserId: integer('reporter_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  targetType: text('target_type').notNull(), // listing | post | user
+  targetId: integer('target_id').notNull(),
+  reason: text('reason').notNull(),
+  status: text('status').notNull().default('open'), // open | resolved | dismissed
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const academyCourses = pgTable('academy_courses', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  category: text('category').notNull(),
+  instructor: text('instructor').notNull(),
+  durationMinutes: integer('duration_minutes').notNull().default(45),
+  level: text('level').notNull().default('Beginner'),
+  description: text('description').notNull(),
+  lessons: jsonb('lessons')
+    .$type<Array<{ id: string; title: string; summary: string; keyTakeaways: string[]; videoDuration: string }>>()
+    .notNull(),
+  quiz: jsonb('quiz')
+    .$type<Array<{ question: string; options: string[]; correctIndex: number }>>()
+    .notNull(),
+  isPublished: boolean('is_published').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const academyEnrollments = pgTable('academy_enrollments', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  courseId: integer('course_id')
+    .references(() => academyCourses.id, { onDelete: 'cascade' })
+    .notNull(),
+  completedLessonIds: jsonb('completed_lesson_ids').$type<string[]>().notNull().default([]),
+  quizScore: integer('quiz_score'),
+  certificateCode: text('certificate_code'),
+  completedAt: timestamp('completed_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const virtualTrades = pgTable('virtual_trades', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  symbol: text('symbol').notNull(),
+  direction: text('direction').notNull(), // BUY | SELL
+  units: real('units').notNull(),
+  entryPrice: real('entry_price').notNull(),
+  exitPrice: real('exit_price'),
+  pnl: real('pnl').default(0),
+  status: text('status').notNull().default('open'), // open | closed
+  notes: text('notes').default(''),
+  journalReason: text('journal_reason').default(''),
+  journalLesson: text('journal_lesson').default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  closedAt: timestamp('closed_at'),
+});
+
+export const paymentOrders = pgTable('payment_orders', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  reference: text('reference').notNull().unique(),
+  serviceType: text('service_type').notNull(),
+  description: text('description').notNull(),
+  amountUsd: real('amount_usd').notNull(),
+  currency: text('currency').notNull().default('USD'),
+  method: text('method').notNull(), // ecocash | onemoney | innbucks | visa | mastercard | paynow_zim
+  status: text('status').notNull().default('pending_gateway_setup'), // pending_gateway_setup | awaiting_verification | verified | failed | refunded
+  gatewayNotice: text('gateway_notice').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const achievements = pgTable('achievements', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  badgeKey: text('badge_key').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  xpAwarded: integer('xp_awarded').notNull().default(100),
+  unlockedAt: timestamp('unlocked_at').defaultNow().notNull(),
+});
+
+export const contactInquiries = pgTable('contact_inquiries', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  subject: text('subject').notNull(),
+  message: text('message').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const platformSettings = pgTable('platform_settings', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// Relations
+export const usersRelations = relations(users, ({ many }) => ({
+  businesses: many(businesses),
+  businessPlans: many(businessPlans),
+  businessIdeas: many(businessIdeas),
+  transactions: many(financialTransactions),
+  achievements: many(achievements),
+}));
+
+export const businessesRelations = relations(businesses, ({ one }) => ({
+  owner: one(users, {
+    fields: [businesses.userId],
+    references: [users.id],
+  }),
+}));
+
+export const aiConversationsRelations = relations(aiConversations, ({ many }) => ({
+  messages: many(aiMessages),
+}));
+
+export const aiMessagesRelations = relations(aiMessages, ({ one }) => ({
+  conversation: one(aiConversations, {
+    fields: [aiMessages.conversationId],
+    references: [aiConversations.id],
+  }),
+}));

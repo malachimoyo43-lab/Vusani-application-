@@ -1,0 +1,6 @@
+{
+  "name": "Vusani Business Assistant",
+  "description": "AI-powered business, fintech education, and entrepreneurship ecosystem for Zimbabwe, Africa, and global founders. An initiative of Vusani Youth Movement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

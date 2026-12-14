@@ -1,0 +1,2486 @@
+import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  academyCourses,
+  academyEnrollments,
+  achievements,
+  aiConversations,
+  aiMessages,
+  businesses,
+  businessIdeas,
+  businessPlans,
+  connectMessages,
+  connectPosts,
+  consultancyRequests,
+  consultancyServices,
+  contactInquiries,
+  creativeAssets,
+  financialBudgets,
+  financialTransactions,
+  generatedDocuments,
+  invoices,
+  marketplaceListings,
+  marketplaceOrders,
+  marketplaceReviews,
+  moderationReports,
+  paymentOrders,
+  platformSettings,
+  users,
+  virtualTrades,
+} from '../db/schema.ts';
+import {
+  awardUserXp,
+  ensureEcosystemCatalogSeeded,
+  INITIAL_ADMIN_EMAIL,
+  touchUserLoginActivity,
+} from '../db/users.ts';
+import {
+  hashPassword,
+  sanitizeUser,
+  signSessionToken,
+  verifyPassword,
+} from '../lib/session.ts';
+import {
+  AuthRequest,
+  clearSessionCookie,
+  requireAdmin,
+  requireAuth,
+  setSessionCookie,
+} from '../middleware/auth.ts';
+import {
+  generateBusinessDocumentAI,
+  generateBusinessIdeasAI,
+  generateBusinessPlanAI,
+  generateChatResponse,
+  generateCreativeStudioAssetAI,
+  generateDashboardInsightsAI,
+  streamChatResponse,
+} from './ai.ts';
+import { getLiveMarketSnapshot } from './marketData.ts';
+
+export const apiRouter = Router();
+
+// Ensure initial catalog & settings are seeded on first API interaction
+apiRouter.use(async (_req, _res, next) => {
+  await ensureEcosystemCatalogSeeded();
+  next();
+});
+
+// ================= PUBLIC ENDPOINTS =================
+
+apiRouter.get('/health', (_req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+apiRouter.get('/public/catalog', async (_req, res) => {
+  try {
+    const [settingsRows, courses, services, listings] = await Promise.all([
+      db.select().from(platformSettings),
+      db.select().from(academyCourses).where(eq(academyCourses.isPublished, true)),
+      db.select().from(consultancyServices),
+      db.select().from(marketplaceListings).where(eq(marketplaceListings.moderationStatus, 'approved')).limit(6),
+    ]);
+    const settingsMap: Record<string, unknown> = {};
+    for (const row of settingsRows) settingsMap[row.key] = row.value;
+    res.json({ settings: settingsMap, courses, services, featuredListings: listings });
+  } catch (error) {
+    console.error('Public catalog error:', error);
+    res.status(500).json({ error: 'Failed to load catalog.' });
+  }
+});
+
+apiRouter.post('/public/contact', async (req: Request, res: Response) => {
+  try {
+    const { name, email, subject, message } = req.body ?? {};
+    if (!name || !email || !subject || !message) {
+      return res.status(400).json({ error: 'All contact fields are required.' });
+    }
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email));
+    if (!emailOk) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    const [created] = await db
+      .insert(contactInquiries)
+      .values({
+        name: String(name).slice(0, 120),
+        email: String(email).slice(0, 180),
+        subject: String(subject).slice(0, 200),
+        message: String(message).slice(0, 2000),
+      })
+      .returning();
+    res.status(201).json({ inquiry: created });
+  } catch (error) {
+    console.error('Contact inquiry error:', error);
+    res.status(500).json({ error: 'Failed to submit inquiry.' });
+  }
+});
+
+// ================= VUSANI & GUEST AUTHENTICATION =================
+
+const ALLOWED_SIGNUP_ROLES = [
+  'entrepreneur',
+  'business_owner',
+  'service_provider',
+  'customer',
+  'student',
+];
+
+apiRouter.post('/auth/register', async (req: Request, res: Response) => {
+  try {
+    const { displayName, email, password, role, referralCode } = req.body ?? {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(displayName || '').trim().slice(0, 120);
+    const rawPassword = String(password || '');
+
+    if (cleanName.length < 2) {
+      return res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (rawPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+      .limit(1);
+
+    if (existing.length > 0) {
+      return res.status(409).json({
+        error:
+          'This Vusani account is already taken. Sign-in is blocked — please sign in with your password or choose a different email.',
+      });
+    }
+
+    let referredByUserId: number | null = null;
+    const cleanRef = String(referralCode || '').trim().toUpperCase();
+    if (cleanRef) {
+      const [referrer] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.referralCode, cleanRef))
+        .limit(1);
+      if (referrer) {
+        referredByUserId = referrer.id;
+      }
+    }
+
+    const assignedRole =
+      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase()
+        ? 'admin'
+        : ALLOWED_SIGNUP_ROLES.includes(String(role))
+          ? String(role)
+          : 'entrepreneur';
+
+    const today = new Date().toISOString().slice(0, 10);
+    const uid = `vusani_${crypto.randomUUID()}`;
+    const myRefCode = `VUS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid,
+        email: normalizedEmail,
+        displayName: cleanName,
+        passwordHash: hashPassword(rawPassword),
+        isGuest: false,
+        emailVerified: true,
+        role: assignedRole,
+        lastActiveDate: today,
+        xp: 50,
+        streakDays: 1,
+        referralCode: myRefCode,
+        referredByUserId,
+      })
+      .returning();
+
+    if (referredByUserId) {
+      await awardUserXp(referredByUserId, 100, {
+        key: `referral_join_${created.id}`,
+        title: 'REFERRAL BUILDER (+100 XP)',
+        description: `Friend ${cleanName} joined Vusani using your invite link.`,
+      });
+    }
+
+    const token = signSessionToken({
+      userId: created.id,
+      uid: created.uid,
+      isGuest: false,
+    });
+
+    setSessionCookie(req, res, token);
+    res.status(201).json({ token, user: sanitizeUser(created) });
+  } catch (error) {
+    console.error('Vusani register error:', error);
+    res.status(500).json({ error: 'Failed to create Vusani account.' });
+  }
+});
+
+apiRouter.post('/auth/login', async (req: Request, res: Response) => {
+  try {
+    const { email, password } = req.body ?? {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = String(password || '');
+
+    if (!normalizedEmail || !rawPassword) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
+    const [found] = await db
+      .select()
+      .from(users)
+      .where(and(sql`lower(${users.email}) = ${normalizedEmail}`, eq(users.isGuest, false)))
+      .limit(1);
+
+    if (!found || !found.passwordHash || !verifyPassword(rawPassword, found.passwordHash)) {
+      return res.status(401).json({ error: 'Invalid Vusani account email or password.' });
+    }
+
+    if (found.isSuspended) {
+      return res.status(403).json({ error: 'Account is suspended by an administrator.' });
+    }
+
+    const activeUser = (await touchUserLoginActivity(found.id)) || found;
+    const token = signSessionToken({
+      userId: activeUser.id,
+      uid: activeUser.uid,
+      isGuest: false,
+    });
+
+    setSessionCookie(req, res, token);
+    res.json({ token, user: sanitizeUser(activeUser) });
+  } catch (error) {
+    console.error('Vusani login error:', error);
+    res.status(500).json({ error: 'Failed to sign in to Vusani account.' });
+  }
+});
+
+apiRouter.post('/auth/guest', async (req: Request, res: Response) => {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const uid = `guest_${crypto.randomUUID()}`;
+    const guestEmail = `${uid}@guest.vusani.local`;
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid,
+        email: guestEmail,
+        displayName: 'Guest Founder',
+        passwordHash: null,
+        isGuest: true,
+        emailVerified: false,
+        role: 'entrepreneur',
+        lastActiveDate: today,
+        xp: 50,
+        streakDays: 1,
+      })
+      .returning();
+
+    const token = signSessionToken({
+      userId: created.id,
+      uid: created.uid,
+      isGuest: true,
+    });
+
+    setSessionCookie(req, res, token);
+    res.status(201).json({ token, user: sanitizeUser(created) });
+  } catch (error) {
+    console.error('Guest session error:', error);
+    res.status(500).json({ error: 'Failed to start guest session.' });
+  }
+});
+
+apiRouter.post('/auth/logout', (req: Request, res: Response) => {
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+apiRouter.post('/auth/forgot-password', async (req: Request, res: Response) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    res.json({
+      message:
+        'If a Vusani account matches that email, password recovery instructions have been queued with Vusani Support.',
+    });
+  } catch (error) {
+    console.error('Forgot password error:', error);
+    res.status(500).json({ error: 'Failed to process password recovery request.' });
+  }
+});
+
+apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const current = req.dbUser!;
+    if (!current.isGuest) {
+      return res.status(400).json({ error: 'This session already belongs to a Vusani account.' });
+    }
+
+    const { displayName, email, password, role } = req.body ?? {};
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(displayName || '').trim().slice(0, 120);
+    const rawPassword = String(password || '');
+
+    if (cleanName.length < 2) {
+      return res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (rawPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(sql`lower(${users.email}) = ${normalizedEmail}`, ne(users.id, current.id)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      return res.status(409).json({
+        error:
+          'This Vusani account is already taken. Sign-in is blocked — choose a different email to save this guest workspace.',
+      });
+    }
+
+    const assignedRole =
+      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase()
+        ? 'admin'
+        : ALLOWED_SIGNUP_ROLES.includes(String(role))
+          ? String(role)
+          : current.role;
+
+    const [updated] = await db
+      .update(users)
+      .set({
+        email: normalizedEmail,
+        displayName: cleanName,
+        passwordHash: hashPassword(rawPassword),
+        isGuest: false,
+        emailVerified: true,
+        role: assignedRole,
+      })
+      .where(eq(users.id, current.id))
+      .returning();
+
+    await awardUserXp(current.id, 50, {
+      key: 'vusani_verified_founder',
+      title: 'VUSANI FOUNDER ACCOUNT',
+      description: 'Upgraded a Guest workspace into a permanent Vusani Account.',
+    });
+
+    const token = signSessionToken({
+      userId: updated.id,
+      uid: updated.uid,
+      isGuest: false,
+    });
+
+    setSessionCookie(req, res, token);
+    res.json({ token, user: sanitizeUser(updated) });
+  } catch (error) {
+    console.error('Upgrade guest error:', error);
+    res.status(500).json({ error: 'Failed to upgrade guest workspace.' });
+  }
+});
+
+// ================= AUTHENTICATED USER & BUSINESS PROFILE =================
+
+apiRouter.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    let user = req.dbUser!;
+    if (!user.referralCode) {
+      const generatedCode = `VUS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const [patched] = await db
+        .update(users)
+        .set({ referralCode: generatedCode })
+        .where(eq(users.id, user.id))
+        .returning();
+      if (patched) user = sanitizeUser(patched) as typeof user;
+    }
+
+    const [userBusinesses, userAchievements, settingsRows] = await Promise.all([
+      db.select().from(businesses).where(eq(businesses.userId, user.id)).orderBy(desc(businesses.isPrimary), desc(businesses.createdAt)),
+      db.select().from(achievements).where(eq(achievements.userId, user.id)).orderBy(desc(achievements.unlockedAt)),
+      db.select().from(platformSettings),
+    ]);
+    const settings: Record<string, unknown> = {};
+    for (const r of settingsRows) settings[r.key] = r.value;
+
+    res.json({
+      user,
+      businesses: userBusinesses,
+      achievements: userAchievements,
+      settings,
+    });
+  } catch (error) {
+    console.error('Get /me error:', error);
+    res.status(500).json({ error: 'Failed to load user workspace.' });
+  }
+});
+
+apiRouter.patch('/me', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { displayName, role, country, city, bio, dashboardLayout, registrationSteps, wishlistListingIds } = req.body ?? {};
+    const allowedRoles = ['entrepreneur', 'business_owner', 'service_provider', 'customer', 'student'];
+    const nextRole =
+      user.role === 'admin' && role === 'admin'
+        ? 'admin'
+        : allowedRoles.includes(role)
+          ? role
+          : user.role;
+
+    const [updated] = await db
+      .update(users)
+      .set({
+        displayName: displayName !== undefined ? String(displayName).slice(0, 120) : user.displayName,
+        role: nextRole,
+        country: country !== undefined ? String(country).slice(0, 80) : user.country,
+        city: city !== undefined ? String(city).slice(0, 80) : user.city,
+        bio: bio !== undefined ? String(bio).slice(0, 600) : user.bio,
+        dashboardLayout: Array.isArray(dashboardLayout) ? dashboardLayout : user.dashboardLayout,
+        registrationSteps:
+          registrationSteps && typeof registrationSteps === 'object'
+            ? registrationSteps
+            : user.registrationSteps,
+        wishlistListingIds: Array.isArray(wishlistListingIds)
+          ? wishlistListingIds.map(Number).filter((n) => !Number.isNaN(n))
+          : user.wishlistListingIds,
+      })
+      .where(eq(users.id, user.id))
+      .returning();
+
+    res.json({ user: sanitizeUser(updated) });
+  } catch (error) {
+    console.error('Update /me error:', error);
+    res.status(500).json({ error: 'Failed to update profile.' });
+  }
+});
+
+apiRouter.get('/referrals/summary', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const referredUsers = await db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .where(eq(users.referredByUserId, user.id));
+
+    res.json({
+      referralCode: user.referralCode || `VUS-${user.id}`,
+      friendsJoined: referredUsers.length,
+      proWeeksEarned: user.referralProWeeksGranted ?? 0,
+      referredUsers,
+    });
+  } catch (error) {
+    console.error('Referral summary error:', error);
+    res.status(500).json({ error: 'Failed to load referral stats.' });
+  }
+});
+
+apiRouter.post('/businesses', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { name, industry, location, currency, stage, description, targetMarket, isPrimary } = req.body ?? {};
+    if (!name || !industry) {
+      return res.status(400).json({ error: 'Business name and industry are required.' });
+    }
+    if (isPrimary) {
+      await db.update(businesses).set({ isPrimary: false }).where(eq(businesses.userId, user.id));
+    }
+    const [created] = await db
+      .insert(businesses)
+      .values({
+        userId: user.id,
+        name: String(name).slice(0, 150),
+        industry: String(industry).slice(0, 100),
+        location: String(location || 'Harare, Zimbabwe').slice(0, 120),
+        currency: String(currency || 'USD').slice(0, 10),
+        stage: String(stage || 'Startup').slice(0, 60),
+        description: String(description || '').slice(0, 1000),
+        targetMarket: String(targetMarket || '').slice(0, 300),
+        isPrimary: Boolean(isPrimary),
+      })
+      .returning();
+
+    await awardUserXp(user.id, 75, {
+      key: 'entrepreneur_in_action',
+      title: 'ENTREPRENEUR IN ACTION',
+      description: 'Registered a business workspace on Vusani.',
+    });
+
+    res.status(201).json({ business: created });
+  } catch (error) {
+    console.error('Create business error:', error);
+    res.status(500).json({ error: 'Failed to create business profile.' });
+  }
+});
+
+apiRouter.delete('/businesses/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const id = Number(req.params.id);
+    await db.delete(businesses).where(and(eq(businesses.id, id), eq(businesses.userId, user.id)));
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Delete business error:', error);
+    res.status(500).json({ error: 'Failed to delete business.' });
+  }
+});
+
+// ================= DASHBOARD SUMMARY & INSIGHTS =================
+
+apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const businessId = req.query.businessId ? Number(req.query.businessId) : undefined;
+
+    const txWhere = businessId
+      ? and(eq(financialTransactions.userId, user.id), eq(financialTransactions.businessId, businessId))
+      : eq(financialTransactions.userId, user.id);
+
+    const [txs, plans, ideas, enrollments, orders] = await Promise.all([
+      db.select().from(financialTransactions).where(txWhere).orderBy(desc(financialTransactions.txDate), desc(financialTransactions.createdAt)),
+      db.select().from(businessPlans).where(eq(businessPlans.userId, user.id)),
+      db.select().from(businessIdeas).where(eq(businessIdeas.userId, user.id)),
+      db.select().from(academyEnrollments).where(eq(academyEnrollments.userId, user.id)),
+      db.select().from(marketplaceOrders).where(eq(marketplaceOrders.buyerUserId, user.id)),
+    ]);
+
+    const actualTxs = txs.filter((t) => t.recordSource === 'actual');
+    const revenue = actualTxs
+      .filter((t) => t.type === 'income' || t.type === 'sale')
+      .reduce((acc, t) => acc + t.amount, 0);
+    const salesTotal = actualTxs
+      .filter((t) => t.type === 'sale')
+      .reduce((acc, t) => acc + t.amount, 0);
+    const expenses = actualTxs
+      .filter((t) => t.type === 'expense')
+      .reduce((acc, t) => acc + t.amount, 0);
+    const estimatedRevenue = txs
+      .filter((t) => t.recordSource === 'ai_estimate' && (t.type === 'income' || t.type === 'sale'))
+      .reduce((acc, t) => acc + t.amount, 0);
+
+    res.json({
+      metrics: {
+        revenue,
+        salesTotal,
+        expenses,
+        netProfit: revenue - expenses,
+        estimatedRevenue,
+        transactionCount: txs.length,
+        businessPlansCount: plans.length,
+        ideasCount: ideas.length,
+        coursesActive: enrollments.length,
+        ordersCount: orders.length,
+      },
+      recentTransactions: txs.slice(0, 8),
+    });
+  } catch (error) {
+    console.error('Dashboard summary error:', error);
+    res.status(500).json({ error: 'Failed to load dashboard metrics.' });
+  }
+});
+
+apiRouter.post('/ai/dashboard-insights', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { businessName, industry, revenueUsd, expensesUsd, txCount, plansCount } = req.body ?? {};
+    const insights = await generateDashboardInsightsAI({
+      businessName: businessName || 'My Venture',
+      industry: industry || 'SME Commerce',
+      revenueUsd: Number(revenueUsd || 0),
+      expensesUsd: Number(expensesUsd || 0),
+      txCount: Number(txCount || 0),
+      plansCount: Number(plansCount || 0),
+    });
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+    res.json({ insights });
+  } catch (error: any) {
+    console.error('AI dashboard insights error:', error);
+    res.status(502).json({ error: error.message || 'AI insights unavailable.' });
+  }
+});
+
+// ================= AI ASSISTANT & CONVERSATIONS =================
+
+async function checkAiQuota(userId: number, tier: string, used: number) {
+  const [subSetting] = await db
+    .select()
+    .from(platformSettings)
+    .where(eq(platformSettings.key, 'subscriptions'))
+    .limit(1);
+  const subs = (subSetting?.value as Record<string, { aiLimit?: number }>) || {};
+  const limit = subs[tier]?.aiLimit ?? (tier === 'free' ? 500 : tier === 'professional' ? 2500 : 10000);
+  return { allowed: used < limit, limit, used };
+}
+
+apiRouter.get('/ai/conversations', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const mode = req.query.mode ? String(req.query.mode) : undefined;
+    const convs = mode
+      ? await db
+          .select()
+          .from(aiConversations)
+          .where(and(eq(aiConversations.userId, user.id), eq(aiConversations.mode, mode)))
+          .orderBy(desc(aiConversations.createdAt))
+      : await db
+          .select()
+          .from(aiConversations)
+          .where(eq(aiConversations.userId, user.id))
+          .orderBy(desc(aiConversations.createdAt));
+    res.json({ conversations: convs });
+  } catch (error) {
+    console.error('List conversations error:', error);
+    res.status(500).json({ error: 'Failed to load conversations.' });
+  }
+});
+
+apiRouter.get('/ai/conversations/:id/messages', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const convId = Number(req.params.id);
+    const [conv] = await db
+      .select()
+      .from(aiConversations)
+      .where(and(eq(aiConversations.id, convId), eq(aiConversations.userId, user.id)))
+      .limit(1);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found.' });
+
+    const messages = await db
+      .select()
+      .from(aiMessages)
+      .where(eq(aiMessages.conversationId, convId))
+      .orderBy(aiMessages.createdAt);
+    res.json({ conversation: conv, messages });
+  } catch (error) {
+    console.error('Get messages error:', error);
+    res.status(500).json({ error: 'Failed to load messages.' });
+  }
+});
+
+apiRouter.patch('/ai/conversations/:id/save', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const convId = Number(req.params.id);
+    const { isSaved } = req.body ?? {};
+    const [updated] = await db
+      .update(aiConversations)
+      .set({ isSaved: Boolean(isSaved) })
+      .where(and(eq(aiConversations.id, convId), eq(aiConversations.userId, user.id)))
+      .returning();
+    res.json({ conversation: updated });
+  } catch (error) {
+    console.error('Save conversation error:', error);
+    res.status(500).json({ error: 'Failed to update conversation.' });
+  }
+});
+
+apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({
+        error: `Monthly AI quota reached (${quota.used}/${quota.limit}). Upgrade your plan in Profile > Subscriptions.`,
+      });
+    }
+
+    const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
+    if (!message || String(message).trim().length === 0) {
+      return res.status(400).json({ error: 'Message cannot be empty.' });
+    }
+
+    let convId = conversationId ? Number(conversationId) : null;
+    if (convId) {
+      const [existingConv] = await db
+        .select()
+        .from(aiConversations)
+        .where(and(eq(aiConversations.id, convId), eq(aiConversations.userId, user.id)))
+        .limit(1);
+      if (!existingConv) convId = null;
+    }
+
+    if (!convId) {
+      const [newConv] = await db
+        .insert(aiConversations)
+        .values({
+          userId: user.id,
+          businessId: businessId ? Number(businessId) : null,
+          title: String(message).slice(0, 64),
+          mode: mode === 'market_educator' ? 'market_educator' : 'business',
+        })
+        .returning();
+      convId = newConv.id;
+    }
+
+    const historyRows = await db
+      .select()
+      .from(aiMessages)
+      .where(eq(aiMessages.conversationId, convId))
+      .orderBy(aiMessages.createdAt);
+
+    let businessContext = '';
+    if (businessId) {
+      const [biz] = await db
+        .select()
+        .from(businesses)
+        .where(and(eq(businesses.id, Number(businessId)), eq(businesses.userId, user.id)))
+        .limit(1);
+      if (biz) {
+        businessContext = `Name: ${biz.name}, Industry: ${biz.industry}, Location: ${biz.location}, Stage: ${biz.stage}, Currency: ${biz.currency}, Target Market: ${biz.targetMarket}`;
+      }
+    }
+
+    await db.insert(aiMessages).values({
+      conversationId: convId,
+      role: 'user',
+      content: String(message),
+      attachmentName: attachmentName ? String(attachmentName) : null,
+    });
+
+    const reply = await generateChatResponse({
+      history: historyRows.map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: m.content,
+      })),
+      message: String(message),
+      mode: mode === 'market_educator' ? 'market_educator' : 'business',
+      businessContext,
+      attachmentBase64,
+      attachmentMimeType,
+    });
+
+    const [assistantMsg] = await db
+      .insert(aiMessages)
+      .values({
+        conversationId: convId,
+        role: 'assistant',
+        content: reply,
+      })
+      .returning();
+
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+
+    await awardUserXp(user.id, 15);
+
+    res.json({ conversationId: convId, reply: assistantMsg });
+  } catch (error: any) {
+    console.error('AI chat error:', error);
+    res.status(502).json({ error: error.message || 'AI Assistant could not respond.' });
+  }
+});
+
+apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({
+        error: `Monthly AI quota reached (${quota.used}/${quota.limit}). Upgrade your plan in Profile > Subscriptions.`,
+      });
+    }
+
+    const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
+    if (!message || String(message).trim().length === 0) {
+      return res.status(400).json({ error: 'Message cannot be empty.' });
+    }
+
+    let convId = conversationId ? Number(conversationId) : null;
+    if (convId) {
+      const [existingConv] = await db
+        .select()
+        .from(aiConversations)
+        .where(and(eq(aiConversations.id, convId), eq(aiConversations.userId, user.id)))
+        .limit(1);
+      if (!existingConv) convId = null;
+    }
+
+    if (!convId) {
+      const [newConv] = await db
+        .insert(aiConversations)
+        .values({
+          userId: user.id,
+          businessId: businessId ? Number(businessId) : null,
+          title: String(message).slice(0, 64),
+          mode: mode === 'market_educator' ? 'market_educator' : 'business',
+        })
+        .returning();
+      convId = newConv.id;
+    }
+
+    const historyRows = await db
+      .select()
+      .from(aiMessages)
+      .where(eq(aiMessages.conversationId, convId))
+      .orderBy(aiMessages.createdAt);
+
+    let businessContext = '';
+    if (businessId) {
+      const [biz] = await db
+        .select()
+        .from(businesses)
+        .where(and(eq(businesses.id, Number(businessId)), eq(businesses.userId, user.id)))
+        .limit(1);
+      if (biz) {
+        businessContext = `Name: ${biz.name}, Industry: ${biz.industry}, Location: ${biz.location}, Stage: ${biz.stage}, Currency: ${biz.currency}, Target Market: ${biz.targetMarket}`;
+      }
+    }
+
+    await db.insert(aiMessages).values({
+      conversationId: convId,
+      role: 'user',
+      content: String(message),
+      attachmentName: attachmentName ? String(attachmentName) : null,
+    });
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    res.write(`data: ${JSON.stringify({ type: 'meta', conversationId: convId })}\n\n`);
+
+    const fullReply = await streamChatResponse(
+      {
+        history: historyRows.map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.content,
+        })),
+        message: String(message),
+        mode: mode === 'market_educator' ? 'market_educator' : 'business',
+        businessContext,
+        attachmentBase64,
+        attachmentMimeType,
+      },
+      (chunkText) => {
+        res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunkText })}\n\n`);
+      }
+    );
+
+    const [assistantMsg] = await db
+      .insert(aiMessages)
+      .values({
+        conversationId: convId,
+        role: 'assistant',
+        content: fullReply,
+      })
+      .returning();
+
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+
+    await awardUserXp(user.id, 15);
+
+    res.write(`data: ${JSON.stringify({ type: 'done', conversationId: convId, reply: assistantMsg })}\n\n`);
+    res.end();
+  } catch (error: any) {
+    console.error('AI stream chat error:', error);
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: error.message || 'Streaming failed.' })}\n\n`);
+      res.end();
+    } else {
+      res.status(502).json({ error: error.message || 'AI Assistant could not respond.' });
+    }
+  }
+});
+
+// ================= BUSINESS PLAN GENERATOR =================
+
+apiRouter.get('/business-plans', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const plans = await db
+      .select()
+      .from(businessPlans)
+      .where(eq(businessPlans.userId, req.dbUser!.id))
+      .orderBy(desc(businessPlans.updatedAt));
+    res.json({ plans });
+  } catch (error) {
+    console.error('List plans error:', error);
+    res.status(500).json({ error: 'Failed to load business plans.' });
+  }
+});
+
+apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
+
+    const { businessName, industry, location, currency, description, targetMarket, availableCapital, objectives, businessId } = req.body ?? {};
+    if (!businessName || !industry || !description || !targetMarket || !availableCapital || !objectives) {
+      return res.status(400).json({ error: 'Please complete all required business plan fields.' });
+    }
+
+    const sections = await generateBusinessPlanAI({
+      businessName: String(businessName),
+      industry: String(industry),
+      location: String(location || 'Harare, Zimbabwe'),
+      currency: String(currency || 'USD'),
+      description: String(description),
+      targetMarket: String(targetMarket),
+      availableCapital: String(availableCapital),
+      objectives: String(objectives),
+    });
+
+    const [created] = await db
+      .insert(businessPlans)
+      .values({
+        userId: user.id,
+        businessId: businessId ? Number(businessId) : null,
+        businessName: String(businessName),
+        industry: String(industry),
+        location: String(location || 'Harare, Zimbabwe'),
+        currency: String(currency || 'USD'),
+        availableCapital: String(availableCapital),
+        targetMarket: String(targetMarket),
+        objectives: String(objectives),
+        sections,
+      })
+      .returning();
+
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+
+    await awardUserXp(user.id, 150, {
+      key: 'business_planner',
+      title: 'BUSINESS PLANNER',
+      description: 'Generated a complete 13-section business plan.',
+    });
+
+    res.status(201).json({ plan: created });
+  } catch (error: any) {
+    console.error('Generate plan error:', error);
+    res.status(502).json({ error: error.message || 'Failed to generate business plan.' });
+  }
+});
+
+apiRouter.patch('/business-plans/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const { sections, businessName } = req.body ?? {};
+    const [updated] = await db
+      .update(businessPlans)
+      .set({
+        sections,
+        businessName: businessName ? String(businessName) : undefined,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(businessPlans.id, id), eq(businessPlans.userId, req.dbUser!.id)))
+      .returning();
+    if (!updated) return res.status(404).json({ error: 'Business plan not found.' });
+    res.json({ plan: updated });
+  } catch (error) {
+    console.error('Update plan error:', error);
+    res.status(500).json({ error: 'Failed to save business plan edits.' });
+  }
+});
+
+// ================= BUSINESS IDEA LAB =================
+
+apiRouter.get('/ideas', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const ideas = await db
+      .select()
+      .from(businessIdeas)
+      .where(eq(businessIdeas.userId, req.dbUser!.id))
+      .orderBy(desc(businessIdeas.createdAt));
+    res.json({ ideas });
+  } catch (error) {
+    console.error('List ideas error:', error);
+    res.status(500).json({ error: 'Failed to load business ideas.' });
+  }
+});
+
+apiRouter.post('/ideas/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) return res.status(429).json({ error: 'Monthly AI quota reached.' });
+
+    const { capitalTier = 'low', industry = '', location = 'Harare, Zimbabwe', skills = '' } = req.body ?? {};
+    const generated = await generateBusinessIdeasAI({
+      capitalTier: capitalTier === 'zero' || capitalTier === 'growth' ? capitalTier : 'low',
+      industry: String(industry),
+      location: String(location),
+      skills: String(skills),
+    });
+
+    const savedRows = await db
+      .insert(businessIdeas)
+      .values(
+        generated.map((idea: any) => ({
+          userId: user.id,
+          title: String(idea.title),
+          capitalTier: String(capitalTier),
+          industry: String(industry || 'General'),
+          location: String(location),
+          estimatedCost: String(idea.estimatedCost),
+          targetMarket: String(idea.targetMarket),
+          revenueModel: String(idea.revenueModel),
+          monetisation: String(idea.monetisation),
+          description: String(idea.description),
+        }))
+      )
+      .returning();
+
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+
+    await awardUserXp(user.id, 100, {
+      key: 'first_business_idea',
+      title: 'FIRST BUSINESS IDEA',
+      description: 'Explored tailored venture opportunities in the Idea Lab.',
+    });
+
+    res.status(201).json({ ideas: savedRows });
+  } catch (error: any) {
+    console.error('Generate ideas error:', error);
+    res.status(502).json({ error: error.message || 'Failed to generate ideas.' });
+  }
+});
+
+apiRouter.delete('/ideas/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await db
+      .delete(businessIdeas)
+      .where(and(eq(businessIdeas.id, Number(req.params.id)), eq(businessIdeas.userId, req.dbUser!.id)));
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Delete idea error:', error);
+    res.status(500).json({ error: 'Failed to delete idea.' });
+  }
+});
+
+// ================= FINANCIAL MANAGEMENT & INVOICES =================
+
+apiRouter.get('/finance', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.dbUser!.id;
+    const [transactions, budgets, userInvoices] = await Promise.all([
+      db.select().from(financialTransactions).where(eq(financialTransactions.userId, userId)).orderBy(desc(financialTransactions.txDate), desc(financialTransactions.createdAt)),
+      db.select().from(financialBudgets).where(eq(financialBudgets.userId, userId)).orderBy(desc(financialBudgets.createdAt)),
+      db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.createdAt)),
+    ]);
+    res.json({ transactions, budgets, invoices: userInvoices });
+  } catch (error) {
+    console.error('Finance fetch error:', error);
+    res.status(500).json({ error: 'Failed to load financial records.' });
+  }
+});
+
+apiRouter.post('/finance/transactions', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { type, category, amount, currency, description, recordSource, txDate, receiptRef, businessId } = req.body ?? {};
+    if (!type || !category || amount === undefined || !description || !txDate) {
+      return res.status(400).json({ error: 'Missing required transaction fields.' });
+    }
+    const numAmount = Number(amount);
+    if (Number.isNaN(numAmount) || numAmount < 0) {
+      return res.status(400).json({ error: 'Amount must be a valid non-negative number.' });
+    }
+
+    const [created] = await db
+      .insert(financialTransactions)
+      .values({
+        userId: user.id,
+        businessId: businessId ? Number(businessId) : null,
+        type: ['income', 'expense', 'sale'].includes(type) ? type : 'expense',
+        category: String(category),
+        amount: numAmount,
+        currency: String(currency || 'USD'),
+        description: String(description),
+        recordSource: recordSource === 'ai_estimate' ? 'ai_estimate' : 'actual',
+        txDate: String(txDate),
+        receiptRef: String(receiptRef || ''),
+      })
+      .returning();
+
+    await awardUserXp(user.id, 40, {
+      key: 'financial_thinker',
+      title: 'FINANCIAL THINKER',
+      description: 'Logged real financial transactions in Vusani Finance.',
+    });
+
+    res.status(201).json({ transaction: created });
+  } catch (error) {
+    console.error('Create transaction error:', error);
+    res.status(500).json({ error: 'Failed to record transaction.' });
+  }
+});
+
+apiRouter.delete('/finance/transactions/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await db
+      .delete(financialTransactions)
+      .where(and(eq(financialTransactions.id, Number(req.params.id)), eq(financialTransactions.userId, req.dbUser!.id)));
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Delete transaction error:', error);
+    res.status(500).json({ error: 'Failed to delete transaction.' });
+  }
+});
+
+apiRouter.post('/finance/budgets', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { category, limitAmount, period, currency, businessId } = req.body ?? {};
+    if (!category || !limitAmount) return res.status(400).json({ error: 'Category and limit amount required.' });
+    const [created] = await db
+      .insert(financialBudgets)
+      .values({
+        userId: req.dbUser!.id,
+        businessId: businessId ? Number(businessId) : null,
+        category: String(category),
+        limitAmount: Number(limitAmount),
+        period: String(period || 'Monthly'),
+        currency: String(currency || 'USD'),
+      })
+      .returning();
+    res.status(201).json({ budget: created });
+  } catch (error) {
+    console.error('Create budget error:', error);
+    res.status(500).json({ error: 'Failed to create budget.' });
+  }
+});
+
+apiRouter.post('/finance/invoices', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { clientName, clientEmail, items, currency, dueDate, businessId } = req.body ?? {};
+    if (!clientName || !Array.isArray(items) || items.length === 0 || !dueDate) {
+      return res.status(400).json({ error: 'Client name, items, and due date are required.' });
+    }
+    const cleanItems = items.map((it: any) => ({
+      description: String(it.description || 'Item'),
+      quantity: Math.max(1, Number(it.quantity || 1)),
+      unitPrice: Math.max(0, Number(it.unitPrice || 0)),
+    }));
+    const totalAmount = cleanItems.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0);
+    const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+
+    const [created] = await db
+      .insert(invoices)
+      .values({
+        userId: req.dbUser!.id,
+        businessId: businessId ? Number(businessId) : null,
+        invoiceNumber,
+        clientName: String(clientName),
+        clientEmail: String(clientEmail || ''),
+        items: cleanItems,
+        totalAmount,
+        currency: String(currency || 'USD'),
+        status: 'draft',
+        dueDate: String(dueDate),
+      })
+      .returning();
+
+    res.status(201).json({ invoice: created });
+  } catch (error) {
+    console.error('Create invoice error:', error);
+    res.status(500).json({ error: 'Failed to create invoice.' });
+  }
+});
+
+apiRouter.patch('/finance/invoices/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { status } = req.body ?? {};
+    if (!['draft', 'sent', 'paid'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid invoice status.' });
+    }
+    const [updated] = await db
+      .update(invoices)
+      .set({ status })
+      .where(and(eq(invoices.id, Number(req.params.id)), eq(invoices.userId, req.dbUser!.id)))
+      .returning();
+    res.json({ invoice: updated });
+  } catch (error) {
+    console.error('Update invoice error:', error);
+    res.status(500).json({ error: 'Failed to update invoice.' });
+  }
+});
+
+// ================= AI MARKETING & DESIGN STUDIO =================
+
+apiRouter.get('/creative', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const assets = await db
+      .select()
+      .from(creativeAssets)
+      .where(eq(creativeAssets.userId, req.dbUser!.id))
+      .orderBy(desc(creativeAssets.createdAt));
+    res.json({ assets });
+  } catch (error) {
+    console.error('List creative assets error:', error);
+    res.status(500).json({ error: 'Failed to load creative studio assets.' });
+  }
+});
+
+apiRouter.post('/creative/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) return res.status(429).json({ error: 'Monthly AI quota reached.' });
+
+    const { businessName, assetType, platform, offerDetails, tone, primaryColor, accentColor, businessId } = req.body ?? {};
+    if (!businessName || !offerDetails) {
+      return res.status(400).json({ error: 'Business name and campaign details are required.' });
+    }
+
+    const generated = await generateCreativeStudioAssetAI({
+      businessName: String(businessName),
+      assetType: String(assetType || 'social_graphic'),
+      platform: String(platform || 'instagram'),
+      offerDetails: String(offerDetails),
+      tone: String(tone || 'Confident, modern African startup'),
+      primaryColor: String(primaryColor || '#0F5F2F'),
+      accentColor: String(accentColor || '#B7F36B'),
+    });
+
+    // Sanitize SVG to ensure no script tags or inline event handlers
+    const safeSvg = String(generated.svgMarkup || '')
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+      .replace(/\son\w+="[^"]*"/gi, '')
+      .replace(/\son\w+='[^']*'/gi, '');
+
+    const [created] = await db
+      .insert(creativeAssets)
+      .values({
+        userId: user.id,
+        businessId: businessId ? Number(businessId) : null,
+        assetType: String(assetType || 'social_graphic'),
+        platform: String(platform || 'instagram'),
+        title: String(generated.title || businessName),
+        slogan: String(generated.slogan || ''),
+        caption: String(generated.caption || ''),
+        svgMarkup: safeSvg,
+        palette: Array.isArray(generated.palette) ? generated.palette : ['#0F5F2F', '#B7F36B', '#F7F7F0'],
+        calendarItems: Array.isArray(generated.calendarItems) ? generated.calendarItems : [],
+      })
+      .returning();
+
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+
+    await awardUserXp(user.id, 90, {
+      key: 'marketing_creator',
+      title: 'MARKETING CREATOR',
+      description: 'Created a campaign asset in the AI Marketing & Design Studio.',
+    });
+
+    res.status(201).json({ asset: created });
+  } catch (error: any) {
+    console.error('Creative generation error:', error);
+    res.status(502).json({ error: error.message || 'Failed to generate creative asset.' });
+  }
+});
+
+// ================= DOCUMENT GENERATOR =================
+
+apiRouter.get('/documents', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const docs = await db
+      .select()
+      .from(generatedDocuments)
+      .where(eq(generatedDocuments.userId, req.dbUser!.id))
+      .orderBy(desc(generatedDocuments.createdAt));
+    res.json({ documents: docs });
+  } catch (error) {
+    console.error('List documents error:', error);
+    res.status(500).json({ error: 'Failed to load documents.' });
+  }
+});
+
+apiRouter.post('/documents/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) return res.status(429).json({ error: 'Monthly AI quota reached.' });
+
+    const { docType, businessName, recipientOrPartner, location, details, currency, businessId } = req.body ?? {};
+    if (!docType || !businessName || !details) {
+      return res.status(400).json({ error: 'Document type, business name, and details are required.' });
+    }
+
+    const generated = await generateBusinessDocumentAI({
+      docType: String(docType),
+      businessName: String(businessName),
+      recipientOrPartner: String(recipientOrPartner || ''),
+      location: String(location || 'Harare, Zimbabwe'),
+      details: String(details),
+      currency: String(currency || 'USD'),
+    });
+
+    const [created] = await db
+      .insert(generatedDocuments)
+      .values({
+        userId: user.id,
+        businessId: businessId ? Number(businessId) : null,
+        docType: String(docType),
+        title: generated.title,
+        content: generated.content,
+        requiresLegalReview: generated.requiresLegalReview,
+      })
+      .returning();
+
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
+
+    await awardUserXp(user.id, 60);
+
+    res.status(201).json({ document: created });
+  } catch (error: any) {
+    console.error('Generate document error:', error);
+    res.status(502).json({ error: error.message || 'Failed to generate document.' });
+  }
+});
+
+apiRouter.patch('/documents/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { title, content } = req.body ?? {};
+    const [updated] = await db
+      .update(generatedDocuments)
+      .set({
+        title: title ? String(title) : undefined,
+        content: content !== undefined ? String(content) : undefined,
+      })
+      .where(and(eq(generatedDocuments.id, Number(req.params.id)), eq(generatedDocuments.userId, req.dbUser!.id)))
+      .returning();
+    res.json({ document: updated });
+  } catch (error) {
+    console.error('Update document error:', error);
+    res.status(500).json({ error: 'Failed to update document.' });
+  }
+});
+
+// ================= CONSULTANCY MARKETPLACE =================
+
+apiRouter.get('/consultancy', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const [services, requests] = await Promise.all([
+      db.select().from(consultancyServices).orderBy(desc(consultancyServices.createdAt)),
+      db.select().from(consultancyRequests).where(eq(consultancyRequests.userId, req.dbUser!.id)).orderBy(desc(consultancyRequests.createdAt)),
+    ]);
+    res.json({ services, requests });
+  } catch (error) {
+    console.error('Consultancy list error:', error);
+    res.status(500).json({ error: 'Failed to load consultancy services.' });
+  }
+});
+
+apiRouter.post('/consultancy/requests', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { serviceId, projectTitle, brief, budgetUsd } = req.body ?? {};
+    if (!serviceId || !projectTitle || !brief) {
+      return res.status(400).json({ error: 'Service, project title, and brief are required.' });
+    }
+    const [created] = await db
+      .insert(consultancyRequests)
+      .values({
+        userId: req.dbUser!.id,
+        serviceId: Number(serviceId),
+        projectTitle: String(projectTitle),
+        brief: String(brief),
+        budgetUsd: Number(budgetUsd || 0),
+        status: 'submitted',
+      })
+      .returning();
+    await awardUserXp(req.dbUser!.id, 40);
+    res.status(201).json({ request: created });
+  } catch (error) {
+    console.error('Consultancy request error:', error);
+    res.status(500).json({ error: 'Failed to submit consultancy request.' });
+  }
+});
+
+// ================= VUSANI MARKETPLACE =================
+
+apiRouter.get('/marketplace', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.dbUser!.id;
+    const [listings, allUserListings, reviews] = await Promise.all([
+      db
+        .select()
+        .from(marketplaceListings)
+        .where(eq(marketplaceListings.moderationStatus, 'approved'))
+        .orderBy(desc(marketplaceListings.isBoosted), desc(marketplaceListings.createdAt)),
+      db.select().from(marketplaceListings).where(eq(marketplaceListings.sellerUserId, userId)),
+      db.select().from(marketplaceReviews).orderBy(desc(marketplaceReviews.createdAt)).limit(50),
+    ]);
+
+    const myListingIds = allUserListings.map((l) => l.id);
+    const rawOrders =
+      myListingIds.length > 0
+        ? await db
+            .select()
+            .from(marketplaceOrders)
+            .where(or(eq(marketplaceOrders.buyerUserId, userId), inArray(marketplaceOrders.listingId, myListingIds)))
+            .orderBy(desc(marketplaceOrders.createdAt))
+        : await db
+            .select()
+            .from(marketplaceOrders)
+            .where(eq(marketplaceOrders.buyerUserId, userId))
+            .orderBy(desc(marketplaceOrders.createdAt));
+
+    const listingById = new Map(listings.map((l) => [l.id, l]));
+    const enrichedOrders = rawOrders.map((o) => {
+      const lst = listingById.get(o.listingId);
+      return {
+        ...o,
+        listingTitle: lst?.title || `Listing #${o.listingId}`,
+        sellerBusiness: lst?.businessName || 'Vusani Seller',
+        sellerWhatsapp: lst?.sellerWhatsapp || '',
+        sellerEcocash: lst?.sellerEcocash || '',
+        isSellerOrder: lst?.sellerUserId === userId,
+      };
+    });
+
+    res.json({
+      listings,
+      orders: enrichedOrders,
+      reviews,
+      wishlistListingIds: req.dbUser!.wishlistListingIds || [],
+    });
+  } catch (error) {
+    console.error('Marketplace load error:', error);
+    res.status(500).json({ error: 'Failed to load marketplace.' });
+  }
+});
+
+apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const {
+      businessName,
+      title,
+      listingType,
+      category,
+      location,
+      priceUsd,
+      description,
+      imageUrl,
+      sellerWhatsapp,
+      sellerEcocash,
+      isBoosted,
+    } = req.body ?? {};
+    if (!businessName || !title || !category || !priceUsd || !description) {
+      return res.status(400).json({ error: 'All listing details are required.' });
+    }
+
+    const existingSellerListings = await db
+      .select({ id: marketplaceListings.id })
+      .from(marketplaceListings)
+      .where(eq(marketplaceListings.sellerUserId, user.id));
+
+    const canBoost = user.subscriptionTier !== 'free' || user.xp >= 500;
+    const isVerified = user.xp >= 500 || user.subscriptionTier !== 'free';
+
+    const [created] = await db
+      .insert(marketplaceListings)
+      .values({
+        sellerUserId: user.id,
+        businessName: String(businessName),
+        title: String(title),
+        listingType: listingType === 'service' ? 'service' : 'product',
+        category: String(category),
+        location: String(location || 'Harare, Zimbabwe'),
+        priceUsd: Math.max(0, Number(priceUsd)),
+        description: String(description),
+        imageUrl: String(imageUrl || ''),
+        sellerWhatsapp: String(sellerWhatsapp || '').slice(0, 40),
+        sellerEcocash: String(sellerEcocash || '').slice(0, 40),
+        isBoosted: Boolean(isBoosted) && canBoost,
+        isVerifiedSeller: isVerified,
+      })
+      .returning();
+
+    await awardUserXp(user.id, 80);
+
+    // Referral reward: Friend lists first product -> referrer gets 1 week Pro Free
+    if (existingSellerListings.length === 0 && user.referredByUserId) {
+      const [referrer] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, user.referredByUserId))
+        .limit(1);
+      if (referrer) {
+        await db
+          .update(users)
+          .set({
+            referralProWeeksGranted: (referrer.referralProWeeksGranted || 0) + 1,
+            subscriptionTier: referrer.subscriptionTier === 'free' ? 'professional' : referrer.subscriptionTier,
+          })
+          .where(eq(users.id, referrer.id));
+        await awardUserXp(referrer.id, 50, {
+          key: `referral_listing_${created.id}`,
+          title: '1 WEEK VUSANI PRO FREE (REFERRAL)',
+          description: `Your referred friend listed "${created.title}" on Vusani Marketplace.`,
+        });
+      }
+    }
+
+    res.status(201).json({ listing: created });
+  } catch (error) {
+    console.error('Create listing error:', error);
+    res.status(500).json({ error: 'Failed to publish marketplace listing.' });
+  }
+});
+
+apiRouter.post('/marketplace/listings/:id/boost', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    if (user.subscriptionTier === 'free' && user.xp < 500) {
+      return res.status(403).json({
+        error: 'Boost Listing requires Vusani Pro ($3/mo) or 500+ XP.',
+      });
+    }
+    const listingId = Number(req.params.id);
+    const [existing] = await db
+      .select()
+      .from(marketplaceListings)
+      .where(and(eq(marketplaceListings.id, listingId), eq(marketplaceListings.sellerUserId, user.id)))
+      .limit(1);
+    if (!existing) return res.status(404).json({ error: 'Seller listing not found.' });
+
+    const [updated] = await db
+      .update(marketplaceListings)
+      .set({ isBoosted: !existing.isBoosted })
+      .where(eq(marketplaceListings.id, listingId))
+      .returning();
+    res.json({ listing: updated });
+  } catch (error) {
+    console.error('Boost listing error:', error);
+    res.status(500).json({ error: 'Failed to update listing boost.' });
+  }
+});
+
+apiRouter.post('/marketplace/wishlist/toggle', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const listingId = Number(req.body?.listingId);
+    if (!listingId) return res.status(400).json({ error: 'Valid listingId required.' });
+    const current = Array.isArray(user.wishlistListingIds) ? user.wishlistListingIds : [];
+    const next = current.includes(listingId)
+      ? current.filter((id) => id !== listingId)
+      : [...current, listingId];
+    await db.update(users).set({ wishlistListingIds: next }).where(eq(users.id, user.id));
+    res.json({ wishlistListingIds: next, saved: next.includes(listingId) });
+  } catch (error) {
+    console.error('Wishlist toggle error:', error);
+    res.status(500).json({ error: 'Failed to update wishlist.' });
+  }
+});
+
+apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { listingId, orderType, quantity, note, paymentMethod, paymentRef, proofOfPaymentUrl } = req.body ?? {};
+    const [listing] = await db
+      .select()
+      .from(marketplaceListings)
+      .where(eq(marketplaceListings.id, Number(listingId)))
+      .limit(1);
+    if (!listing) return res.status(404).json({ error: 'Listing not found.' });
+
+    const qty = Math.max(1, Number(quantity || 1));
+    const [created] = await db
+      .insert(marketplaceOrders)
+      .values({
+        buyerUserId: req.dbUser!.id,
+        listingId: listing.id,
+        orderType: orderType === 'order' ? 'order' : 'enquiry',
+        quantity: qty,
+        totalUsd: listing.priceUsd * qty,
+        note: String(note || ''),
+        status: proofOfPaymentUrl ? 'paid' : 'new',
+        paymentMethod: String(paymentMethod || ''),
+        paymentRef: String(paymentRef || `VUS-${Date.now().toString().slice(-6)}`),
+        proofOfPaymentUrl: String(proofOfPaymentUrl || '').slice(0, 2000000),
+      })
+      .returning();
+    res.status(201).json({ order: created });
+  } catch (error) {
+    console.error('Create marketplace order error:', error);
+    res.status(500).json({ error: 'Failed to submit order/enquiry.' });
+  }
+});
+
+apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.dbUser!.id;
+    const orderId = Number(req.params.id);
+    const { status, proofOfPaymentUrl, paymentRef, paymentMethod } = req.body ?? {};
+
+    const [order] = await db
+      .select()
+      .from(marketplaceOrders)
+      .where(eq(marketplaceOrders.id, orderId))
+      .limit(1);
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+    const [listing] = await db
+      .select()
+      .from(marketplaceListings)
+      .where(eq(marketplaceListings.id, order.listingId))
+      .limit(1);
+
+    const isSeller = listing?.sellerUserId === userId;
+    const isBuyer = order.buyerUserId === userId;
+    if (!isSeller && !isBuyer) {
+      return res.status(403).json({ error: 'Not authorized to update this order.' });
+    }
+
+    const allowedStatuses = ['new', 'paid', 'packed', 'delivered', 'cancelled'];
+    let nextStatus = order.status;
+    if (status && allowedStatuses.includes(String(status))) {
+      if (isSeller || (isBuyer && ['paid', 'cancelled'].includes(String(status)))) {
+        nextStatus = String(status);
+      }
+    } else if (proofOfPaymentUrl && isBuyer) {
+      nextStatus = 'paid';
+    }
+
+    const [updated] = await db
+      .update(marketplaceOrders)
+      .set({
+        status: nextStatus,
+        proofOfPaymentUrl:
+          proofOfPaymentUrl !== undefined
+            ? String(proofOfPaymentUrl).slice(0, 2000000)
+            : order.proofOfPaymentUrl,
+        paymentRef: paymentRef !== undefined ? String(paymentRef) : order.paymentRef,
+        paymentMethod: paymentMethod !== undefined ? String(paymentMethod) : order.paymentMethod,
+      })
+      .where(eq(marketplaceOrders.id, orderId))
+      .returning();
+
+    res.json({ order: updated });
+  } catch (error) {
+    console.error('Order status update error:', error);
+    res.status(500).json({ error: 'Failed to update order tracking status.' });
+  }
+});
+
+apiRouter.post('/marketplace/reviews', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { listingId, rating, comment } = req.body ?? {};
+    const numRating = Math.min(5, Math.max(1, Number(rating || 5)));
+    if (!listingId || !comment) return res.status(400).json({ error: 'Rating and comment required.' });
+
+    const [created] = await db
+      .insert(marketplaceReviews)
+      .values({
+        listingId: Number(listingId),
+        userId: req.dbUser!.id,
+        authorName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0],
+        rating: numRating,
+        comment: String(comment),
+      })
+      .returning();
+
+    const allReviews = await db
+      .select()
+      .from(marketplaceReviews)
+      .where(eq(marketplaceReviews.listingId, Number(listingId)));
+    const avg = allReviews.reduce((s, r) => s + r.rating, 0) / allReviews.length;
+    await db
+      .update(marketplaceListings)
+      .set({ ratingAvg: Number(avg.toFixed(1)), reviewCount: allReviews.length })
+      .where(eq(marketplaceListings.id, Number(listingId)));
+
+    res.status(201).json({ review: created });
+  } catch (error) {
+    console.error('Review error:', error);
+    res.status(500).json({ error: 'Failed to submit review.' });
+  }
+});
+
+// ================= VUSANI CONNECT (B2B NETWORKING & VOICE NOTES) =================
+
+apiRouter.get('/connect', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userBiz = await db
+      .select({ name: businesses.name })
+      .from(businesses)
+      .where(eq(businesses.userId, req.dbUser!.id));
+    const myBizNames = userBiz.map((b) => b.name).filter(Boolean);
+
+    const [posts, messages] = await Promise.all([
+      db.select().from(connectPosts).where(eq(connectPosts.isFlagged, false)).orderBy(desc(connectPosts.createdAt)),
+      myBizNames.length > 0
+        ? db
+            .select()
+            .from(connectMessages)
+            .where(or(eq(connectMessages.senderUserId, req.dbUser!.id), inArray(connectMessages.recipientBusiness, myBizNames)))
+            .orderBy(desc(connectMessages.createdAt))
+        : db
+            .select()
+            .from(connectMessages)
+            .where(eq(connectMessages.senderUserId, req.dbUser!.id))
+            .orderBy(desc(connectMessages.createdAt)),
+    ]);
+    res.json({ posts, messages });
+  } catch (error) {
+    console.error('Connect fetch error:', error);
+    res.status(500).json({ error: 'Failed to load Vusani Connect.' });
+  }
+});
+
+apiRouter.post('/connect/posts', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { businessName, postType, title, content, location } = req.body ?? {};
+    if (!businessName || !title || !content) {
+      return res.status(400).json({ error: 'Business name, title, and content are required.' });
+    }
+    const [created] = await db
+      .insert(connectPosts)
+      .values({
+        userId: req.dbUser!.id,
+        authorName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0],
+        businessName: String(businessName),
+        postType: ['announcement', 'collaboration', 'partnership', 'youth_story'].includes(postType)
+          ? postType
+          : 'collaboration',
+        title: String(title),
+        content: String(content),
+        location: String(location || 'Harare, Zimbabwe'),
+      })
+      .returning();
+    await awardUserXp(req.dbUser!.id, 50);
+    res.status(201).json({ post: created });
+  } catch (error) {
+    console.error('Create connect post error:', error);
+    res.status(500).json({ error: 'Failed to publish post.' });
+  }
+});
+
+apiRouter.post('/connect/messages', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { recipientBusiness, subject, body, voiceDataUrl, voiceDurationSec } = req.body ?? {};
+    const cleanVoice = voiceDataUrl ? String(voiceDataUrl).slice(0, 2000000) : '';
+    const cleanDuration = Math.min(60, Math.max(0, Number(voiceDurationSec || 0)));
+    const finalBody = String(body || (cleanVoice ? `Voice note (${cleanDuration}s)` : '')).trim();
+    if (!recipientBusiness || !subject || (!finalBody && !cleanVoice)) {
+      return res.status(400).json({ error: 'Recipient, subject, and message or voice note required.' });
+    }
+    const [created] = await db
+      .insert(connectMessages)
+      .values({
+        senderUserId: req.dbUser!.id,
+        senderName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0],
+        recipientBusiness: String(recipientBusiness),
+        subject: String(subject),
+        body: finalBody,
+        voiceDataUrl: cleanVoice,
+        voiceDurationSec: cleanDuration,
+      })
+      .returning();
+    res.status(201).json({ message: created });
+  } catch (error) {
+    console.error('Send message error:', error);
+    res.status(500).json({ error: 'Failed to send message.' });
+  }
+});
+
+apiRouter.post('/moderation/reports', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { targetType, targetId, reason } = req.body ?? {};
+    if (!targetType || !targetId || !reason) {
+      return res.status(400).json({ error: 'Target and reason required.' });
+    }
+    const [created] = await db
+      .insert(moderationReports)
+      .values({
+        reporterUserId: req.dbUser!.id,
+        targetType: String(targetType),
+        targetId: Number(targetId),
+        reason: String(reason),
+      })
+      .returning();
+    res.status(201).json({ report: created });
+  } catch (error) {
+    console.error('Report error:', error);
+    res.status(500).json({ error: 'Failed to file report.' });
+  }
+});
+
+// ================= BUSINESS ACADEMY (LMS) =================
+
+apiRouter.get('/academy', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const [courses, enrollments] = await Promise.all([
+      db.select().from(academyCourses).where(eq(academyCourses.isPublished, true)).orderBy(academyCourses.id),
+      db.select().from(academyEnrollments).where(eq(academyEnrollments.userId, req.dbUser!.id)),
+    ]);
+    res.json({ courses, enrollments });
+  } catch (error) {
+    console.error('Academy load error:', error);
+    res.status(500).json({ error: 'Failed to load courses.' });
+  }
+});
+
+apiRouter.post('/academy/progress', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { courseId, lessonId, quizScore } = req.body ?? {};
+    const cid = Number(courseId);
+    const [course] = await db.select().from(academyCourses).where(eq(academyCourses.id, cid)).limit(1);
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+
+    const existing = await db
+      .select()
+      .from(academyEnrollments)
+      .where(and(eq(academyEnrollments.userId, user.id), eq(academyEnrollments.courseId, cid)))
+      .limit(1);
+
+    let completedLessonIds: string[] = existing[0]?.completedLessonIds ?? [];
+    if (lessonId && !completedLessonIds.includes(String(lessonId))) {
+      completedLessonIds = [...completedLessonIds, String(lessonId)];
+    }
+
+    const allLessonsDone = completedLessonIds.length >= course.lessons.length;
+    const passedQuiz = quizScore !== undefined ? Number(quizScore) >= 50 : (existing[0]?.quizScore ?? 0) >= 50;
+    const certificateCode =
+      allLessonsDone && passedQuiz
+        ? existing[0]?.certificateCode || `VUS-${cid}-${user.id}-${Date.now().toString().slice(-4)}`
+        : existing[0]?.certificateCode || null;
+
+    if (existing.length > 0) {
+      const [updated] = await db
+        .update(academyEnrollments)
+        .set({
+          completedLessonIds,
+          quizScore: quizScore !== undefined ? Number(quizScore) : existing[0].quizScore,
+          certificateCode,
+          completedAt: certificateCode && !existing[0].completedAt ? new Date() : existing[0].completedAt,
+        })
+        .where(eq(academyEnrollments.id, existing[0].id))
+        .returning();
+      await awardUserXp(user.id, 35);
+      return res.json({ enrollment: updated });
+    } else {
+      const [created] = await db
+        .insert(academyEnrollments)
+        .values({
+          userId: user.id,
+          courseId: cid,
+          completedLessonIds,
+          quizScore: quizScore !== undefined ? Number(quizScore) : null,
+          certificateCode,
+          completedAt: certificateCode ? new Date() : null,
+        })
+        .returning();
+      await awardUserXp(user.id, 45);
+      return res.status(201).json({ enrollment: created });
+    }
+  } catch (error) {
+    console.error('Academy progress error:', error);
+    res.status(500).json({ error: 'Failed to update course progress.' });
+  }
+});
+
+// ================= LIVE REAL-WORLD MARKET DATA & SIMULATOR =================
+
+apiRouter.get('/market-hub/live', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const symbol = String(req.query.symbol || 'BTCUSD');
+    const interval = String(req.query.interval || '15m');
+    const snapshot = await getLiveMarketSnapshot(symbol, interval);
+    res.json(snapshot);
+  } catch (error) {
+    console.error('Live market hub error:', error);
+    res.status(500).json({ error: 'Failed to load live market feeds.' });
+  }
+});
+
+apiRouter.get('/market-hub/simulator', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const trades = await db
+      .select()
+      .from(virtualTrades)
+      .where(eq(virtualTrades.userId, req.dbUser!.id))
+      .orderBy(desc(virtualTrades.createdAt));
+    res.json({
+      virtualBalance: req.dbUser!.virtualBalance,
+      trades,
+    });
+  } catch (error) {
+    console.error('Simulator load error:', error);
+    res.status(500).json({ error: 'Failed to load virtual simulator.' });
+  }
+});
+
+apiRouter.post('/market-hub/simulator/trade', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { symbol, direction, units, entryPrice, notes, journalReason } = req.body ?? {};
+    if (!symbol || !direction || !units || !entryPrice) {
+      return res.status(400).json({ error: 'Symbol, direction, units, and entry price are required.' });
+    }
+    const qty = Math.max(0.01, Number(units));
+    const price = Math.max(0.0001, Number(entryPrice));
+    const positionCost = qty * price;
+    if (positionCost > user.virtualBalance * 5) {
+      return res.status(400).json({ error: 'Simulated position exceeds virtual margin limit.' });
+    }
+
+    const [created] = await db
+      .insert(virtualTrades)
+      .values({
+        userId: user.id,
+        symbol: String(symbol),
+        direction: direction === 'SELL' ? 'SELL' : 'BUY',
+        units: qty,
+        entryPrice: price,
+        notes: String(notes || journalReason || 'Educational simulated practice position'),
+        journalReason: String(journalReason || notes || '').slice(0, 600),
+      })
+      .returning();
+
+    await awardUserXp(user.id, 25);
+    res.status(201).json({ trade: created, virtualBalance: user.virtualBalance });
+  } catch (error) {
+    console.error('Virtual trade error:', error);
+    res.status(500).json({ error: 'Failed to place virtual practice trade.' });
+  }
+});
+
+apiRouter.post('/market-hub/simulator/close/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const tradeId = Number(req.params.id);
+    const { exitPrice, journalLesson } = req.body ?? {};
+    const [trade] = await db
+      .select()
+      .from(virtualTrades)
+      .where(and(eq(virtualTrades.id, tradeId), eq(virtualTrades.userId, user.id)))
+      .limit(1);
+
+    if (!trade || trade.status === 'closed') {
+      return res.status(404).json({ error: 'Open virtual trade not found.' });
+    }
+
+    const closePrice = Number(exitPrice || trade.entryPrice);
+    const pnl =
+      trade.direction === 'BUY'
+        ? (closePrice - trade.entryPrice) * trade.units
+        : (trade.entryPrice - closePrice) * trade.units;
+
+    const [updatedTrade] = await db
+      .update(virtualTrades)
+      .set({
+        exitPrice: closePrice,
+        pnl: Number(pnl.toFixed(2)),
+        status: 'closed',
+        journalLesson: journalLesson ? String(journalLesson).slice(0, 600) : trade.journalLesson,
+        closedAt: new Date(),
+      })
+      .where(eq(virtualTrades.id, trade.id))
+      .returning();
+
+    const nextBalance = Number((user.virtualBalance + pnl).toFixed(2));
+    await db
+      .update(users)
+      .set({ virtualBalance: nextBalance })
+      .where(eq(users.id, user.id));
+
+    res.json({ trade: updatedTrade, virtualBalance: nextBalance });
+  } catch (error) {
+    console.error('Close virtual trade error:', error);
+    res.status(500).json({ error: 'Failed to close virtual trade.' });
+  }
+});
+
+apiRouter.patch('/market-hub/simulator/trade/:id/journal', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tradeId = Number(req.params.id);
+    const { journalReason, journalLesson } = req.body ?? {};
+    const [updated] = await db
+      .update(virtualTrades)
+      .set({
+        journalReason: journalReason !== undefined ? String(journalReason).slice(0, 600) : undefined,
+        journalLesson: journalLesson !== undefined ? String(journalLesson).slice(0, 600) : undefined,
+      })
+      .where(and(eq(virtualTrades.id, tradeId), eq(virtualTrades.userId, req.dbUser!.id)))
+      .returning();
+    if (!updated) return res.status(404).json({ error: 'Trade not found.' });
+    res.json({ trade: updated });
+  } catch (error) {
+    console.error('Update trade journal error:', error);
+    res.status(500).json({ error: 'Failed to save trade journal note.' });
+  }
+});
+
+apiRouter.get('/market-hub/leaderboard', requireAuth, async (_req: AuthRequest, res: Response) => {
+  try {
+    const topTraders = await db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        city: users.city,
+        country: users.country,
+        virtualBalance: users.virtualBalance,
+        xp: users.xp,
+        streakDays: users.streakDays,
+      })
+      .from(users)
+      .orderBy(desc(users.virtualBalance), desc(users.xp))
+      .limit(10);
+    res.json({ traders: topTraders });
+  } catch (error) {
+    console.error('Market leaderboard error:', error);
+    res.status(500).json({ error: 'Failed to load traders leaderboard.' });
+  }
+});
+
+apiRouter.get('/market-hub/lessons/progress', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userAchievements = await db
+      .select()
+      .from(achievements)
+      .where(eq(achievements.userId, req.dbUser!.id));
+    const completedLessonIds = userAchievements
+      .filter((a) => a.badgeKey.startsWith('market_lesson_'))
+      .map((a) => a.badgeKey.replace('market_lesson_', ''));
+    res.json({ completedLessonIds });
+  } catch (error) {
+    console.error('Market lessons progress error:', error);
+    res.status(500).json({ error: 'Failed to load Market Hub lesson progress.' });
+  }
+});
+
+apiRouter.post('/market-hub/lessons/complete', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const rawId = String(req.body?.lessonId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    const lessonTitle = String(req.body?.lessonTitle || 'Market Hub Lesson').trim();
+    const requestedXp = Number(req.body?.xpReward || 20);
+    const requestedVirtualBonus = Number(req.body?.virtualBonus || 100);
+    if (!rawId) {
+      return res.status(400).json({ error: 'Valid lessonId is required.' });
+    }
+
+    const badgeKey = `market_lesson_${rawId.slice(0, 40)}`;
+    const existing = await db
+      .select()
+      .from(achievements)
+      .where(eq(achievements.userId, user.id));
+
+    const alreadyCompleted = existing.some((a) => a.badgeKey === badgeKey);
+    let xpAwarded = 0;
+    let virtualBonusAdded = 0;
+    let nextVirtualBalance = user.virtualBalance;
+
+    if (!alreadyCompleted) {
+      const safeXp =
+        rawId === 'lesson-30' || rawId === '30'
+          ? 500
+          : rawId === 'lesson-20' || rawId === '20'
+            ? 200
+            : rawId === 'lesson-10' || rawId === '10'
+              ? 100
+              : Math.min(500, Math.max(15, requestedXp));
+
+      const safeVirtual =
+        rawId === 'lesson-10' || rawId === '10'
+          ? 600
+          : Math.min(1000, Math.max(50, requestedVirtualBonus));
+
+      await awardUserXp(user.id, safeXp, {
+        key: badgeKey,
+        title: `Market Lesson: ${lessonTitle.slice(0, 56)}`,
+        description: 'Completed an interactive Market Hub trading lesson.',
+      });
+      xpAwarded = safeXp;
+      virtualBonusAdded = safeVirtual;
+      nextVirtualBalance = Number((user.virtualBalance + safeVirtual).toFixed(2));
+
+      await db
+        .update(users)
+        .set({ virtualBalance: nextVirtualBalance })
+        .where(eq(users.id, user.id));
+      await touchUserLoginActivity(user.id);
+
+      const updatedCount =
+        existing.filter((a) => a.badgeKey.startsWith('market_lesson_')).length + 1;
+      if (updatedCount >= 4 && !existing.some((a) => a.badgeKey === 'market_hub_graduate')) {
+        await awardUserXp(user.id, 50, {
+          key: 'market_hub_graduate',
+          title: 'Vusani Market Scholar',
+          description: 'Completed 4+ interactive lessons on the Vusani Market Hub.',
+        });
+        xpAwarded += 50;
+      }
+
+      if (
+        (rawId === 'lesson-30' || rawId === '30' || updatedCount >= 30) &&
+        !existing.some((a) => a.badgeKey === 'vusani_trader_certified')
+      ) {
+        await awardUserXp(user.id, 0, {
+          key: 'vusani_trader_certified',
+          title: 'Vusani Trader (Level 3 Certified)',
+          description: 'Passed all 30 Virtual Forex & Market School lessons.',
+        });
+      }
+    }
+
+    const refreshed = await db
+      .select()
+      .from(achievements)
+      .where(eq(achievements.userId, user.id));
+    const completedLessonIds = refreshed
+      .filter((a) => a.badgeKey.startsWith('market_lesson_'))
+      .map((a) => a.badgeKey.replace('market_lesson_', ''));
+
+    res.json({
+      completedLessonIds,
+      xpAwarded,
+      virtualBonusAdded,
+      virtualBalance: nextVirtualBalance,
+      alreadyCompleted,
+    });
+  } catch (error) {
+    console.error('Complete market lesson error:', error);
+    res.status(500).json({ error: 'Failed to record Market Hub lesson completion.' });
+  }
+});
+
+// ================= VUSANI PAYMENTS HUB =================
+
+apiRouter.get('/payments', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orders = await db
+      .select()
+      .from(paymentOrders)
+      .where(eq(paymentOrders.userId, req.dbUser!.id))
+      .orderBy(desc(paymentOrders.createdAt));
+
+    res.json({
+      orders,
+      gateways: {
+        paynowZimbabweConfigured: Boolean(process.env.PAYNOW_INTEGRATION_ID && process.env.PAYNOW_INTEGRATION_KEY),
+        internationalCardsConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+      },
+    });
+  } catch (error) {
+    console.error('Payments load error:', error);
+    res.status(500).json({ error: 'Failed to load payment history.' });
+  }
+});
+
+apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { serviceType, description, amountUsd, currency, method, mobileNumber } = req.body ?? {};
+    const validMethods = ['ecocash', 'onemoney', 'innbucks', 'visa', 'mastercard', 'paynow_zim'];
+    if (!serviceType || !description || !amountUsd || !validMethods.includes(method)) {
+      return res.status(400).json({ error: 'Valid service, amount, and payment method are required.' });
+    }
+    const amount = Number(amountUsd);
+    if (Number.isNaN(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Amount must be greater than zero.' });
+    }
+    // Never accept or store raw card numbers/CVV
+    if (req.body.cardNumber || req.body.cvv) {
+      return res.status(400).json({ error: 'Card numbers and CVV must only be handled by hosted PCI-compliant checkout gateways.' });
+    }
+
+    const isZimMethod = ['ecocash', 'onemoney', 'innbucks', 'paynow_zim'].includes(method);
+    const gatewayConfigured = isZimMethod
+      ? Boolean(process.env.PAYNOW_INTEGRATION_ID && process.env.PAYNOW_INTEGRATION_KEY)
+      : Boolean(process.env.STRIPE_SECRET_KEY);
+
+    const reference = `VUS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const status = gatewayConfigured ? 'awaiting_verification' : 'pending_gateway_setup';
+    const gatewayNotice = gatewayConfigured
+      ? `Initiated via ${method.toUpperCase()}${mobileNumber ? ` (${String(mobileNumber).slice(-4)})` : ''}. Awaiting verified server webhook confirmation.`
+      : `${method.toUpperCase()} merchant onboarding & API credentials (${isZimMethod ? 'PAYNOW_INTEGRATION_ID / PAYNOW_INTEGRATION_KEY' : 'STRIPE_SECRET_KEY'}) are required before live charges can be verified. Transaction recorded cleanly without fake approval.`;
+
+    const [created] = await db
+      .insert(paymentOrders)
+      .values({
+        userId: user.id,
+        reference,
+        serviceType: String(serviceType),
+        description: String(description),
+        amountUsd: amount,
+        currency: String(currency || 'USD'),
+        method,
+        status,
+        gatewayNotice,
+      })
+      .returning();
+
+    res.status(201).json({ order: created, gatewayConfigured });
+  } catch (error) {
+    console.error('Payment initiate error:', error);
+    res.status(500).json({ error: 'Failed to create payment order.' });
+  }
+});
+
+// Server-side webhook verification endpoint (Paynow / Card Gateways)
+apiRouter.post('/payments/webhook', async (req: Request, res: Response) => {
+  try {
+    const signature = req.headers['x-gateway-signature'] as string | undefined;
+    const secret = process.env.PAYNOW_INTEGRATION_KEY || process.env.STRIPE_WEBHOOK_SECRET;
+    if (!secret || !signature) {
+      return res.status(400).json({ error: 'Gateway webhook secret or signature missing.' });
+    }
+
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(JSON.stringify(req.body))
+      .digest('hex');
+
+    if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+      return res.status(401).json({ error: 'Invalid webhook signature.' });
+    }
+
+    const { reference, status } = req.body ?? {};
+    if (!reference) return res.status(400).json({ error: 'Missing transaction reference.' });
+
+    const nextStatus = status === 'paid' ? 'verified' : 'failed';
+    const [updated] = await db
+      .update(paymentOrders)
+      .set({
+        status: nextStatus,
+        gatewayNotice: `Gateway webhook verified status: ${nextStatus}`,
+      })
+      .where(eq(paymentOrders.reference, String(reference)))
+      .returning();
+
+    if (!updated) return res.status(404).json({ error: 'Order reference not found.' });
+    res.json({ verified: true, order: updated });
+  } catch (error) {
+    console.error('Webhook error:', error);
+    res.status(500).json({ error: 'Webhook verification failed.' });
+  }
+});
+
+apiRouter.post('/payments/:id/refund-request', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const [existing] = await db
+      .select()
+      .from(paymentOrders)
+      .where(and(eq(paymentOrders.id, Number(req.params.id)), eq(paymentOrders.userId, req.dbUser!.id)))
+      .limit(1);
+    if (!existing) return res.status(404).json({ error: 'Payment order not found.' });
+    if (existing.status !== 'verified') {
+      return res.status(400).json({ error: 'Only verified settled payments are eligible for a refund.' });
+    }
+    const [updated] = await db
+      .update(paymentOrders)
+      .set({
+        status: 'refunded',
+        gatewayNotice: 'Refund requested and queued for merchant settlement reversal.',
+      })
+      .where(eq(paymentOrders.id, existing.id))
+      .returning();
+    res.json({ order: updated });
+  } catch (error) {
+    console.error('Refund error:', error);
+    res.status(500).json({ error: 'Failed to process refund request.' });
+  }
+});
+
+// ================= GAMIFICATION LEADERBOARD =================
+
+apiRouter.get('/gamification/leaderboard', requireAuth, async (_req: AuthRequest, res: Response) => {
+  try {
+    const topUsers = await db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        city: users.city,
+        country: users.country,
+        role: users.role,
+        xp: users.xp,
+        streakDays: users.streakDays,
+      })
+      .from(users)
+      .orderBy(desc(users.xp))
+      .limit(15);
+    res.json({ leaderboard: topUsers });
+  } catch (error) {
+    console.error('Leaderboard error:', error);
+    res.status(500).json({ error: 'Failed to load leaderboard.' });
+  }
+});
+
+// ================= ADMIN PANEL =================
+
+apiRouter.get('/admin/overview', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [allUsers, allBusinesses, allListings, allOrders, allConsultancy, allCourses, allPayments, allReports, settingsRows, inquiries] =
+      await Promise.all([
+        db.select().from(users).orderBy(desc(users.createdAt)),
+        db.select().from(businesses).orderBy(desc(businesses.createdAt)),
+        db.select().from(marketplaceListings).orderBy(desc(marketplaceListings.createdAt)),
+        db.select().from(marketplaceOrders).orderBy(desc(marketplaceOrders.createdAt)),
+        db.select().from(consultancyRequests).orderBy(desc(consultancyRequests.createdAt)),
+        db.select().from(academyCourses).orderBy(academyCourses.id),
+        db.select().from(paymentOrders).orderBy(desc(paymentOrders.createdAt)),
+        db.select().from(moderationReports).orderBy(desc(moderationReports.createdAt)),
+        db.select().from(platformSettings),
+        db.select().from(contactInquiries).orderBy(desc(contactInquiries.createdAt)),
+      ]);
+
+    res.json({
+      users: allUsers.map(sanitizeUser),
+      businesses: allBusinesses,
+      listings: allListings,
+      orders: allOrders,
+      consultancyRequests: allConsultancy,
+      courses: allCourses,
+      payments: allPayments,
+      reports: allReports,
+      settings: settingsRows,
+      inquiries,
+    });
+  } catch (error) {
+    console.error('Admin overview error:', error);
+    res.status(500).json({ error: 'Failed to load admin overview.' });
+  }
+});
+
+apiRouter.patch('/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { role, subscriptionTier, isSuspended } = req.body ?? {};
+    const [updated] = await db
+      .update(users)
+      .set({
+        role: role !== undefined ? String(role) : undefined,
+        subscriptionTier: subscriptionTier !== undefined ? String(subscriptionTier) : undefined,
+        isSuspended: isSuspended !== undefined ? Boolean(isSuspended) : undefined,
+      })
+      .where(eq(users.id, Number(req.params.id)))
+      .returning();
+    if (!updated) return res.status(404).json({ error: 'User not found.' });
+    res.json({ user: sanitizeUser(updated) });
+  } catch (error) {
+    console.error('Admin update user error:', error);
+    res.status(500).json({ error: 'Failed to update user.' });
+  }
+});
+
+apiRouter.patch('/admin/listings/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { moderationStatus, isVerifiedSeller } = req.body ?? {};
+    const [updated] = await db
+      .update(marketplaceListings)
+      .set({
+        moderationStatus: moderationStatus !== undefined ? String(moderationStatus) : undefined,
+        isVerifiedSeller: isVerifiedSeller !== undefined ? Boolean(isVerifiedSeller) : undefined,
+      })
+      .where(eq(marketplaceListings.id, Number(req.params.id)))
+      .returning();
+    res.json({ listing: updated });
+  } catch (error) {
+    console.error('Admin listing error:', error);
+    res.status(500).json({ error: 'Failed to moderate listing.' });
+  }
+});
+
+apiRouter.patch('/admin/reports/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { status } = req.body ?? {};
+    const [updated] = await db
+      .update(moderationReports)
+      .set({ status: String(status || 'resolved') })
+      .where(eq(moderationReports.id, Number(req.params.id)))
+      .returning();
+    res.json({ report: updated });
+  } catch (error) {
+    console.error('Admin report error:', error);
+    res.status(500).json({ error: 'Failed to resolve report.' });
+  }
+});
+
+apiRouter.put('/admin/settings/:key', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const key = String(req.params.key);
+    const { value } = req.body ?? {};
+    const [updated] = await db
+      .insert(platformSettings)
+      .values({ key, value, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: platformSettings.key,
+        set: { value, updatedAt: new Date() },
+      })
+      .returning();
+    res.json({ setting: updated });
+  } catch (error) {
+    console.error('Admin settings error:', error);
+    res.status(500).json({ error: 'Failed to update platform setting.' });
+  }
+});
+
+apiRouter.post('/admin/courses', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { title, category, instructor, durationMinutes, level, description, lessons, quiz } = req.body ?? {};
+    if (!title || !category || !description) {
+      return res.status(400).json({ error: 'Course title, category, and description required.' });
+    }
+    const [created] = await db
+      .insert(academyCourses)
+      .values({
+        title: String(title),
+        category: String(category),
+        instructor: String(instructor || 'Vusani Academy Faculty'),
+        durationMinutes: Number(durationMinutes || 45),
+        level: String(level || 'Beginner'),
+        description: String(description),
+        lessons: Array.isArray(lessons) && lessons.length > 0 ? lessons : [
+          {
+            id: `l-${Date.now()}`,
+            title: 'Core Foundations',
+            summary: String(description),
+            keyTakeaways: ['Practical framework application'],
+            videoDuration: '15 min',
+          },
+        ],
+        quiz: Array.isArray(quiz) && quiz.length > 0 ? quiz : [
+          {
+            question: `What is the primary goal of ${title}?`,
+            options: ['Apply structured business execution', 'Skip planning completely'],
+            correctIndex: 0,
+          },
+        ],
+      })
+      .returning();
+    res.status(201).json({ course: created });
+  } catch (error) {
+    console.error('Admin create course error:', error);
+    res.status(500).json({ error: 'Failed to create course.' });
+  }
+});
