@@ -121,15 +121,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       achievements: AchievementItem[];
       settings: Record<string, any>;
     }>('/api/me');
-    setProfile(data.user);
-    setBusinesses(data.businesses);
-    setAchievements(data.achievements);
-    setSettings(data.settings || {});
-    if (data.businesses.length > 0) {
+    const safeBusinesses = Array.isArray(data?.businesses) ? data.businesses : [];
+    const safeAchievements = Array.isArray(data?.achievements) ? data.achievements : [];
+    const safeUser: UserProfile = {
+      ...data.user,
+      dashboardLayout: Array.isArray(data?.user?.dashboardLayout)
+        ? data.user.dashboardLayout
+        : ['overview', 'cashflow', 'transactions', 'ai_insights', 'challenges', 'quick_tools'],
+      registrationSteps:
+        data?.user?.registrationSteps && typeof data.user.registrationSteps === 'object'
+          ? data.user.registrationSteps
+          : {},
+      wishlistListingIds: Array.isArray(data?.user?.wishlistListingIds)
+        ? data.user.wishlistListingIds
+        : [],
+    };
+    setProfile(safeUser);
+    setBusinesses(safeBusinesses);
+    setAchievements(safeAchievements);
+    setSettings(data?.settings || {});
+    if (safeBusinesses.length > 0) {
       setActiveBusinessId((prev) => {
-        if (prev && data.businesses.some((b) => b.id === prev)) return prev;
-        const primary = data.businesses.find((b) => b.isPrimary);
-        return primary ? primary.id : data.businesses[0].id;
+        if (prev && safeBusinesses.some((b) => b.id === prev)) return prev;
+        const primary = safeBusinesses.find((b) => b.isPrimary);
+        return primary ? primary.id : safeBusinesses[0].id;
       });
     } else {
       setActiveBusinessId(null);

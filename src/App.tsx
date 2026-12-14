@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Briefcase,
@@ -375,10 +375,49 @@ const ToastBanner: React.FC<{ toast: { message: string; type: 'success' | 'error
   </motion.div>
 );
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Unexpected application error' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Vusani UI error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-[#092A1A] text-[#F7F7F0] p-6 text-center">
+          <AppIcon size={64} variant="dark" />
+          <h1 className="font-display text-2xl font-bold mt-5">Something interrupted Vusani</h1>
+          <p className="text-xs text-[#F7F7F0]/75 mt-2 max-w-sm">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 px-5 py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-sm font-bold"
+          >
+            Reload Vusani
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <VusaniShell />
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <VusaniShell />
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

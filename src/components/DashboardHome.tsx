@@ -120,7 +120,9 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   const [loadingInsights, setLoadingInsights] = useState(false);
   const [customizing, setCustomizing] = useState(false);
 
-  const visibleWidgets = profile?.dashboardLayout || ALL_WIDGETS.map((w) => w.id);
+  const visibleWidgets = Array.isArray(profile?.dashboardLayout)
+    ? profile.dashboardLayout
+    : ALL_WIDGETS.map((w) => w.id);
 
   const loadSummary = useCallback(async () => {
     setLoading(true);
@@ -561,7 +563,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
                       </p>
                     </div>
                     <span className={`font-mono-num font-semibold shrink-0 ${tx.type === 'expense' ? 'text-amber-700 dark:text-amber-400' : 'text-[#0F5F2F] dark:text-[#B7F36B]'}`}>
-                      {tx.type === 'expense' ? '-' : '+'}{tx.currency} {tx.amount.toFixed(2)}
+                      {tx.type === 'expense' ? '-' : '+'}{tx.currency} {Number(tx.amount || 0).toFixed(2)}
                     </span>
                   </div>
                 ))}
