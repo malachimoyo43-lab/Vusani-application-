@@ -439,6 +439,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     applyWorkspaceState(nextWs);
     notify('Entered Vusani as Guest Founder. Works 100% offline.', 'info');
+    void import('../lib/supabase.ts').then(({ ensureSession }) => ensureSession()).catch(() => {});
   }, [applyWorkspaceState, notify]);
 
   const upgradeGuestAccount = async (input: {
@@ -523,6 +524,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // clear client state regardless
+    }
+    try {
+      const { supabase } = await import('../lib/supabase.ts');
+      if (supabase) await supabase.auth.signOut();
+    } catch {
+      // ignore
     }
     setAuthToken(null);
     try {

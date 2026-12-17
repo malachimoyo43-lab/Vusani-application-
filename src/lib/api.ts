@@ -1,8 +1,18 @@
-let inMemoryToken: string | null = null;
+const TOKEN_STORAGE_KEY = 'vusani_session_token';
+
+function readStoredToken(): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryToken: string | null = readStoredToken();
 let backendOfflineFlag = false;
 const offlineListeners = new Set<(offline: boolean) => void>();
 
-const API_BASE = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
+export const API_BASE = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export class BackendUnavailableError extends Error {
   readonly isBackendUnavailable = true;
@@ -67,10 +77,38 @@ export function subscribeOfflineMode(listener: (offline: boolean) => void): () =
 
 export function setAuthToken(token: string | null) {
   inMemoryToken = token;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      else localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage restriction
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (!inMemoryToken) {
+    inMemoryToken = readStoredToken();
+  }
   return inMemoryToken;
+}
+
+export function buildAuthHeaders(extra?: HeadersInit): Headers {
+  const headers = new Headers(extra || {});
+  const token = getAuthToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return headers;
+}
+
+function shouldAutoEnsureSession(path: string): boolean {
+  if (!path.startsWith('/api/')) return false;
+  if (path.startsWith('/api/auth/')) return false;
+  if (path.startsWith('/api/public/')) return false;
+  if (path === '/api/health' || path === '/api/me') return false;
+  return true;
 }
 
 export async function apiFetch<T = any>(
@@ -82,28 +120,51 @@ export async function apiFetch<T = any>(
     throw new BackendUnavailableError('Offline mode - saved locally');
   }
 
-  const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (inMemoryToken) {
-    headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  const autoSession = shouldAutoEnsureSession(path);
+  if (autoSession && !getAuthToken()) {
+    try {
+      const { ensureSession } = await import('./supabase.ts');
+      await ensureSession();
+    } catch {
+      // Continue; request may still use cookie session
+    }
   }
 
-  const targetUrl = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  let res: Response;
-  try {
-    res = await fetch(targetUrl, {
+  const runRequest = async (): Promise<Response> => {
+    const headers = buildAuthHeaders(options.headers);
+    if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+    }
+    const targetUrl = path.startsWith('http') ? path : `${API_BASE}${path}`;
+    return fetch(targetUrl, {
       ...options,
       headers,
       credentials: 'include',
     });
+  };
+
+  let res: Response;
+  try {
+    res = await runRequest();
   } catch {
     if (path.startsWith('/api/')) {
       setOfflineMode(true);
       throw new BackendUnavailableError('Offline mode - saved locally');
     }
     throw new BackendUnavailableError('Network unavailable');
+  }
+
+  // If Unauthorized on a protected endpoint, refresh/create guest session and retry ONCE
+  if (res.status === 401 && autoSession) {
+    try {
+      const { refreshAuthSession } = await import('./supabase.ts');
+      const freshToken = await refreshAuthSession();
+      if (freshToken) {
+        res = await runRequest();
+      }
+    } catch {
+      // Fall through to normal error handling
+    }
   }
 
   const contentType = res.headers.get('content-type') || '';
@@ -125,7 +186,9 @@ export async function apiFetch<T = any>(
     const message =
       typeof data === 'object' && data && 'error' in data
         ? String((data as any).error)
-        : `Request failed with status ${res.status}`;
+        : res.status === 401
+          ? 'Unauthorized - please login again'
+          : `Request failed with status ${res.status}`;
     throw new Error(message);
   }
 
@@ -134,4 +197,15 @@ export async function apiFetch<T = any>(
   }
 
   return data as T;
+}
+
+/**
+ * Convenience POST helper matching apiCall('/api/chat', { message: 'Hi' }):
+ * ensures a session, attaches Bearer token + credentials, refreshes & retries once on 401.
+ */
+export async function apiCall<T = any>(url: string, body: unknown): Promise<T> {
+  return apiFetch<T>(url, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 }

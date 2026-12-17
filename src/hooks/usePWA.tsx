@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Download, WifiOff } from 'lucide-react';
-import { getOfflineMode, subscribeOfflineMode } from '../lib/api.ts';
+import { Download, RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { useOnlineDiagnostics } from '../lib/online.ts';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -126,21 +126,57 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
   return null;
 };
 
-export const OfflineIndicator: React.FC = () => {
-  const isOnline = useOnlineStatus();
-  const [backendOffline, setBackendOffline] = useState<boolean>(() => getOfflineMode());
+export const OfflineIndicator: React.FC<{ inline?: boolean }> = ({ inline = false }) => {
+  const { diag, checking, recheck } = useOnlineDiagnostics();
+  const [dismissed, setDismissed] = useState(false);
 
-  useEffect(() => {
-    setBackendOffline(getOfflineMode());
-    return subscribeOfflineMode(setBackendOffline);
-  }, []);
+  if (diag.mode === 'online' || dismissed) return null;
 
-  if (isOnline && !backendOffline) return null;
+  if (inline) {
+    return (
+      <button
+        type="button"
+        onClick={() => recheck()}
+        title="Tap to check internet & sync"
+        className="inline-flex items-center gap-1 rounded-full bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/15 text-[#0F5F2F] dark:text-[#B7F36B] border border-[#0F5F2F]/20 px-2.5 py-1 text-[10px] font-semibold whitespace-nowrap shrink-0"
+      >
+        {checking ? (
+          <RefreshCw className="w-3 h-3 animate-spin" />
+        ) : diag.hasInternet ? (
+          <Wifi className="w-3 h-3 text-amber-600" />
+        ) : (
+          <WifiOff className="w-3 h-3 opacity-75" />
+        )}
+        <span className="hidden xs:inline">{diag.hasInternet ? 'Local Sync' : 'Offline'}</span>
+      </button>
+    );
+  }
 
   return (
-    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-1.5 rounded-full bg-neutral-200/95 dark:bg-neutral-800/95 text-neutral-700 dark:text-neutral-200 border border-black/10 dark:border-white/10 px-3 py-1 text-[11px] font-medium shadow-sm backdrop-blur-md">
-      <WifiOff className="w-3 h-3 opacity-75" />
-      <span>Offline mode - saved locally</span>
+    <div className="fixed bottom-24 md:bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full bg-white/95 dark:bg-[#171C19]/95 text-[#171C19] dark:text-[#F7F7F0] border border-black/10 dark:border-white/15 px-3 py-1 text-[11px] font-semibold shadow-md backdrop-blur-md">
+      <button
+        type="button"
+        onClick={() => recheck()}
+        className="inline-flex items-center gap-1.5 hover:opacity-80"
+        title="Tap to recheck connection"
+      >
+        {checking ? (
+          <RefreshCw className="w-3 h-3 animate-spin" />
+        ) : diag.hasInternet ? (
+          <Wifi className="w-3 h-3 text-amber-600" />
+        ) : (
+          <WifiOff className="w-3 h-3 opacity-75" />
+        )}
+        <span>{diag.label}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Hide status"
+        className="ml-1 opacity-55 hover:opacity-100 px-1"
+      >
+        ×
+      </button>
     </div>
   );
 };

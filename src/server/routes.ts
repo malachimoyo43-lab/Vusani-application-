@@ -1,5 +1,7 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -27,8 +29,15 @@ import {
   moderationReports,
   paymentOrders,
   platformSettings,
+  tutorials,
+  tutorialSales,
   users,
+  videoComments,
+  videoLikes,
+  videos,
+  videoSales,
   virtualTrades,
+  withdrawals,
 } from '../db/schema.ts';
 import {
   awardUserXp,
@@ -47,6 +56,7 @@ import {
   clearSessionCookie,
   requireAdmin,
   requireAuth,
+  resolveOptionalAuthUser,
   setSessionCookie,
 } from '../middleware/auth.ts';
 import {
@@ -56,8 +66,11 @@ import {
   generateChatResponse,
   generateCreativeStudioAssetAI,
   generateDashboardInsightsAI,
+  getOpenSourceAiConfig,
   streamChatResponse,
+  synthesizeNaturalSpeech,
 } from './ai.ts';
+import { checkEnv, env } from './env.ts';
 import { getLiveMarketSnapshot } from './marketData.ts';
 
 export const apiRouter = Router();
@@ -71,7 +84,12 @@ apiRouter.use(async (_req, _res, next) => {
 // ================= PUBLIC ENDPOINTS =================
 
 apiRouter.get('/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  const envStatus = checkEnv({ strict: false });
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    aiProvider: envStatus.activeAiProvider,
+  });
 });
 
 apiRouter.get('/public/catalog', async (_req, res) => {
@@ -702,7 +720,7 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
       });
     }
 
-    const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
+    const { conversationId, message, mode = 'business', businessId, customSystemPrompt, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
     if (!message || String(message).trim().length === 0) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
     }
@@ -763,6 +781,7 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
       message: String(message),
       mode: mode === 'market_educator' ? 'market_educator' : 'business',
       businessContext,
+      customSystemPrompt: typeof customSystemPrompt === 'string' ? customSystemPrompt.slice(0, 4000) : undefined,
       attachmentBase64,
       attachmentMimeType,
     });
@@ -800,7 +819,7 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
       });
     }
 
-    const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
+    const { conversationId, message, mode = 'business', businessId, customSystemPrompt, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
     if (!message || String(message).trim().length === 0) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
     }
@@ -869,6 +888,7 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
         message: String(message),
         mode: mode === 'market_educator' ? 'market_educator' : 'business',
         businessContext,
+        customSystemPrompt: typeof customSystemPrompt === 'string' ? customSystemPrompt.slice(0, 4000) : undefined,
         attachmentBase64,
         attachmentMimeType,
       },
@@ -903,6 +923,102 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
     } else {
       res.status(502).json({ error: error.message || 'AI Assistant could not respond.' });
     }
+  }
+});
+
+apiRouter.get('/ai/provider-status', (_req: Request, res: Response) => {
+  const cfg = getOpenSourceAiConfig();
+  res.json({
+    openSourceConfigured: cfg.enabled,
+    openSourceModel: cfg.enabled ? cfg.model : null,
+    hasOpenSourceTts: cfg.hasOpenSourceTts,
+    geminiConfigured: cfg.geminiConfigured,
+    activeEngine: cfg.enabled ? 'Open-Source LLM + Neural Voice' : cfg.geminiConfigured ? 'Neural Studio Voice & AI' : 'Offline Open Brain',
+  });
+});
+
+apiRouter.post('/chat', async (req: Request, res: Response) => {
+  try {
+    const { message, history = [], mode = 'business', customSystemPrompt, system, attachmentBase64, attachmentMimeType } = req.body ?? {};
+    const cleanMsg = String(message || '').trim();
+    if (!cleanMsg) {
+      return res.status(400).json({ error: 'Message cannot be empty.' });
+    }
+    const sysPrompt = typeof customSystemPrompt === 'string'
+      ? customSystemPrompt.slice(0, 4000)
+      : typeof system === 'string'
+        ? system.slice(0, 4000)
+        : undefined;
+    const replyText = await generateChatResponse({
+      history: Array.isArray(history) ? history.slice(-8) : [],
+      message: cleanMsg,
+      mode: mode === 'market_educator' ? 'market_educator' : 'business',
+      customSystemPrompt: sysPrompt,
+      attachmentBase64: typeof attachmentBase64 === 'string' ? attachmentBase64 : undefined,
+      attachmentMimeType: typeof attachmentMimeType === 'string' ? attachmentMimeType : undefined,
+    });
+    res.json({
+      reply: {
+        id: Date.now(),
+        role: 'assistant',
+        content: replyText,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  } catch (error: any) {
+    console.error('Chat route error:', error);
+    res.status(502).json({ error: error?.message || 'AI Assistant could not respond.' });
+  }
+});
+
+apiRouter.post('/ai/tts', async (req: Request, res: Response) => {
+  try {
+    const { text, voice, style, language, expressive } = req.body ?? {};
+    const raw = String(text || '').trim();
+    if (!raw) {
+      return res.status(400).json({ error: 'Text is required for speech generation.' });
+    }
+    const audio = await synthesizeNaturalSpeech({
+      text: raw.slice(0, 900),
+      voice: typeof voice === 'string' ? voice : 'Kore',
+      style: typeof style === 'string' ? style.slice(0, 300) : undefined,
+      language: typeof language === 'string' ? language.slice(0, 16) : 'en-US',
+      expressive: Boolean(expressive),
+    });
+    res.json(audio);
+  } catch (error: any) {
+    console.error('AI TTS error:', error);
+    res.status(503).json({ error: error?.message || 'Voice synthesis unavailable.' });
+  }
+});
+
+apiRouter.post('/ai/call-reply', async (req: Request, res: Response) => {
+  try {
+    const { message, history = [], customSystemPrompt } = req.body ?? {};
+    const cleanMsg = String(message || '').trim();
+    if (!cleanMsg) {
+      return res.status(400).json({ error: 'Message is required.' });
+    }
+    const voicePrompt = `${customSystemPrompt ? `${String(customSystemPrompt).slice(0, 2400)}\n\n` : ''}PHONE CALL SPEECH RULES (CRITICAL):
+- You are talking OUT LOUD on a live voice call like a real human friend and Zimbabwe business partner.
+- Reply in 2 to 4 natural, warm spoken sentences ONLY.
+- NEVER use bullet points, asterisks, hashtags, markdown, or emojis.
+- Write out numbers naturally and keep rhythm conversational with pauses like commas.`;
+
+    const replyText = await generateChatResponse({
+      history: Array.isArray(history) ? history.slice(-6) : [],
+      message: cleanMsg,
+      mode: 'business',
+      customSystemPrompt: voicePrompt,
+    });
+    const cfg = getOpenSourceAiConfig();
+    res.json({
+      replyText,
+      provider: cfg.enabled ? `opensource:${cfg.model}` : 'studio-ai',
+    });
+  } catch (error: any) {
+    console.error('AI call reply error:', error);
+    res.status(503).json({ error: error?.message || 'Voice AI unreachable.' });
   }
 });
 
@@ -2187,8 +2303,9 @@ apiRouter.get('/payments', requireAuth, async (req: AuthRequest, res: Response) 
     res.json({
       orders,
       gateways: {
-        paynowZimbabweConfigured: Boolean(process.env.PAYNOW_INTEGRATION_ID && process.env.PAYNOW_INTEGRATION_KEY),
-        internationalCardsConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+        paynowZimbabweConfigured: Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY),
+        paynowReturnUrlConfigured: Boolean(env.PAYNOW_RETURN_URL),
+        internationalCardsConfigured: Boolean(env.STRIPE_SECRET_KEY),
       },
     });
   } catch (error) {
@@ -2216,8 +2333,8 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
 
     const isZimMethod = ['ecocash', 'onemoney', 'innbucks', 'paynow_zim'].includes(method);
     const gatewayConfigured = isZimMethod
-      ? Boolean(process.env.PAYNOW_INTEGRATION_ID && process.env.PAYNOW_INTEGRATION_KEY)
-      : Boolean(process.env.STRIPE_SECRET_KEY);
+      ? Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY)
+      : Boolean(env.STRIPE_SECRET_KEY);
 
     const reference = `VUS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
@@ -2241,7 +2358,7 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
       })
       .returning();
 
-    res.status(201).json({ order: created, gatewayConfigured });
+    res.status(201).json({ order: created, gatewayConfigured, returnUrl: env.PAYNOW_RETURN_URL || undefined });
   } catch (error) {
     console.error('Payment initiate error:', error);
     res.status(500).json({ error: 'Failed to create payment order.' });
@@ -2252,7 +2369,7 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
 apiRouter.post('/payments/webhook', async (req: Request, res: Response) => {
   try {
     const signature = req.headers['x-gateway-signature'] as string | undefined;
-    const secret = process.env.PAYNOW_INTEGRATION_KEY || process.env.STRIPE_WEBHOOK_SECRET;
+    const secret = env.PAYNOW_INTEGRATION_KEY || env.STRIPE_WEBHOOK_SECRET;
     if (!secret || !signature) {
       return res.status(400).json({ error: 'Gateway webhook secret or signature missing.' });
     }
@@ -2482,5 +2599,921 @@ apiRouter.post('/admin/courses', requireAuth, requireAdmin, async (req: AuthRequ
   } catch (error) {
     console.error('Admin create course error:', error);
     res.status(500).json({ error: 'Failed to create course.' });
+  }
+});
+
+// ================= REAL VIDEO MARKETPLACE & PAYNOW (90% SELLER / 10% ORPHANS) =================
+
+const VIDEO_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'videos');
+try {
+  fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
+} catch {
+  // ignore if read-only filesystem
+}
+
+const ALLOWED_VIDEO_MIME_EXT: Record<string, string> = {
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'video/x-m4v': '.m4v',
+};
+
+function signPaynowFields(fields: Record<string, string>, integrationKey: string): string {
+  const concatenated = Object.values(fields).join('') + integrationKey;
+  return crypto.createHash('sha512').update(concatenated).digest('hex').toUpperCase();
+}
+
+function parsePaynowFormResponse(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const params = new URLSearchParams(raw);
+  params.forEach((value, key) => {
+    out[key.toLowerCase()] = value;
+  });
+  return out;
+}
+
+function verifyPaynowSignature(fields: Record<string, string>, integrationKey: string): boolean {
+  const provided = (fields.hash || '').toUpperCase();
+  if (!provided) return false;
+  let concatenated = '';
+  for (const [k, v] of Object.entries(fields)) {
+    if (k.toLowerCase() !== 'hash') concatenated += v;
+  }
+  const expected = crypto.createHash('sha512').update(concatenated + integrationKey).digest('hex').toUpperCase();
+  if (provided.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+}
+
+async function settlePaidVideoSale(reference: string) {
+  return db.transaction(async (tx) => {
+    const [paidSale] = await tx
+      .update(videoSales)
+      .set({ status: 'paid' })
+      .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')))
+      .returning();
+
+    if (!paidSale) return null;
+
+    await tx
+      .update(videos)
+      .set({ sales: sql`${videos.sales} + 1` })
+      .where(eq(videos.id, paidSale.videoId));
+
+    await tx
+      .update(users)
+      .set({ realBalanceUsd: sql`${users.realBalanceUsd} + ${paidSale.sellerEarningsUsd}` })
+      .where(eq(users.id, paidSale.sellerUserId));
+
+    const [orphanSetting] = await tx
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+      .limit(1);
+
+    const prevOrphanTotal = Number((orphanSetting?.value as any)?.totalUsd || 0);
+    const nextOrphanTotal = Number((prevOrphanTotal + paidSale.orphanShareUsd).toFixed(2));
+    await tx
+      .insert(platformSettings)
+      .values({
+        key: 'orphan_fund_total_usd',
+        value: { totalUsd: nextOrphanTotal },
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: platformSettings.key,
+        set: { value: { totalUsd: nextOrphanTotal }, updatedAt: new Date() },
+      });
+
+    return paidSale;
+  });
+}
+
+apiRouter.post(
+  '/videos/upload',
+  requireAuth,
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '40mb' }),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const ext = ALLOWED_VIDEO_MIME_EXT[contentType] || '.mp4';
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || buf.length === 0) {
+        return res.status(400).json({ error: 'Empty video file.' });
+      }
+      if (buf.length > 40 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Video exceeds 40 MB limit.' });
+      }
+
+      fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
+      const filename = `${crypto.randomUUID()}${ext}`;
+      const targetPath = path.resolve(VIDEO_UPLOAD_DIR, filename);
+      if (!targetPath.startsWith(VIDEO_UPLOAD_DIR + path.sep)) {
+        return res.status(400).json({ error: 'Invalid upload path.' });
+      }
+
+      await fs.promises.writeFile(targetPath, buf);
+      res.status(201).json({ videoUrl: `/api/videos/media/${filename}` });
+    } catch (error) {
+      console.error('Video upload error:', error);
+      res.status(500).json({ error: 'Failed to store uploaded video.' });
+    }
+  }
+);
+
+apiRouter.get('/videos/media/:filename', (req: Request, res: Response) => {
+  const rawName = String(req.params.filename || '');
+  const safeName = path.basename(rawName);
+  if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+    return res.status(400).json({ error: 'Invalid filename.' });
+  }
+  const targetPath = path.resolve(VIDEO_UPLOAD_DIR, safeName);
+  if (!targetPath.startsWith(VIDEO_UPLOAD_DIR + path.sep) || !fs.existsSync(targetPath)) {
+    return res.status(404).json({ error: 'Video not found.' });
+  }
+  res.sendFile(targetPath);
+});
+
+apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
+  try {
+    const allVideos = await db
+      .select()
+      .from(videos)
+      .where(ne(videos.status, 'hidden'))
+      .orderBy(desc(videos.createdAt));
+
+    const [orphanSetting] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+      .limit(1);
+
+    const allLikes = await db.select().from(videoLikes);
+    const allComments = await db
+      .select()
+      .from(videoComments)
+      .orderBy(desc(videoComments.createdAt))
+      .limit(250);
+
+    const likesCountByVideo: Record<number, number> = {};
+    for (const lk of allLikes) {
+      likesCountByVideo[lk.videoId] = (likesCountByVideo[lk.videoId] || 0) + 1;
+    }
+
+    const commentsByVideo: Record<number, Array<{ id: number; authorName: string; text: string; createdAt: Date }>> = {};
+    for (const cm of allComments) {
+      if (!commentsByVideo[cm.videoId]) commentsByVideo[cm.videoId] = [];
+      if (commentsByVideo[cm.videoId].length < 25) {
+        commentsByVideo[cm.videoId].push({
+          id: cm.id,
+          authorName: cm.authorName,
+          text: cm.text,
+          createdAt: cm.createdAt,
+        });
+      }
+    }
+
+    let realBalanceUsd = 0;
+    let purchasedVideoIds: number[] = [];
+    let likedVideoIds: number[] = [];
+    let mySales: any[] = [];
+
+    // Optionally resolve current user via Bearer (local or Supabase) or cookie without rejecting public browsing
+    const resolvedUser = await resolveOptionalAuthUser(req);
+    if (resolvedUser) {
+      realBalanceUsd = Number(resolvedUser.realBalanceUsd || 0);
+      const paidRows = await db
+        .select()
+        .from(videoSales)
+        .where(and(eq(videoSales.buyerUserId, resolvedUser.id), eq(videoSales.status, 'paid')));
+      purchasedVideoIds = paidRows.map((r) => r.videoId);
+      likedVideoIds = allLikes.filter((lk) => lk.userId === resolvedUser.id).map((lk) => lk.videoId);
+
+      mySales = await db
+        .select()
+        .from(videoSales)
+        .where(and(eq(videoSales.sellerUserId, resolvedUser.id), eq(videoSales.status, 'paid')))
+        .orderBy(desc(videoSales.createdAt));
+    }
+
+    res.json({
+      videos: allVideos.map((v) => ({
+        ...v,
+        likesCount: likesCountByVideo[v.id] || 0,
+        likedByMe: likedVideoIds.includes(v.id),
+        comments: (commentsByVideo[v.id] || []).slice().reverse(),
+      })),
+      realBalanceUsd,
+      purchasedVideoIds,
+      mySales,
+      orphanFundUsd: Number((orphanSetting?.value as any)?.totalUsd || 0),
+      paynowConfigured: Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY),
+    });
+  } catch (error) {
+    console.error('Load videos error:', error);
+    res.status(500).json({ error: 'Failed to load videos.' });
+  }
+});
+
+apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const { title, category, description, videoUrl, forSale, agreedToSell, priceUsd } = req.body ?? {};
+    const cleanTitle = String(title || '').trim().slice(0, 140);
+    if (cleanTitle.length < 2) {
+      return res.status(400).json({ error: 'Please provide a video title.' });
+    }
+
+    const cleanUrl = String(videoUrl || '').trim();
+    if (cleanUrl && !cleanUrl.startsWith('/api/videos/media/') && !cleanUrl.startsWith('https://')) {
+      return res.status(400).json({ error: 'Invalid video URL.' });
+    }
+
+    const wantsToSell = Boolean(forSale);
+    const hasAgreed = Boolean(agreedToSell);
+    const numericPrice = Number(priceUsd || 0);
+
+    if (wantsToSell) {
+      if (!hasAgreed) {
+        return res.status(400).json({
+          error: 'You must tick "I agree - I want to SELL this video" before listing it for sale.',
+        });
+      }
+      if (!Number.isFinite(numericPrice) || numericPrice < 1) {
+        return res.status(400).json({ error: 'Set a real price — minimum $1 USD.' });
+      }
+    }
+
+    const [created] = await db
+      .insert(videos)
+      .values({
+        sellerUserId: user.id,
+        creatorName: user.displayName || 'Vusani Creator',
+        creatorCity: user.city || 'Harare',
+        title: cleanTitle,
+        category: String(category || 'Business Tips').slice(0, 60),
+        description: String(description || '').slice(0, 500),
+        videoUrl: cleanUrl,
+        priceUsd: wantsToSell ? Number(numericPrice.toFixed(2)) : 0,
+        forSale: wantsToSell,
+        agreedToSell: wantsToSell ? hasAgreed : false,
+        status: wantsToSell ? 'listed' : 'free',
+        views: 0,
+        sales: 0,
+      })
+      .returning();
+
+    res.status(201).json({ video: created });
+  } catch (error) {
+    console.error('Create video listing error:', error);
+    res.status(500).json({ error: 'Failed to publish video.' });
+  }
+});
+
+apiRouter.post('/videos/:id/view', async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid video ID.' });
+    }
+    const [updated] = await db
+      .update(videos)
+      .set({ views: sql`${videos.views} + 1` })
+      .where(eq(videos.id, id))
+      .returning({ id: videos.id, views: videos.views });
+    if (!updated) return res.status(404).json({ error: 'Video not found.' });
+    // Watching is FREE and earns $0 / 0 credits
+    res.json({ views: updated.views, earnedUsd: 0 });
+  } catch (error) {
+    console.error('View increment error:', error);
+    res.status(500).json({ error: 'Failed to update view count.' });
+  }
+});
+
+apiRouter.post('/paynow', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const buyer = req.dbUser!;
+    const { videoId, phone, method } = req.body ?? {};
+    const parsedVideoId = Number(videoId);
+    if (!Number.isInteger(parsedVideoId) || parsedVideoId <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid videoId is required.' });
+    }
+
+    const [video] = await db.select().from(videos).where(eq(videos.id, parsedVideoId)).limit(1);
+    if (!video || !video.forSale || video.priceUsd < 1) {
+      return res.status(400).json({ success: false, error: 'This video is not listed for paid purchase.' });
+    }
+    if (video.sellerUserId === buyer.id) {
+      return res.status(400).json({ success: false, error: 'You cannot purchase your own video.' });
+    }
+
+    const integrationId = env.PAYNOW_INTEGRATION_ID;
+    const integrationKey = env.PAYNOW_INTEGRATION_KEY;
+    if (!integrationId || !integrationKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'Payment failed — Paynow merchant keys (PAYNOW_INTEGRATION_ID & PAYNOW_INTEGRATION_KEY) are not configured on the server. No money moved.',
+      });
+    }
+
+    const payMethod = ['ecocash', 'onemoney', 'innbucks', 'paynow'].includes(String(method))
+      ? String(method)
+      : 'ecocash';
+    const cleanPhone = String(phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+    if (payMethod !== 'paynow' && cleanPhone.length < 9) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid Zimbabwe mobile number (e.g. 0771234567) for EcoCash/OneMoney payment.',
+      });
+    }
+
+    const price = Number(video.priceUsd.toFixed(2));
+    const sellerEarnings = Number((price * 0.9).toFixed(2));
+    const orphanShare = Number((price - sellerEarnings).toFixed(2));
+    const reference = `VUSVID-${video.id}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const baseAppUrl = env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    const returnUrl = env.PAYNOW_RETURN_URL || `${baseAppUrl}/#/reels`;
+    const resultUrl = `${baseAppUrl}/api/paynow/result`;
+
+    const isMobileExpress = payMethod === 'ecocash' || payMethod === 'onemoney' || payMethod === 'innbucks';
+    const endpoint = isMobileExpress
+      ? 'https://www.paynow.co.zw/interface/remotetransaction'
+      : 'https://www.paynow.co.zw/interface/initiatetransaction';
+
+    const payloadFields: Record<string, string> = {
+      id: integrationId,
+      reference,
+      amount: price.toFixed(2),
+      additionalinfo: `Vusani Video: ${video.title.slice(0, 80)}`,
+      returnurl: returnUrl,
+      resulturl: resultUrl,
+      authemail: buyer.email.includes('@') ? buyer.email : 'buyer@vusani.local',
+      status: 'Message',
+      ...(isMobileExpress ? { phone: cleanPhone, method: payMethod } : {}),
+    };
+    const hash = signPaynowFields(payloadFields, integrationKey);
+    const bodyParams = new URLSearchParams({ ...payloadFields, hash });
+
+    const pnRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: bodyParams.toString(),
+    });
+    const rawText = await pnRes.text();
+    const parsed = parsePaynowFormResponse(rawText);
+
+    if ((parsed.status || '').toLowerCase() !== 'ok') {
+      return res.status(400).json({
+        success: false,
+        error: parsed.error || 'Payment failed - Paynow rejected transaction. No money moved.',
+      });
+    }
+
+    await db.insert(videoSales).values({
+      videoId: video.id,
+      buyerUserId: buyer.id,
+      sellerUserId: video.sellerUserId,
+      reference,
+      method: payMethod,
+      phone: cleanPhone,
+      amountUsd: price,
+      sellerEarningsUsd: sellerEarnings,
+      orphanShareUsd: orphanShare,
+      pollUrl: parsed.pollurl || '',
+      status: 'pending',
+    });
+
+    res.json({
+      success: true,
+      status: 'pending_confirmation',
+      reference,
+      pollUrl: parsed.pollurl || null,
+      browserUrl: parsed.browserurl || null,
+      instructions: parsed.instructions || `Approve the $${price.toFixed(2)} prompt on your phone, then click Check Payment Status.`,
+    });
+  } catch (error) {
+    console.error('Paynow video payment error:', error);
+    res.status(500).json({ success: false, error: 'Payment failed - no money moved.' });
+  }
+});
+
+apiRouter.post('/paynow/poll', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const buyer = req.dbUser!;
+    const reference = String(req.body?.reference || '').trim();
+    if (!reference) {
+      return res.status(400).json({ paid: false, error: 'Transaction reference is required.' });
+    }
+
+    const [sale] = await db
+      .select()
+      .from(videoSales)
+      .where(and(eq(videoSales.reference, reference), eq(videoSales.buyerUserId, buyer.id)))
+      .limit(1);
+
+    if (!sale) {
+      return res.status(404).json({ paid: false, error: 'Payment record not found.' });
+    }
+    if (sale.status === 'paid') {
+      return res.json({ paid: true, status: 'paid', sellerEarningsUsd: sale.sellerEarningsUsd });
+    }
+    if (!sale.pollUrl) {
+      return res.json({ paid: false, status: sale.status });
+    }
+
+    // Strict SSRF check on pollUrl: must be HTTPS on paynow.co.zw
+    let parsedPoll: URL;
+    try {
+      parsedPoll = new URL(sale.pollUrl);
+      if (parsedPoll.protocol !== 'https:' || !parsedPoll.hostname.endsWith('paynow.co.zw')) {
+        return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
+      }
+    } catch {
+      return res.status(400).json({ paid: false, error: 'Malformed poll URL.' });
+    }
+
+    const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
+    const rawPoll = await pollRes.text();
+    const fields = parsePaynowFormResponse(rawPoll);
+    const pnStatus = (fields.status || '').toLowerCase();
+
+    if (pnStatus === 'paid' || pnStatus === 'awaiting delivery') {
+      await settlePaidVideoSale(sale.reference);
+      return res.json({
+        paid: true,
+        status: 'paid',
+        message: `Payment verified! Seller earned $${sale.sellerEarningsUsd.toFixed(2)} (90%) and $${sale.orphanShareUsd.toFixed(2)} (10%) went to Vusani Orphans.`,
+      });
+    }
+
+    if (pnStatus === 'cancelled' || pnStatus === 'failed') {
+      await db.update(videoSales).set({ status: 'failed' }).where(eq(videoSales.id, sale.id));
+      return res.json({ paid: false, status: 'failed', error: 'Payment cancelled or failed - no money moved.' });
+    }
+
+    res.json({ paid: false, status: fields.status || 'pending' });
+  } catch (error) {
+    console.error('Paynow poll error:', error);
+    res.status(500).json({ paid: false, error: 'Failed to verify Paynow status.' });
+  }
+});
+
+apiRouter.post('/paynow/result', express.urlencoded({ extended: false }), async (req: Request, res: Response) => {
+  try {
+    const key = env.PAYNOW_INTEGRATION_KEY;
+    if (!key) return res.status(400).send('Paynow not configured');
+
+    const body = (req.body || {}) as Record<string, string>;
+    if (!verifyPaynowSignature(body, key)) {
+      return res.status(401).send('Invalid signature');
+    }
+
+    const reference = String(body.reference || '');
+    const status = String(body.status || '').toLowerCase();
+    if (reference && (status === 'paid' || status === 'awaiting delivery')) {
+      if (reference.startsWith('VUSTUT-')) {
+        await settlePaidTutorialSale(reference);
+      } else {
+        await settlePaidVideoSale(reference);
+      }
+    } else if (reference && (status === 'cancelled' || status === 'failed')) {
+      if (reference.startsWith('VUSTUT-')) {
+        await db
+          .update(tutorialSales)
+          .set({ status: 'failed' })
+          .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
+      } else {
+        await db
+          .update(videoSales)
+          .set({ status: 'failed' })
+          .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')));
+      }
+    }
+    res.send('OK');
+  } catch (error) {
+    console.error('Paynow result callback error:', error);
+    res.status(500).send('Error');
+  }
+});
+
+// Toggle real video like (persisted in video_likes)
+apiRouter.post('/videos/:id/like', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const videoId = Number(req.params.id);
+    if (!Number.isInteger(videoId) || videoId <= 0) {
+      return res.status(400).json({ error: 'Invalid video ID.' });
+    }
+
+    const [vid] = await db.select({ id: videos.id }).from(videos).where(eq(videos.id, videoId)).limit(1);
+    if (!vid) return res.status(404).json({ error: 'Video not found.' });
+
+    const [existing] = await db
+      .select()
+      .from(videoLikes)
+      .where(and(eq(videoLikes.videoId, videoId), eq(videoLikes.userId, user.id)))
+      .limit(1);
+
+    let liked = false;
+    if (existing) {
+      await db.delete(videoLikes).where(eq(videoLikes.id, existing.id));
+      liked = false;
+    } else {
+      await db.insert(videoLikes).values({ videoId, userId: user.id }).onConflictDoNothing();
+      liked = true;
+    }
+
+    const rows = await db.select({ id: videoLikes.id }).from(videoLikes).where(eq(videoLikes.videoId, videoId));
+    res.json({ liked, likesCount: rows.length });
+  } catch (error) {
+    console.error('Toggle video like error:', error);
+    res.status(500).json({ error: 'Failed to update like.' });
+  }
+});
+
+// Post real video comment (persisted in video_comments)
+apiRouter.post('/videos/:id/comments', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const videoId = Number(req.params.id);
+    if (!Number.isInteger(videoId) || videoId <= 0) {
+      return res.status(400).json({ error: 'Invalid video ID.' });
+    }
+
+    const cleanText = String(req.body?.text || '').trim().slice(0, 400);
+    if (!cleanText) {
+      return res.status(400).json({ error: 'Comment text cannot be empty.' });
+    }
+
+    const [vid] = await db.select({ id: videos.id }).from(videos).where(eq(videos.id, videoId)).limit(1);
+    if (!vid) return res.status(404).json({ error: 'Video not found.' });
+
+    const [created] = await db
+      .insert(videoComments)
+      .values({
+        videoId,
+        userId: user.id,
+        authorName: user.displayName || 'Vusani Member',
+        text: cleanText,
+      })
+      .returning();
+
+    res.status(201).json({
+      comment: {
+        id: created.id,
+        authorName: created.authorName,
+        text: created.text,
+        createdAt: created.createdAt,
+      },
+    });
+  } catch (error) {
+    console.error('Post comment error:', error);
+    res.status(500).json({ error: 'Failed to post comment.' });
+  }
+});
+
+// Real Wallet & EcoCash Withdrawal routes
+apiRouter.get('/wallet', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const [freshUser] = await db
+      .select({ realBalanceUsd: users.realBalanceUsd })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+
+    const history = await db
+      .select()
+      .from(withdrawals)
+      .where(eq(withdrawals.userId, user.id))
+      .orderBy(desc(withdrawals.createdAt));
+
+    const [orphanSetting] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+      .limit(1);
+
+    res.json({
+      realBalanceUsd: Number(freshUser?.realBalanceUsd || 0),
+      withdrawals: history,
+      orphanFundUsd: Number((orphanSetting?.value as any)?.totalUsd || 0),
+    });
+  } catch (error) {
+    console.error('Load wallet error:', error);
+    res.status(500).json({ error: 'Failed to load wallet.' });
+  }
+});
+
+apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const rawAmount = Number(req.body?.amount);
+    const cleanPhone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+    const cleanMethod = ['EcoCash', 'OneMoney', 'InnBucks'].includes(String(req.body?.method))
+      ? String(req.body.method)
+      : 'EcoCash';
+
+    if (cleanPhone.length < 9) {
+      return res.status(400).json({ error: 'Enter your EcoCash / mobile number (e.g. 0771234567).' });
+    }
+    if (!Number.isFinite(rawAmount) || rawAmount < 1) {
+      return res.status(400).json({ error: 'Minimum withdraw is $1.00 USD.' });
+    }
+    const cleanAmount = Number(rawAmount.toFixed(2));
+
+    const result = await db.transaction(async (tx) => {
+      const [debited] = await tx
+        .update(users)
+        .set({
+          realBalanceUsd: sql`ROUND((${users.realBalanceUsd} - ${cleanAmount})::numeric, 2)::real`,
+        })
+        .where(and(eq(users.id, user.id), sql`${users.realBalanceUsd} >= ${cleanAmount}`))
+        .returning({ realBalanceUsd: users.realBalanceUsd });
+
+      if (!debited) {
+        const [curr] = await tx
+          .select({ realBalanceUsd: users.realBalanceUsd })
+          .from(users)
+          .where(eq(users.id, user.id))
+          .limit(1);
+        return { insufficient: true, balance: Number(curr?.realBalanceUsd || 0) };
+      }
+
+      const reference = `VUSWDR-${user.id}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const [created] = await tx
+        .insert(withdrawals)
+        .values({
+          userId: user.id,
+          amountUsd: cleanAmount,
+          phone: cleanPhone,
+          method: cleanMethod,
+          status: 'pending',
+          reference,
+        })
+        .returning();
+
+      return { insufficient: false, withdrawal: created, balance: Number(debited.realBalanceUsd) };
+    });
+
+    if (result.insufficient) {
+      return res.status(400).json({
+        error: `You only have $${result.balance.toFixed(2)}. You cannot withdraw more than you earned.`,
+      });
+    }
+
+    res.status(201).json({
+      withdrawal: result.withdrawal,
+      realBalanceUsd: result.balance,
+      message: `Withdraw request for $${cleanAmount.toFixed(2)} to ${cleanPhone} sent! Vusani team will send via ${cleanMethod} soon.`,
+    });
+  } catch (error) {
+    console.error('Create withdrawal error:', error);
+    res.status(500).json({ error: 'Failed to submit withdrawal request.' });
+  }
+});
+
+async function settlePaidTutorialSale(reference: string) {
+  return db.transaction(async (tx) => {
+    const [paidSale] = await tx
+      .update(tutorialSales)
+      .set({ status: 'paid' })
+      .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')))
+      .returning();
+
+    if (!paidSale) return null;
+
+    await tx
+      .update(tutorials)
+      .set({ sales: sql`${tutorials.sales} + 1` })
+      .where(eq(tutorials.id, paidSale.tutorialId));
+
+    await tx
+      .update(users)
+      .set({ realBalanceUsd: sql`${users.realBalanceUsd} + ${paidSale.sellerEarningsUsd}` })
+      .where(eq(users.id, paidSale.sellerUserId));
+
+    const [orphanSetting] = await tx
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+      .limit(1);
+
+    const prevOrphanTotal = Number((orphanSetting?.value as any)?.totalUsd || 0);
+    const nextOrphanTotal = Number((prevOrphanTotal + paidSale.orphanShareUsd).toFixed(2));
+    await tx
+      .insert(platformSettings)
+      .values({
+        key: 'orphan_fund_total_usd',
+        value: { totalUsd: nextOrphanTotal },
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: platformSettings.key,
+        set: { value: { totalUsd: nextOrphanTotal }, updatedAt: new Date() },
+      });
+
+    return paidSale;
+  });
+}
+
+// Vusani Tutorials (Free + Paid Paynow Unlock)
+apiRouter.get('/tutorials', async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db.select().from(tutorials).orderBy(tutorials.id);
+
+    let currentUserId: number | null = null;
+    let purchasedTutorialIds: number[] = [];
+
+    const resolvedUser = await resolveOptionalAuthUser(req);
+    if (resolvedUser) {
+      currentUserId = resolvedUser.id;
+      const paidRows = await db
+        .select()
+        .from(tutorialSales)
+        .where(and(eq(tutorialSales.buyerUserId, resolvedUser.id), eq(tutorialSales.status, 'paid')));
+      purchasedTutorialIds = paidRows.map((r) => r.tutorialId);
+    }
+
+    res.json({
+      tutorials: rows.map((t) => {
+        const unlocked =
+          t.type === 'free' ||
+          (currentUserId !== null && (t.sellerUserId === currentUserId || purchasedTutorialIds.includes(t.id)));
+        return {
+          ...t,
+          unlocked,
+          moduleCount: Array.isArray(t.modules) ? t.modules.length : 0,
+          modules: unlocked ? t.modules : [],
+        };
+      }),
+      purchasedTutorialIds,
+      paynowConfigured: Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY),
+    });
+  } catch (error) {
+    console.error('Load tutorials error:', error);
+    res.status(500).json({ error: 'Failed to load tutorials.' });
+  }
+});
+
+apiRouter.post('/tutorials/paynow', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const buyer = req.dbUser!;
+    const tutorialId = Number(req.body?.tutorialId);
+    if (!Number.isInteger(tutorialId) || tutorialId <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid tutorialId is required.' });
+    }
+
+    const [tut] = await db.select().from(tutorials).where(eq(tutorials.id, tutorialId)).limit(1);
+    if (!tut || tut.type !== 'paid' || tut.priceUsd < 1) {
+      return res.status(400).json({ success: false, error: 'This tutorial is already free.' });
+    }
+
+    const integrationId = env.PAYNOW_INTEGRATION_ID;
+    const integrationKey = env.PAYNOW_INTEGRATION_KEY;
+    if (!integrationId || !integrationKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'Payment failed — Paynow merchant keys (PAYNOW_INTEGRATION_ID & PAYNOW_INTEGRATION_KEY) are not configured on the server. No money moved.',
+      });
+    }
+
+    const payMethod = ['ecocash', 'onemoney', 'innbucks', 'paynow'].includes(String(req.body?.method))
+      ? String(req.body.method)
+      : 'ecocash';
+    const cleanPhone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+    if (payMethod !== 'paynow' && cleanPhone.length < 9) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid Zimbabwe mobile number (e.g. 0771234567) for EcoCash/OneMoney payment.',
+      });
+    }
+
+    const price = Number(tut.priceUsd.toFixed(2));
+    const sellerEarnings = Number((price * 0.9).toFixed(2));
+    const orphanShare = Number((price - sellerEarnings).toFixed(2));
+    const reference = `VUSTUT-${tut.id}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const baseAppUrl = env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    const returnUrl = env.PAYNOW_RETURN_URL || `${baseAppUrl}/#/tutorials`;
+    const resultUrl = `${baseAppUrl}/api/paynow/result`;
+
+    const isMobileExpress = payMethod === 'ecocash' || payMethod === 'onemoney' || payMethod === 'innbucks';
+    const endpoint = isMobileExpress
+      ? 'https://www.paynow.co.zw/interface/remotetransaction'
+      : 'https://www.paynow.co.zw/interface/initiatetransaction';
+
+    const payloadFields: Record<string, string> = {
+      id: integrationId,
+      reference,
+      amount: price.toFixed(2),
+      additionalinfo: `Vusani Tutorial: ${tut.title.slice(0, 80)}`,
+      returnurl: returnUrl,
+      resulturl: resultUrl,
+      authemail: buyer.email.includes('@') ? buyer.email : 'buyer@vusani.local',
+      status: 'Message',
+      ...(isMobileExpress ? { phone: cleanPhone, method: payMethod } : {}),
+    };
+    const hash = signPaynowFields(payloadFields, integrationKey);
+    const bodyParams = new URLSearchParams({ ...payloadFields, hash });
+
+    const pnRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: bodyParams.toString(),
+    });
+    const rawText = await pnRes.text();
+    const parsed = parsePaynowFormResponse(rawText);
+
+    if ((parsed.status || '').toLowerCase() !== 'ok') {
+      return res.status(400).json({
+        success: false,
+        error: parsed.error || 'Payment failed - Paynow rejected transaction. No money moved.',
+      });
+    }
+
+    await db.insert(tutorialSales).values({
+      tutorialId: tut.id,
+      buyerUserId: buyer.id,
+      sellerUserId: tut.sellerUserId,
+      reference,
+      method: payMethod,
+      phone: cleanPhone,
+      amountUsd: price,
+      sellerEarningsUsd: sellerEarnings,
+      orphanShareUsd: orphanShare,
+      pollUrl: parsed.pollurl || '',
+      status: 'pending',
+    });
+
+    res.json({
+      success: true,
+      reference,
+      browserUrl: parsed.browserurl || null,
+      instructions: parsed.instructions || `Approve the $${price.toFixed(2)} prompt on your phone, then click Check Payment Status.`,
+    });
+  } catch (error) {
+    console.error('Tutorial paynow error:', error);
+    res.status(500).json({ success: false, error: 'Payment failed - no money moved.' });
+  }
+});
+
+apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const buyer = req.dbUser!;
+    const reference = String(req.body?.reference || '').trim();
+    if (!reference) {
+      return res.status(400).json({ paid: false, error: 'Transaction reference is required.' });
+    }
+
+    const [sale] = await db
+      .select()
+      .from(tutorialSales)
+      .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.buyerUserId, buyer.id)))
+      .limit(1);
+
+    if (!sale) {
+      return res.status(404).json({ paid: false, error: 'Payment record not found.' });
+    }
+    if (sale.status === 'paid') {
+      return res.json({ paid: true, status: 'paid' });
+    }
+    if (!sale.pollUrl) {
+      return res.json({ paid: false, status: sale.status });
+    }
+
+    let parsedPoll: URL;
+    try {
+      parsedPoll = new URL(sale.pollUrl);
+      if (parsedPoll.protocol !== 'https:' || !parsedPoll.hostname.endsWith('paynow.co.zw')) {
+        return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
+      }
+    } catch {
+      return res.status(400).json({ paid: false, error: 'Malformed poll URL.' });
+    }
+
+    const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
+    const rawPoll = await pollRes.text();
+    const fields = parsePaynowFormResponse(rawPoll);
+    const pnStatus = (fields.status || '').toLowerCase();
+
+    if (pnStatus === 'paid' || pnStatus === 'awaiting delivery') {
+      await settlePaidTutorialSale(sale.reference);
+      return res.json({
+        paid: true,
+        status: 'paid',
+        message: 'Payment verified! Full tutorial unlocked.',
+      });
+    }
+
+    if (pnStatus === 'cancelled' || pnStatus === 'failed') {
+      await db.update(tutorialSales).set({ status: 'failed' }).where(eq(tutorialSales.id, sale.id));
+      return res.json({ paid: false, status: 'failed', error: 'Payment cancelled or failed - no money moved.' });
+    }
+
+    res.json({ paid: false, status: fields.status || 'pending' });
+  } catch (error) {
+    console.error('Tutorial Paynow poll error:', error);
+    res.status(500).json({ paid: false, error: 'Failed to verify Paynow status.' });
   }
 });

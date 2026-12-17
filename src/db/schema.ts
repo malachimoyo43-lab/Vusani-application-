@@ -8,6 +8,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -28,6 +29,7 @@ export const users = pgTable('users', {
   subscriptionTier: text('subscription_tier').notNull().default('free'), // free | professional | business
   aiQueriesUsed: integer('ai_queries_used').notNull().default(0),
   virtualBalance: real('virtual_balance').notNull().default(10000),
+  realBalanceUsd: real('real_balance_usd').notNull().default(0),
   dashboardLayout: jsonb('dashboard_layout').$type<string[]>().default([
     'overview',
     'cashflow',
@@ -463,6 +465,134 @@ export const platformSettings = pgTable('platform_settings', {
   key: text('key').notNull().unique(),
   value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const videos = pgTable('videos', {
+  id: serial('id').primaryKey(),
+  sellerUserId: integer('seller_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  creatorName: text('creator_name').notNull(),
+  creatorCity: text('creator_city').notNull().default('Harare'),
+  title: text('title').notNull(),
+  category: text('category').notNull().default('Business Tips'),
+  description: text('description').default(''),
+  videoUrl: text('video_url').notNull(),
+  priceUsd: real('price_usd').notNull().default(0),
+  forSale: boolean('for_sale').notNull().default(false),
+  agreedToSell: boolean('agreed_to_sell').notNull().default(false),
+  status: text('status').notNull().default('listed'), // listed | free | hidden
+  views: integer('views').notNull().default(0),
+  sales: integer('sales').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const videoSales = pgTable('video_sales', {
+  id: serial('id').primaryKey(),
+  videoId: integer('video_id')
+    .references(() => videos.id, { onDelete: 'cascade' })
+    .notNull(),
+  buyerUserId: integer('buyer_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  sellerUserId: integer('seller_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  reference: text('reference').notNull().unique(),
+  method: text('method').notNull().default('paynow'), // paynow | ecocash | onemoney | innbucks
+  phone: text('phone').default(''),
+  amountUsd: real('amount_usd').notNull(),
+  sellerEarningsUsd: real('seller_earnings_usd').notNull(),
+  orphanShareUsd: real('orphan_share_usd').notNull(),
+  pollUrl: text('poll_url').default(''),
+  status: text('status').notNull().default('pending'), // pending | paid | failed
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const videoLikes = pgTable(
+  'video_likes',
+  {
+    id: serial('id').primaryKey(),
+    videoId: integer('video_id')
+      .references(() => videos.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('video_likes_video_user_idx').on(table.videoId, table.userId)]
+);
+
+export const videoComments = pgTable('video_comments', {
+  id: serial('id').primaryKey(),
+  videoId: integer('video_id')
+    .references(() => videos.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  authorName: text('author_name').notNull(),
+  text: text('text').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const withdrawals = pgTable('withdrawals', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  amountUsd: real('amount_usd').notNull(),
+  phone: text('phone').notNull(),
+  method: text('method').notNull().default('EcoCash'), // EcoCash | OneMoney | InnBucks
+  status: text('status').notNull().default('pending'), // pending | approved | paid | rejected
+  reference: text('reference').notNull().unique(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export interface TutorialModule {
+  title: string;
+  lesson: string;
+  checklist: string[];
+}
+
+export const tutorials = pgTable('tutorials', {
+  id: serial('id').primaryKey(),
+  sellerUserId: integer('seller_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  instructor: text('instructor').notNull().default('Vusani Coach'),
+  type: text('type').notNull().default('free'), // free | paid
+  priceUsd: real('price_usd').notNull().default(0),
+  duration: text('duration').notNull().default('10 min'),
+  level: text('level').notNull().default('Beginner'),
+  summary: text('summary').notNull().default(''),
+  modules: jsonb('modules').$type<TutorialModule[]>().notNull().default([]),
+  sales: integer('sales').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const tutorialSales = pgTable('tutorial_sales', {
+  id: serial('id').primaryKey(),
+  tutorialId: integer('tutorial_id')
+    .references(() => tutorials.id, { onDelete: 'cascade' })
+    .notNull(),
+  buyerUserId: integer('buyer_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  sellerUserId: integer('seller_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  reference: text('reference').notNull().unique(),
+  method: text('method').notNull().default('paynow'),
+  phone: text('phone').default(''),
+  amountUsd: real('amount_usd').notNull(),
+  sellerEarningsUsd: real('seller_earnings_usd').notNull(),
+  orphanShareUsd: real('orphan_share_usd').notNull(),
+  pollUrl: text('poll_url').default(''),
+  status: text('status').notNull().default('pending'), // pending | paid | failed
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 // Relations

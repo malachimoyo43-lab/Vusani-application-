@@ -1,5 +1,8 @@
-import { getAuthToken, setOfflineMode } from './api.ts';
-import { generateOfflineAiReply } from '../lib/offlineStore.ts';
+import { API_BASE, buildAuthHeaders, setOfflineMode } from './api.ts';
+import { appendAiHistory, buildPersonalizedPrompt, learnFactsFromMessage } from './assistantMemory.ts';
+import { generateBrainReply } from './offlineBrain.ts';
+import { getTalkMode, TalkMode } from './talkMode.ts';
+import { getSettings } from './settings.ts';
 
 export interface StreamChatOptions {
   conversationId?: number | null;
@@ -9,6 +12,10 @@ export interface StreamChatOptions {
   businessName?: string;
   industry?: string;
   location?: string;
+  talkMode?: TalkMode;
+  shortMode?: boolean;
+  friendChatMode?: boolean;
+  alwaysOffline?: boolean;
   attachmentBase64?: string;
   attachmentMimeType?: string;
   attachmentName?: string;
@@ -20,10 +27,18 @@ async function streamOfflineFallback(options: StreamChatOptions) {
   setOfflineMode(true);
   const convId = options.conversationId || -Date.now();
   options.onMeta?.(convId);
-  const fullText = generateOfflineAiReply(options.message, options.mode, {
+
+  const fullText = generateBrainReply(options.message, options.mode, {
     businessName: options.businessName,
     industry: options.industry,
     location: options.location,
+    talkMode: options.talkMode || getTalkMode(),
+  });
+
+  appendAiHistory({
+    role: 'assistant',
+    content: fullText,
+    mode: options.mode,
   });
 
   const words = fullText.split(/(\s+)/);
@@ -57,35 +72,116 @@ export async function streamAiChat(options: StreamChatOptions): Promise<{
     createdAt: string;
   };
 }> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  learnFactsFromMessage(options.message);
+  appendAiHistory({
+    role: 'user',
+    content: options.message,
+    mode: options.mode,
+  });
+
+  const forceOffline =
+    options.alwaysOffline ||
+    getSettings().aiSourcePreference === 'offline' ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false);
+
+  if (forceOffline) {
     return streamOfflineFallback(options);
   }
 
-  const headers = new Headers({
-    'Content-Type': 'application/json',
+  const customSystemPrompt = buildPersonalizedPrompt({
+    talkMode: options.talkMode,
+    shortMode: options.shortMode,
+    friendChatMode: options.friendChatMode,
   });
-  const token = getAuthToken();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+
+  if (!buildAuthHeaders().has('Authorization')) {
+    try {
+      const { ensureSession } = await import('./supabase.ts');
+      await ensureSession();
+    } catch {
+      // Fall back cleanly if offline
+    }
   }
 
-  let res: Response;
-  try {
-    res = await fetch('/api/ai/chat/stream', {
+  const sendStreamRequest = () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    return fetch(`${API_BASE}/api/ai/chat/stream`, {
       method: 'POST',
-      headers,
       credentials: 'include',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      signal: controller.signal,
       body: JSON.stringify({
         conversationId: options.conversationId,
         message: options.message,
         mode: options.mode,
         businessId: options.businessId,
+        customSystemPrompt,
         attachmentBase64: options.attachmentBase64,
         attachmentMimeType: options.attachmentMimeType,
         attachmentName: options.attachmentName,
       }),
-    });
+    }).finally(() => clearTimeout(timeout));
+  };
+
+  let res: Response;
+  try {
+    res = await sendStreamRequest();
+    if (res.status === 401) {
+      const { refreshAuthSession } = await import('./supabase.ts');
+      const freshToken = await refreshAuthSession();
+      if (freshToken) {
+        res = await sendStreamRequest();
+      }
+    }
   } catch {
+    return streamOfflineFallback(options);
+  }
+
+  // For Guest Founders or unauthenticated sessions (401), try stateless /api/chat with credentials + Bearer
+  if (res.status === 401) {
+    const guestController = new AbortController();
+    const guestTimeout = setTimeout(() => guestController.abort(), 10000);
+    try {
+      const guestRes = await fetch(`${API_BASE}/api/chat`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        signal: guestController.signal,
+        body: JSON.stringify({
+          message: options.message,
+          mode: options.mode,
+          customSystemPrompt,
+          attachmentBase64: options.attachmentBase64,
+          attachmentMimeType: options.attachmentMimeType,
+        }),
+      });
+      clearTimeout(guestTimeout);
+      if (guestRes.ok) {
+        const data = await guestRes.json();
+        const replyText = String(data?.reply?.content || data?.reply || '');
+        if (replyText) {
+          setOfflineMode(false);
+          const convId = options.conversationId || -Date.now();
+          options.onMeta?.(convId);
+          options.onChunk(replyText, replyText);
+          appendAiHistory({ role: 'assistant', content: replyText, mode: options.mode });
+          return {
+            conversationId: convId,
+            isOffline: false,
+            reply: {
+              id: Date.now(),
+              role: 'assistant',
+              content: replyText,
+              createdAt: new Date().toISOString(),
+            },
+          };
+        }
+      }
+    } catch {
+      clearTimeout(guestTimeout);
+      // fall through to offline brain
+    }
     return streamOfflineFallback(options);
   }
 
@@ -143,6 +239,15 @@ export async function streamAiChat(options: StreamChatOptions): Promise<{
         throw new Error(payload.error || 'AI stream interrupted.');
       }
     }
+  }
+
+  const replyText = finalReply?.content || accumulated;
+  if (replyText) {
+    appendAiHistory({
+      role: 'assistant',
+      content: replyText,
+      mode: options.mode,
+    });
   }
 
   return {

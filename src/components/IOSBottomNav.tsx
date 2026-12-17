@@ -1,25 +1,32 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
+  BookOpen,
   Briefcase,
+  Calendar,
   Home,
   MessageSquare,
   ShoppingBag,
   TrendingUp,
   User,
+  Users,
+  Video,
+  Wallet,
+  BriefcaseBusiness,
 } from 'lucide-react';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { useResponsive } from '../hooks/useResponsive.ts';
+import { getBottomNavConfig, subscribeSettings } from '../lib/settings.ts';
 
-export type IOSTabId = 'home' | 'assistant' | 'tools' | 'market' | 'marketplace' | 'profile';
+export type IOSTabId = 'home' | 'assistant' | 'tools' | 'market' | 'marketplace' | 'profile' | 'reels' | 'tutorials' | 'wallet' | 'jobs' | 'planner' | 'ecosystem';
 
 export interface IOSBottomNavProps {
-  activeTab?: IOSTabId;
-  onTabChange?: (tab: IOSTabId) => void;
-  badges?: Partial<Record<IOSTabId, number | boolean>>;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
+  badges?: Partial<Record<string, number | boolean>>;
 }
 
-const TABS: Array<{
+const ALL_TABS: Array<{
   id: IOSTabId;
   path: string;
   label: string;
@@ -27,9 +34,15 @@ const TABS: Array<{
 }> = [
   { id: 'home', path: '/', label: 'Home', icon: Home },
   { id: 'assistant', path: '/ai', label: 'AI', icon: MessageSquare },
-  { id: 'tools', path: '/studios', label: 'Studios', icon: Briefcase },
-  { id: 'market', path: '/markets', label: 'Markets', icon: TrendingUp },
   { id: 'marketplace', path: '/market', label: 'Market', icon: ShoppingBag },
+  { id: 'reels', path: '/reels', label: 'Reels', icon: Video },
+  { id: 'tutorials', path: '/tutorials', label: 'Tutorials', icon: BookOpen },
+  { id: 'wallet', path: '/wallet', label: 'Wallet', icon: Wallet },
+  { id: 'tools', path: '/studios', label: 'Studios', icon: Briefcase },
+  { id: 'jobs', path: '/jobs', label: 'Jobs', icon: BriefcaseBusiness },
+  { id: 'ecosystem', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'planner', path: '/planner', label: 'My Day', icon: Calendar },
+  { id: 'market', path: '/markets', label: 'Markets', icon: TrendingUp },
   { id: 'profile', path: '/profile', label: 'Profile', icon: User },
 ];
 
@@ -39,6 +52,18 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
 }) => {
   const location = useLocation();
   const { size, hasNotch } = useResponsive();
+  const [pinnedPaths, setPinnedPaths] = useState<string[]>(() => getBottomNavConfig().pinnedTabs);
+
+  useEffect(() => {
+    return subscribeSettings(() => {
+      setPinnedPaths(getBottomNavConfig().pinnedTabs);
+    });
+  }, []);
+
+  const visibleTabs = pinnedPaths
+    .map((p) => ALL_TABS.find((t) => t.path === p))
+    .filter((t): t is NonNullable<typeof t> => Boolean(t))
+    .slice(0, 6);
   const compact = size === 'smallPhone';
   const pathname = location.pathname || '/';
 
@@ -60,8 +85,11 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
           padding: compact ? '5px 4px' : '6px 8px',
         }}
       >
-        <div className="grid grid-cols-6 items-center gap-0.5">
-          {TABS.map((tab) => {
+        <div
+          className="grid items-center gap-0.5"
+          style={{ gridTemplateColumns: `repeat(${Math.max(4, visibleTabs.length)}, minmax(0, 1fr))` }}
+        >
+          {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive =
               tab.path === '/' ? pathname === '/' : pathname.startsWith(tab.path);
@@ -95,7 +123,7 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
                 </div>
 
                 <span
-                  className={`mt-0.5 truncate max-w-full font-semibold pointer-events-none ${
+                  className={`mt-0.5 truncate max-w-full font-semibold whitespace-nowrap pointer-events-none ${
                     compact ? 'text-[9px]' : 'text-[10px]'
                   } ${isActive ? 'text-[#F7F7F0]' : ''}`}
                 >
@@ -114,7 +142,6 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
         </div>
       </nav>
 
-      {/* Subtle iOS Home Bar Indicator */}
       <div className="mt-1.5 flex justify-center pointer-events-none">
         <div className="w-28 h-1 rounded-full bg-[#092A1A]/20 dark:bg-white/25" />
       </div>

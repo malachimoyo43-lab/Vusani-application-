@@ -7,6 +7,9 @@ import {
   consultancyServices,
   marketplaceListings,
   connectPosts,
+  tutorials,
+  videoComments,
+  videos,
 } from './schema.ts';
 import { eq, sql } from 'drizzle-orm';
 
@@ -381,6 +384,227 @@ export async function ensureEcosystemCatalogSeeded() {
             title: 'Youth Founders Pitch & Supplier Showcase — Next Friday',
             content: 'Open call for youth-led hardware, fashion, and food brands looking for wholesale buyers and retail shelf trials in Bulawayo CBD.',
             location: 'Bulawayo, Zimbabwe',
+          },
+        ]);
+      }
+
+      const existingVideos = await db.select().from(videos).limit(5);
+      const existingTitles = new Set(existingVideos.map((v) => v.title));
+      const starterReels = [
+        {
+          sellerUserId: showcaseUserId,
+          creatorName: 'Tawanda',
+          creatorCity: 'Harare',
+          title: 'How I started my tuckshop',
+          category: 'Business',
+          description: 'How I stocked my first shelves with $40 capital and tracked daily USD/ZiG cash.',
+          videoUrl: '',
+          priceUsd: 0,
+          forSale: false,
+          agreedToSell: false,
+          status: 'free',
+          views: 0,
+          sales: 0,
+        },
+        {
+          sellerUserId: showcaseUserId,
+          creatorName: 'Chipo',
+          creatorCity: 'Harare',
+          title: 'My dance - Harare',
+          category: 'Talent',
+          description: 'Free community talent showcase from Harare — watch free and share with friends.',
+          videoUrl: '',
+          priceUsd: 0,
+          forSale: false,
+          agreedToSell: false,
+          status: 'free',
+          views: 0,
+          sales: 0,
+        },
+        {
+          sellerUserId: showcaseUserId,
+          creatorName: 'Vusani Coach',
+          creatorCity: 'Harare',
+          title: 'Full Forex Strategy - 1 Hour',
+          category: 'Trading',
+          description: 'Complete 1-hour price action, risk management & position sizing breakdown. 90% creator / 10% orphans.',
+          videoUrl: '',
+          priceUsd: 5,
+          forSale: true,
+          agreedToSell: true,
+          status: 'listed',
+          views: 0,
+          sales: 0,
+        },
+        {
+          sellerUserId: showcaseUserId,
+          creatorName: 'Mama Ncube',
+          creatorCity: 'Bulawayo',
+          title: 'How to bake for selling',
+          category: 'Business',
+          description: 'Exact scones & buns recipe costings, supplier checklist & daily shop orders.',
+          videoUrl: '',
+          priceUsd: 3,
+          forSale: true,
+          agreedToSell: true,
+          status: 'listed',
+          views: 0,
+          sales: 0,
+        },
+      ].filter((r) => !existingTitles.has(r.title));
+
+      if (starterReels.length > 0) {
+        const insertedReels = await db.insert(videos).values(starterReels).returning();
+        if (insertedReels[0]) {
+          await db.insert(videoComments).values({
+            videoId: insertedReels[0].id,
+            userId: showcaseUserId,
+            authorName: 'Tawanda',
+            text: 'Welcome! Drop your questions or feedback in the comments below.',
+          });
+        }
+      }
+
+      const existingTutorials = await db.select().from(tutorials).limit(1);
+      if (existingTutorials.length === 0) {
+        await db.insert(tutorials).values([
+          {
+            sellerUserId: showcaseUserId,
+            title: 'Intro: What is Business?',
+            instructor: 'Vusani Youth Desk',
+            type: 'free',
+            priceUsd: 0,
+            duration: '5 min',
+            level: 'Beginner',
+            summary: 'Understand how solving one everyday problem for customers turns small capital into steady weekly profit.',
+            modules: [
+              {
+                title: '1. Find a Real Local Problem',
+                lesson: 'Customers pay for convenience, trust, and reliable stock—start by asking 10 neighbours what they struggle to buy nearby.',
+                checklist: ['List 3 problems people complain about daily', 'Check how much they already spend to solve them'],
+              },
+              {
+                title: '2. Separate Business Money from Pocket Money',
+                lesson: 'Never mix household food money with stock replenishment cash. Pay yourself a fixed weekly allowance from profit only.',
+                checklist: ['Keep a small notebook or Vusani Ledger for every dollar in/out'],
+              },
+            ],
+            sales: 0,
+          },
+          {
+            sellerUserId: showcaseUserId,
+            title: 'How to open EcoCash Merchant',
+            instructor: 'Vusani Payments Desk',
+            type: 'free',
+            priceUsd: 0,
+            duration: '8 min',
+            level: 'Beginner',
+            summary: 'Step-by-step guide to getting your EcoCash merchant code and accepting mobile payments smoothly.',
+            modules: [
+              {
+                title: '1. Documents You Need',
+                lesson: 'Prepare your Zimbabwe National ID, proof of residence, and active registered EcoCash line or shop lease/letter.',
+                checklist: ['National ID copy', 'Proof of address or market stall confirmation'],
+              },
+              {
+                title: '2. Pricing Fees Into Your Margin',
+                lesson: 'Always price goods accounting for EcoCash transaction charges so your net profit stays intact.',
+                checklist: ['Verify every confirmation SMS before handing over stock'],
+              },
+            ],
+            sales: 0,
+          },
+          {
+            sellerUserId: showcaseUserId,
+            title: 'How to talk to customers',
+            instructor: 'Chiedza Mapfumo',
+            type: 'free',
+            priceUsd: 0,
+            duration: '10 min',
+            level: 'Beginner',
+            summary: 'Warm WhatsApp & face-to-face customer scripts that build repeat buyers without sounding pushy.',
+            modules: [
+              {
+                title: '1. Clear Greeting + Price Upfront',
+                lesson: 'Answer quickly with price, delivery zone, and exact pickup time so buyers trust you immediately.',
+                checklist: ['Reply within 10 minutes on WhatsApp', 'Send clear daylight product photos'],
+              },
+            ],
+            sales: 0,
+          },
+          {
+            sellerUserId: showcaseUserId,
+            title: 'Full Course: Start a Shop in 30 Days',
+            instructor: 'Tawanda Moyo',
+            type: 'paid',
+            priceUsd: 10,
+            duration: '2 hours',
+            level: 'Full Course',
+            summary: 'Complete 30-day blueprint: choosing location, sourcing Mbare/wholesale stock, USD/ZiG ledger templates, and daily profit targets.',
+            modules: [
+              {
+                title: 'Week 1: Location, Suppliers & Fast-Moving Stock',
+                lesson: 'Focus 70% of starting capital on daily consumables with fast turnover (bread, cooking oil, airtime, basics) rather than slow luxury items.',
+                checklist: ['Compare 3 wholesalers before bulk buying', 'Track top 10 fastest-selling items'],
+              },
+              {
+                title: 'Week 2–3: Shop Controls & Anti-Loss Rules',
+                lesson: 'Daily evening stock count, strict zero-credit rule for unverified buyers, and weekly supplier restock schedule.',
+                checklist: ['Close till count every night at 7pm', 'Lock 20% profit into growth float'],
+              },
+              {
+                title: 'Week 4: Scaling & WhatsApp Pre-Orders',
+                lesson: 'Turn walk-in neighbours into regular WhatsApp broadcast buyers for weekend specials.',
+                checklist: ['Collect customer WhatsApp numbers on receipt/delivery'],
+              },
+            ],
+            sales: 0,
+          },
+          {
+            sellerUserId: showcaseUserId,
+            title: 'Full Forex: From Zero to Trading',
+            instructor: 'Vusani Coach',
+            type: 'paid',
+            priceUsd: 15,
+            duration: '3 hours',
+            level: 'Advanced',
+            summary: 'Risk-first forex & gold fundamentals: market sessions, 1% risk rule, avoiding signal scams, and building a trading journal.',
+            modules: [
+              {
+                title: 'Module 1: Protect Capital Before Chasing Gains',
+                lesson: 'Never risk more than 1% of your account on a single trade and never pay WhatsApp "account flip" scammers.',
+                checklist: ['Practice 30 trades in Vusani Markets Simulator first', 'Set fixed stop-loss before entering'],
+              },
+              {
+                title: 'Module 2: London & New York Overlap Playbook',
+                lesson: 'Trade high-liquidity pairs (EUR/USD, XAU/USD) only during active market structure breaks with clean 1:2 risk-reward.',
+                checklist: ['Log entry reason and lesson on every trade'],
+              },
+            ],
+            sales: 0,
+          },
+          {
+            sellerUserId: showcaseUserId,
+            title: 'How to Sell on Vusani & Make Real Money',
+            instructor: 'Vusani Youth Movement',
+            type: 'paid',
+            priceUsd: 7,
+            duration: '1 hour',
+            level: 'Intermediate',
+            summary: 'How to package your skills, products, and paid video courses on Vusani Marketplace so real buyers find and pay you via Paynow.',
+            modules: [
+              {
+                title: 'Module 1: Crafting High-Trust Listings',
+                lesson: 'Use honest pricing, clear problem-solution descriptions, and preview clips that show real results before asking buyers to unlock.',
+                checklist: ['Post 1 free value clip before pitching a paid video', 'Respond cleanly to buyer comments'],
+              },
+              {
+                title: 'Module 2: Fulfilling Orders & Withdrawing Earnings',
+                lesson: 'Understand the 90% creator / 10% Vusani Orphans split, delivery verification, and withdrawing real USD earnings to EcoCash.',
+                checklist: ['Verify your EcoCash number in Wallet before requesting payout'],
+              },
+            ],
+            sales: 0,
           },
         ]);
       }

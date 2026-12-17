@@ -11,6 +11,9 @@ import {
   STORAGE_KEYS,
   writeJson,
 } from '../../lib/offlineStore.ts';
+import { recordLessonInMemory } from '../../lib/assistantMemory.ts';
+import { touchStreak } from '../../lib/streaks.ts';
+import { earnAiCredits } from '../../lib/aiCredits.ts';
 
 interface Lesson {
   id: string;
@@ -90,9 +93,12 @@ export const AcademyTool: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ courseId: activeCourse.id, lessonId }),
       });
+      recordLessonInMemory(`${activeCourse.title}: ${currentLesson?.title || lessonId}`, 'completed');
+      touchStreak(true);
+      earnAiCredits(50, `Completed lesson: ${currentLesson?.title || lessonId}`);
       await loadAcademy();
       await refreshWorkspace();
-      notify('Lesson completed (+35 XP).', 'success');
+      notify('Lesson completed (+35 XP, +50 AI Credits).', 'success');
     } catch (err: any) {
       if (isBackendUnavailableError(err)) {
         const list = getLocalAcademyData().enrollments;
@@ -119,9 +125,12 @@ export const AcademyTool: React.FC = () => {
         writeJson(STORAGE_KEYS.ACADEMY_ENROLLMENTS, updated);
         setEnrollments(updated);
         awardLocalXp(35);
+        recordLessonInMemory(`${activeCourse.title}: ${currentLesson?.title || lessonId}`, 'completed');
+        touchStreak(true);
+        earnAiCredits(50, `Completed lesson: ${currentLesson?.title || lessonId}`);
         enqueueSync('POST', '/api/academy/progress', { courseId: activeCourse.id, lessonId });
         await refreshWorkspace();
-        notify('Lesson completed locally (+35 XP).', 'success');
+        notify('Lesson completed locally (+35 XP, +50 AI Credits).', 'success');
       } else {
         notify(err.message || 'Could not update progress.', 'error');
       }
@@ -139,6 +148,11 @@ export const AcademyTool: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ courseId: activeCourse.id, quizScore: score }),
       });
+      if (score >= 50) {
+        recordLessonInMemory(`${activeCourse.title} Assessment`, 'completed');
+        touchStreak(true);
+        earnAiCredits(50, `Passed ${activeCourse.title} quiz`);
+      }
       await loadAcademy();
       await refreshWorkspace();
       notify(`Quiz scored ${score}%.`, score >= 50 ? 'success' : 'info');
@@ -174,7 +188,12 @@ export const AcademyTool: React.FC = () => {
         }
         writeJson(STORAGE_KEYS.ACADEMY_ENROLLMENTS, updated);
         setEnrollments(updated);
-        if (score >= 50) awardLocalXp(50);
+        if (score >= 50) {
+          awardLocalXp(50);
+          recordLessonInMemory(`${activeCourse.title} Assessment`, 'completed');
+          touchStreak(true);
+          earnAiCredits(50, `Passed ${activeCourse.title} quiz`);
+        }
         enqueueSync('POST', '/api/academy/progress', { courseId: activeCourse.id, quizScore: score });
         await refreshWorkspace();
         notify(`Quiz scored ${score}% — saved locally.`, score >= 50 ? 'success' : 'info');

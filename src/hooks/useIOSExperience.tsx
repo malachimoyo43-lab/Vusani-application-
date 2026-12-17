@@ -1,22 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BookOpen,
   Briefcase,
+  BriefcaseBusiness,
+  Calendar,
   Command,
   Flame,
   Lightbulb,
   MessageSquare,
   Moon,
   Pause,
+  Phone,
   Play,
   RotateCcw,
   Search,
+  Settings,
   ShoppingBag,
   Sparkles,
   Sun,
   Timer,
   TrendingUp,
   User,
+  Users,
+  Video,
   Wallet,
   X,
 } from 'lucide-react';
@@ -120,20 +127,36 @@ export const DynamicIslandPill: React.FC<DynamicIslandProps> = ({
 
       <AnimatePresence>
         {expanded && (
-          <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.96 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className="absolute top-12 left-1/2 -translate-x-1/2 w-[310px] rounded-3xl bg-[#092A1A]/95 backdrop-blur-2xl text-[#F7F7F0] border border-[#B7F36B]/25 p-4 shadow-2xl z-50"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2">
-                <Flame className="w-4 h-4 text-[#B7F36B]" />
-                <span className="text-xs font-semibold">Founder Live Activity</span>
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setExpanded(false)}
+              aria-hidden="true"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: -8, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+              className="absolute top-12 left-1/2 -translate-x-1/2 w-[300px] sm:w-[320px] rounded-3xl bg-[#092A1A]/95 backdrop-blur-2xl text-[#F7F7F0] border border-[#B7F36B]/25 p-4 shadow-2xl z-50"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#B7F36B]" />
+                  <span className="text-xs font-semibold">Focus &amp; Streak</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num text-xs text-[#B7F36B] font-bold">{xp} XP</span>
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(false)}
+                    aria-label="Close popover"
+                    className="p-1 rounded-full bg-white/10 hover:bg-white/20"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
-              <span className="font-mono-num text-xs text-[#B7F36B] font-bold">{xp} XP</span>
-            </div>
 
             {/* Focus Sprint Controls */}
             <div className="mt-3 rounded-2xl bg-white/5 border border-white/10 p-3">
@@ -209,10 +232,11 @@ export const DynamicIslandPill: React.FC<DynamicIslandProps> = ({
                 className="p-2 rounded-xl bg-white/5 hover:bg-white/10 flex flex-col items-center gap-1"
               >
                 <Command className="w-3.5 h-3.5 text-[#B7F36B]" />
-                <span>Spotlight</span>
+                <span>All Apps</span>
               </button>
             </div>
-          </motion.div>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
     </div>
@@ -251,14 +275,22 @@ export const SpotlightCommandPalette: React.FC<SpotlightProps> = ({
   }, [open, onClose]);
 
   const actions = [
-    { id: 'ai', label: 'Ask Vusani AI Assistant', hint: 'Instant streaming advisory & voice', icon: MessageSquare, run: () => onNavigate('assistant') },
-    { id: 'market', label: 'Open Live Market Desk', hint: 'Real BTC, Gold, EUR/USD & ZAR simulator', icon: TrendingUp, run: () => onNavigate('market') },
-    { id: 'plan', label: '13-Section Business Plan', hint: 'AI builder + PDF & DOCX export', icon: Briefcase, run: () => onNavigate('tools', 'planner') },
+    { id: 'call', label: 'Call Vusani (Natural Voice Partner)', hint: 'Talk out loud, log sales by voice & get advice', icon: Phone, run: () => onNavigate('call') },
+    { id: 'ai', label: 'Ask Vusani AI Partner', hint: 'Friend/Pro coaching, Decision Helper & Scam Shield', icon: MessageSquare, run: () => onNavigate('assistant') },
+    { id: 'planner', label: 'My Day (Daily Planner & Streaks)', hint: 'Schedule tasks, reminders & daily check-ins', icon: Calendar, run: () => onNavigate('planner') },
+    { id: 'reels', label: 'Reels & Video Market', hint: 'Watch free reels or buy/sell videos via Paynow', icon: Video, run: () => onNavigate('reels') },
+    { id: 'tutorials', label: 'Vusani Tutorials', hint: 'Free starter guides & paid deep business/forex courses', icon: BookOpen, run: () => onNavigate('tutorials') },
+    { id: 'wallet', label: 'Real Wallet & EcoCash Withdraw', hint: 'View real USD balance and request EcoCash payout', icon: Wallet, run: () => onNavigate('wallet') },
+    { id: 'jobs', label: 'Zim Jobs & Anti-Scam Shield', hint: 'Verified local jobs & zero-scam applications', icon: BriefcaseBusiness, run: () => onNavigate('jobs') },
+    { id: 'ecosystem', label: 'Safe Mukando & Loan Helper', hint: 'Protected savings groups, Emergency Fund & ZiG prices', icon: Users, run: () => onNavigate('ecosystem') },
+    { id: 'finance', label: 'Finance Ledger & ZIMRA PDF Invoice', hint: 'Sales, receipts & Smart USD/ZiG Calculator', icon: Wallet, run: () => onNavigate('tools', 'finance') },
+    { id: 'plan', label: '13-Section Business Plan Builder', hint: 'Zim templates (USD + ZiG) + PDF & WhatsApp share', icon: Briefcase, run: () => onNavigate('tools', 'planner') },
     { id: 'ideas', label: 'Explore Idea Lab', hint: 'Zero & low-capital venture blueprints', icon: Lightbulb, run: () => onNavigate('tools', 'ideas') },
-    { id: 'finance', label: 'Log Sale or Expense', hint: 'Actuals ledger & PDF invoices', icon: Wallet, run: () => onNavigate('tools', 'finance') },
-    { id: 'marketplace', label: 'Browse Vusani Marketplace', hint: 'SME products, consultants & B2B Connect', icon: ShoppingBag, run: () => onNavigate('marketplace', 'listings') },
-    { id: 'profile', label: 'Account & Multi-Business Switcher', hint: 'Manage ventures, XP & billing', icon: User, run: () => onNavigate('profile') },
-    { id: 'theme', label: `Switch to ${theme === 'light' ? 'Dark' : 'Light'} Appearance`, hint: 'iOS adaptive contrast theme', icon: theme === 'light' ? Moon : Sun, run: () => toggleTheme() },
+    { id: 'market', label: 'Open Live Market Desk', hint: 'Real BTC, Gold, EUR/USD & ZAR simulator', icon: TrendingUp, run: () => onNavigate('market') },
+    { id: 'marketplace', label: 'Browse Vusani Market Hub', hint: 'SME products, consultants & B2B Connect', icon: ShoppingBag, run: () => onNavigate('marketplace', 'listings') },
+    { id: 'settings', label: 'Settings, Voice & Permissions', hint: 'Choose speaker voice, AI source & home layout', icon: Settings, run: () => onNavigate('settings') },
+    { id: 'profile', label: 'Profile & Multi-Business Switcher', hint: 'Manage ventures, XP & Pro badge', icon: User, run: () => onNavigate('profile') },
+    { id: 'theme', label: `Switch to ${theme === 'light' ? 'Dark' : 'Light'} Appearance`, hint: 'Adaptive contrast theme', icon: theme === 'light' ? Moon : Sun, run: () => toggleTheme() },
   ];
 
   const filtered = actions.filter(

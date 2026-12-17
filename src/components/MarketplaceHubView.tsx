@@ -13,9 +13,11 @@ import {
   Package,
   Plus,
   ShoppingBag,
+  ShoppingCart,
   Sparkles,
   Square,
   Star,
+  Trash2,
   Upload,
   Users,
   Zap,
@@ -23,6 +25,9 @@ import {
 import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { exportTextPDF } from '../lib/export.ts';
+import { speakNaturally, stopSpeaking } from '../lib/voice.ts';
+import { openWhatsApp } from '../lib/whatsapp.ts';
+import { OFFLINE_MARKETPLACE_LISTINGS } from '../data/offlineSeedData.ts';
 import {
   STORAGE_KEYS,
   awardLocalXp,
@@ -93,6 +98,17 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'service'>('all');
   const [compareIds, setCompareIds] = useState<number[]>([]);
+  const [cart, setCart] = useState<Array<{ id: number; title: string; businessName: string; priceUsd: number; qty: number; sellerWhatsapp?: string }>>(() => {
+    try {
+      const saved = localStorage.getItem('vusani_marketplace_cart');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [cartOpen, setCartOpen] = useState(false);
+  const publishFormRef = useRef<HTMLFormElement | null>(null);
   const [newListing, setNewListing] = useState({
     businessName: activeBusiness?.name || '',
     title: '',
@@ -182,9 +198,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
     };
   }, []);
 
@@ -205,7 +219,13 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       const safeMessages = Array.isArray(conn?.messages) ? conn.messages : [];
       const safePayOrders = Array.isArray(pays?.orders) ? pays.orders : [];
 
-      const mergedListings = [...local.listings.filter((l) => l.id < 0), ...(safeListings.length ? safeListings : local.listings)];
+      const baseListings = safeListings.length ? safeListings : local.listings;
+      const seenListingIds = new Set([...local.listings.filter((l) => l.id < 0), ...baseListings].map((l) => l.id));
+      const mergedListings = [
+        ...local.listings.filter((l) => l.id < 0),
+        ...baseListings,
+        ...OFFLINE_MARKETPLACE_LISTINGS.filter((s) => !seenListingIds.has(s.id)),
+      ];
       const mergedOrders = [...local.orders.filter((o) => o.id < 0), ...safeOrders];
       const mergedRequests = [...local.consultRequests.filter((r) => r.id < 0), ...safeRequests];
       const mergedPosts = [...local.posts.filter((p) => p.id < 0), ...(safePosts.length ? safePosts : local.posts)];
@@ -745,23 +765,19 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   };
 
   const togglePodcastBriefing = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      notify('Audio playback preview unavailable on this device.', 'info');
-      return;
-    }
     if (playingPodcast) {
-      window.speechSynthesis.cancel();
+      stopSpeaking();
       setPlayingPodcast(false);
       return;
     }
     const text =
       'Welcome to Truth Behind GBV, a flagship Vusani Youth Movement podcast. Today we discuss how youth economic independence, safe workplaces, and community mentorship empower survivors and build safer businesses across Zimbabwe.';
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.96;
-    utterance.onend = () => setPlayingPodcast(false);
-    utterance.onerror = () => setPlayingPodcast(false);
     setPlayingPodcast(true);
-    window.speechSynthesis.speak(utterance);
+    speakNaturally(text, {
+      force: true,
+      expressive: false,
+      onEnd: () => setPlayingPodcast(false),
+    });
   };
 
   const handleInitiatePayment = async (e: React.FormEvent) => {
@@ -824,6 +840,51 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     return matchesType && matchesWishlist && matchesSearch;
   });
 
+  const safeCart = Array.isArray(cart) ? cart : [];
+  const cartCount = safeCart.reduce((acc, item) => acc + Number(item.qty || 1), 0);
+  const cartTotalUsd = safeCart.reduce((acc, item) => acc + Number(item.priceUsd || 0) * Number(item.qty || 1), 0);
+
+  const persistCart = (next: typeof cart) => {
+    setCart(next);
+    try {
+      localStorage.setItem('vusani_marketplace_cart', JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const addToCart = (item: any) => {
+    const existing = safeCart.find((c) => c.id === item.id);
+    const next = existing
+      ? safeCart.map((c) => (c.id === item.id ? { ...c, qty: c.qty + 1 } : c))
+      : [
+          ...safeCart,
+          {
+            id: item.id,
+            title: item.title,
+            businessName: item.businessName,
+            priceUsd: Number(item.priceUsd || 0),
+            qty: 1,
+            sellerWhatsapp: item.sellerWhatsapp,
+          },
+        ];
+    persistCart(next);
+    notify(`Added "${item.title}" to Cart (${next.reduce((s, x) => s + x.qty, 0)} items).`, 'success');
+  };
+
+  const removeFromCart = (id: number) => {
+    persistCart(safeCart.filter((c) => c.id !== id));
+  };
+
+  const checkoutCartViaWhatsApp = () => {
+    if (safeCart.length === 0) return;
+    const summary = safeCart
+      .map((c) => `• ${c.qty}x ${c.title} ($${(c.priceUsd * c.qty).toFixed(2)}) [${c.businessName}]`)
+      .join('\n');
+    const msg = `Hi Vusani Marketplace! I'd like to order:\n${summary}\n\nTotal: $${cartTotalUsd.toFixed(2)} USD\nPreferred Payment: Paynow / EcoCash / Cash on Delivery`;
+    openWhatsApp('263782216626', msg);
+  };
+
   const youthStories = safePosts.filter((p) => p?.postType === 'youth_story');
   const b2bPosts = safePosts.filter((p) => p?.postType !== 'youth_story');
 
@@ -874,6 +935,80 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
               >
                 {wishlistOnly ? 'Show All Products' : `View Wishlist (${wishlistItems.length})`}
               </button>
+            </div>
+          )}
+
+          {/* Youth Store & Cart Header */}
+          <div className="rounded-2xl border border-[#0F5F2F]/20 bg-white dark:bg-[#171C19] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold">Vusani Youth Marketplace</h2>
+              <p className="text-xs text-[#171C19]/70 dark:text-[#F7F7F0]/70">
+                Buy &amp; sell from youth businesses · Pay with Paynow · EcoCash · Cash on Delivery
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => publishFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Sell Something
+              </button>
+              <button
+                type="button"
+                onClick={() => setCartOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
+              >
+                <ShoppingCart className="w-3.5 h-3.5" />
+                Cart ({cartCount}){cartCount > 0 ? ` · $${cartTotalUsd.toFixed(2)}` : ''}
+              </button>
+            </div>
+          </div>
+
+          {cartOpen && (
+            <div className="rounded-2xl border border-[#0F5F2F] bg-white dark:bg-[#171C19] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold">Your Cart ({cartCount} items)</h3>
+                {safeCart.length > 0 && (
+                  <button type="button" onClick={() => persistCart([])} className="text-xs underline opacity-75">
+                    Clear Cart
+                  </button>
+                )}
+              </div>
+              {safeCart.length === 0 ? (
+                <p className="text-xs opacity-70">Your cart is empty. Tap Add to Cart on any product below.</p>
+              ) : (
+                <>
+                  <div className="divide-y divide-black/10 dark:divide-white/10 text-xs">
+                    {safeCart.map((c) => (
+                      <div key={c.id} className="py-2 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="font-semibold">{c.title} × {c.qty}</p>
+                          <p className="opacity-65">{c.businessName}</p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono-num font-bold">${(c.priceUsd * c.qty).toFixed(2)}</span>
+                          <button type="button" onClick={() => removeFromCart(c.id)} aria-label="Remove item" className="text-red-500">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-black/10 dark:border-white/10">
+                    <span className="text-xs font-bold font-mono-num">Total: ${cartTotalUsd.toFixed(2)} USD</span>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={checkoutCartViaWhatsApp}
+                        className="px-4 py-2 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> Checkout (Paynow / EcoCash / COD)
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -955,8 +1090,9 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                       {item.imageUrl ? (
                         <img src={item.imageUrl} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center bg-[#092A1A] text-[#B7F36B] font-display text-lg font-bold p-4 text-center">
-                          {item.businessName}
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-[#092A1A] text-[#B7F36B] p-4 text-center gap-1">
+                          {item.emoji && <span className="text-4xl">{item.emoji}</span>}
+                          <span className="font-display text-base font-bold">{item.businessName}</span>
                         </div>
                       )}
                       <button
@@ -987,17 +1123,16 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                       </span>
                     </div>
 
-                    {/* Primary Zim Buyer Actions: WhatsApp Order & Pay with EcoCash */}
+                    {/* Primary Zim Buyer Actions: Add to Cart, Pay with EcoCash & WhatsApp */}
                     <div className="grid grid-cols-2 gap-2">
-                      <a
-                        href={`https://wa.me/${waNumber}?text=${waText}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="py-2 px-2.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 text-center"
+                      <button
+                        type="button"
+                        onClick={() => addToCart(item)}
+                        className="py-2 px-2.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                       >
-                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                        WhatsApp Order
-                      </a>
+                        <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                        Add to Cart
+                      </button>
                       <button
                         type="button"
                         onClick={() => openEcoCashModal(item)}
@@ -1009,6 +1144,15 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                     </div>
 
                     <div className="flex flex-wrap gap-1.5">
+                      <a
+                        href={`https://wa.me/${waNumber}?text=${waText}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 py-1.5 rounded-lg border border-[#0F5F2F]/30 text-[#0F5F2F] dark:text-[#B7F36B] text-xs font-semibold inline-flex items-center justify-center gap-1"
+                      >
+                        <MessageCircle className="w-3 h-3 shrink-0" />
+                        WhatsApp
+                      </a>
                       <button
                         onClick={() => handleOrderListing(item.id, 'order')}
                         className="flex-1 py-1.5 rounded-lg border border-black/15 dark:border-white/15 text-xs font-semibold"
@@ -1171,7 +1315,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
 
           {/* Seller Listing Publisher & 4-Step Order Tracking */}
           <div className="grid lg:grid-cols-12 gap-6">
-            <form onSubmit={handlePublishListing} className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
+            <form ref={publishFormRef} onSubmit={handlePublishListing} className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
               <h3 className="font-display text-base font-bold flex items-center gap-2">
                 <Plus className="w-4 h-4 text-[#0F5F2F]" />
                 Seller Desk: Publish Product or Service

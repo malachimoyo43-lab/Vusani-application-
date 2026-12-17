@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Award,
   Building2,
@@ -7,6 +8,7 @@ import {
   Gift,
   MessageCircle,
   Plus,
+  Settings,
   ShieldCheck,
   Trash2,
   Trophy,
@@ -21,6 +23,7 @@ import {
   getLocalWorkspace,
   saveLocalWorkspace,
 } from '../lib/offlineStore.ts';
+import { recordVentureInMemory } from '../lib/assistantMemory.ts';
 
 export const ProfileAndAdminView: React.FC<{
   onOpenPayments: () => void;
@@ -187,6 +190,7 @@ export const ProfileAndAdminView: React.FC<{
         method: 'POST',
         body: JSON.stringify(bizForm),
       });
+      recordVentureInMemory(bizForm.name, bizForm.industry, bizForm.stage);
       setBizForm({ ...bizForm, name: '', industry: '', description: '', targetMarket: '' });
       await refreshWorkspace();
       setActiveBusinessId(res.business.id);
@@ -202,6 +206,7 @@ export const ProfileAndAdminView: React.FC<{
           ...ws,
           businesses: [localBiz, ...(ws.businesses || [])],
         });
+        recordVentureInMemory(bizForm.name, bizForm.industry, bizForm.stage);
         awardLocalXp(75);
         enqueueSync('POST', '/api/businesses', bizForm);
         setBizForm({ ...bizForm, name: '', industry: '', description: '', targetMarket: '' });
@@ -335,12 +340,21 @@ export const ProfileAndAdminView: React.FC<{
           })}
         </div>
 
-        <button
-          onClick={logout}
-          className="px-4 py-2 rounded-xl border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold"
-        >
-          Sign Out
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/settings"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F5F2F] text-white text-xs font-semibold"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            Settings &amp; Privacy
+          </Link>
+          <button
+            onClick={logout}
+            className="px-4 py-2 rounded-xl border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold"
+          >
+            Sign Out
+          </button>
+        </div>
       </div>
 
       {/* PROFILE & SUBSCRIPTION */}

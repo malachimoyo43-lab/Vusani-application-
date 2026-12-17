@@ -15,10 +15,18 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SplashScreen: {
-      launchShowDuration: 3000,
+      launchShowDuration: 2500,
       launchAutoHide: true,
       backgroundColor: '#0F5F2F',
       showSpinner: false,
+    },
+    LocalNotifications: {
+      smallIcon: 'ic_launcher',
+      iconColor: '#0F5F2F',
+      sound: 'default',
+    },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
     },
   },
 };

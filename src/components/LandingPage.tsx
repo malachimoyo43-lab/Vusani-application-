@@ -332,12 +332,23 @@ export const LandingPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="md:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-[#F7F7F0] dark:bg-[#171C19] p-7">
-              <p className="text-xs font-mono-num text-[#0F5F2F] dark:text-[#B7F36B]">05. Marketplace, Connect & Academy</p>
-              <h3 className="font-display text-xl font-bold mt-2">Trade, Network & Earn Certificates</h3>
-              <p className="mt-2 text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75 leading-relaxed">
-                Sell verified products, book SME consultants, forge B2B partnerships, and complete accredited entrepreneurship courses with XP milestones.
-              </p>
+            <div className="md:col-span-4 rounded-2xl border border-[#0F5F2F]/25 dark:border-[#B7F36B]/25 bg-[#FFF8E6] dark:bg-[#171C19] p-7 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-mono-num text-[#0F5F2F] dark:text-[#B7F36B]">05. Vusani Youth Marketplace</p>
+                <h3 className="font-display text-xl font-bold mt-2">Shop, Sell &amp; Connect Across Zim</h3>
+                <p className="mt-2 text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75 leading-relaxed">
+                  Buy and sell Vusani Youth Merch, farm produce, solar kits, and verified SME services with Paynow, EcoCash, and Cash on Delivery.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleGuestAccess}
+                disabled={authBusy}
+                className="mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B] hover:underline self-start"
+              >
+                Browse Youth Marketplace
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         </div>
@@ -531,8 +542,23 @@ export const LandingPage: React.FC = () => {
             <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-7">
               <p className="text-xs font-medium text-[#0F5F2F] dark:text-[#B7F36B]">Contact Vusani Youth Movement</p>
               <h3 className="font-display text-2xl font-bold mt-2">Partnerships, training & support</h3>
-              <p className="text-sm text-[#171C19]/70 dark:text-[#F7F7F0]/70 mt-1">
-                Harare Innovation Desk · hello@vusani.org · +263 24 270 0000
+              <p className="text-sm text-[#171C19]/70 dark:text-[#F7F7F0]/70 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>Harare Innovation Desk</span>
+                <span>·</span>
+                <a
+                  href="mailto:Vusaniyouthmovement@gmail.com"
+                  className="font-medium text-[#0F5F2F] dark:text-[#B7F36B] hover:underline"
+                >
+                  Vusaniyouthmovement@gmail.com
+                </a>
+                <span>·</span>
+                <a href="tel:+263782216626" className="hover:underline font-mono-num">
+                  +263 78 221 6626
+                </a>
+                <span>·</span>
+                <a href="tel:+263775839686" className="hover:underline font-mono-num">
+                  +263 77 583 9686
+                </a>
               </p>
 
               {contactSent ? (
@@ -596,7 +622,21 @@ export const LandingPage: React.FC = () => {
           <p className="font-medium text-[#171C19] dark:text-[#F7F7F0]">
             Vusani Business Assistant · Rise. Work. Build. · An Initiative of Vusani Youth Movement
           </p>
-          <p>© {new Date().getFullYear()} Vusani Youth Movement. Harare · Africa · Global.</p>
+          <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <a href="mailto:Vusaniyouthmovement@gmail.com" className="hover:underline">
+              Vusaniyouthmovement@gmail.com
+            </a>
+            <span>·</span>
+            <a href="tel:+263782216626" className="hover:underline font-mono-num">
+              +263 78 221 6626
+            </a>
+            <span>·</span>
+            <a href="tel:+263775839686" className="hover:underline font-mono-num">
+              +263 77 583 9686
+            </a>
+            <span>·</span>
+            <span>© {new Date().getFullYear()} Vusani Youth Movement</span>
+          </p>
         </div>
       </footer>
 

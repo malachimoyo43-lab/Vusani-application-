@@ -11,8 +11,22 @@
   }
 
   html {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     scroll-behavior: smooth;
+  }
+
+  body,
+  .ai-chat {
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: 15px;
+    line-height: 1.7;
+    letter-spacing: -0.01em;
+    color: #1A1A1A;
+  }
+
+  html.dark body,
+  html.dark .ai-chat {
+    color: #F7F7F0;
   }
 
   h1, h2, h3, .font-display {
@@ -23,6 +37,21 @@
     font-family: 'IBM Plex Mono', monospace;
     font-variant-numeric: tabular-nums;
   }
+}
+
+.ai-message {
+  font-weight: 400;
+  line-height: 1.7;
+}
+
+.ai-message strong {
+  font-weight: 700;
+}
+
+.ai-message h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin-top: 16px;
 }
 
 .tabular-nums {

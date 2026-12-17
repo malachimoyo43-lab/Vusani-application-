@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Calculator, Download, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
+import { Calculator, Camera, Download, Image as ImageIcon, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportInvoicePDF, exportTextPDF } from '../../lib/export.ts';
@@ -12,6 +12,9 @@ import {
   getSyncQueue,
   saveLocalFinanceData,
 } from '../../lib/offlineStore.ts';
+import { pickOrTakePhoto } from '../../lib/settings.ts';
+import { touchStreak } from '../../lib/streaks.ts';
+import { earnAiCredits } from '../../lib/aiCredits.ts';
 
 interface TxRecord {
   id: number;
@@ -77,6 +80,23 @@ export const FinanceTool: React.FC = () => {
     txDate: new Date().toISOString().slice(0, 10),
     receiptRef: '',
   });
+  const [receiptPhoto, setReceiptPhoto] = useState<string | null>(null);
+  const receiptFileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const handleAttachReceipt = async (source: 'camera' | 'gallery') => {
+    const res = await pickOrTakePhoto(source);
+    if (res.dataUrl) {
+      setReceiptPhoto(res.dataUrl);
+      if (!txForm.receiptRef) {
+        setTxForm((p) => ({ ...p, receiptRef: `PHOTO-${Date.now().toString().slice(-5)}` }));
+      }
+      notify('Receipt photo attached!', 'success');
+    } else if (res.error === 'use_file_input') {
+      receiptFileInputRef.current?.click();
+    } else if (res.error) {
+      notify(res.error, 'info');
+    }
+  };
 
   const [budgetForm, setBudgetForm] = useState({
     category: 'Inventory',
@@ -196,9 +216,12 @@ export const FinanceTool: React.FC = () => {
     const q = enqueueSync('POST', '/api/finance/transactions', payload);
     setOfflineQueueCount(q.length);
     awardLocalXp(40);
+    touchStreak(true);
+    earnAiCredits(5, 'Saved ledger transaction');
     setTxForm({ ...txForm, amount: '', description: '', receiptRef: '' });
+    setReceiptPhoto(null);
     refreshWorkspace();
-    notify('Saved locally (+40 XP) — will sync when online.', 'info');
+    notify('Saved locally (+40 XP, +5 AI Credits) — will sync when online.', 'info');
   };
 
   const handleAddTx = async (e: React.FormEvent) => {
@@ -219,9 +242,12 @@ export const FinanceTool: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      touchStreak(true);
+      earnAiCredits(5, 'Saved ledger transaction');
       setTxForm({ ...txForm, amount: '', description: '', receiptRef: '' });
+      setReceiptPhoto(null);
       await Promise.all([loadFinance(), refreshWorkspace()]);
-      notify('Financial record saved (+40 XP).', 'success');
+      notify('Financial record saved (+40 XP, +5 AI Credits).', 'success');
     } catch (err: any) {
       if (isBackendUnavailableError(err)) {
         saveTxLocally(payload);
@@ -576,6 +602,56 @@ export const FinanceTool: React.FC = () => {
                 className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
               />
             </div>
+            <input
+              ref={receiptFileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  setReceiptPhoto(String(reader.result || ''));
+                  if (!txForm.receiptRef) {
+                    setTxForm((p) => ({ ...p, receiptRef: `PHOTO-${Date.now().toString().slice(-5)}` }));
+                  }
+                  notify('Receipt photo attached!', 'success');
+                };
+                reader.readAsDataURL(file);
+              }}
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleAttachReceipt('camera')}
+                className="flex-1 py-2 px-2.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5"
+              >
+                <Camera className="w-3.5 h-3.5 text-[#0F5F2F]" />
+                Take Photo
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAttachReceipt('gallery')}
+                className="flex-1 py-2 px-2.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-[#0F5F2F]" />
+                Gallery
+              </button>
+            </div>
+            {receiptPhoto && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#0F5F2F]/30 bg-[#0F5F2F]/5 p-2">
+                <img src={receiptPhoto} alt="Receipt preview" className="w-10 h-10 rounded-lg object-cover" />
+                <span className="text-[11px] font-semibold text-[#0F5F2F] dark:text-[#B7F36B] flex-1">Receipt attached</span>
+                <button
+                  type="button"
+                  onClick={() => setReceiptPhoto(null)}
+                  className="text-[11px] text-red-600 font-semibold px-2"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
             <button
               type="submit"
               className="w-full py-2.5 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold inline-flex items-center justify-center gap-2"

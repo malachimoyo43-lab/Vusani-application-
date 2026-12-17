@@ -258,10 +258,19 @@ export const CreativeStudioTool: React.FC = () => {
               </div>
             </div>
 
-            <div
-              className="rounded-xl overflow-hidden border border-black/10 dark:border-white/10 max-w-md mx-auto bg-[#F7F7F0]"
-              dangerouslySetInnerHTML={{ __html: selected.svgMarkup }}
-            />
+            <div className="rounded-xl overflow-hidden border border-black/10 dark:border-white/10 max-w-md mx-auto bg-[#F7F7F0]">
+              <img
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                  selected.svgMarkup
+                    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+                    .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+                    .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
+                    .replace(/javascript:/gi, '')
+                )}`}
+                alt={selected.title || 'Generated marketing visual'}
+                className="w-full h-auto block"
+              />
+            </div>
 
             <div className="rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] p-4">
               <p className="text-xs font-semibold">Ready-to-Post Caption ({selected.platform})</p>

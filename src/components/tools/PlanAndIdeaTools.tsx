@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Download, FileText, Lightbulb, Save, Trash2, WifiOff } from 'lucide-react';
+import { ArrowRight, Download, FileText, Lightbulb, MessageCircle, Save, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportDocxDocument, exportTextPDF } from '../../lib/export.ts';
@@ -13,6 +13,9 @@ import {
   readJson,
   writeJson,
 } from '../../lib/offlineStore.ts';
+import { shareBusinessPlan } from '../../lib/whatsapp.ts';
+import { spendAiCredits } from '../../lib/aiCredits.ts';
+import { recordVentureInMemory } from '../../lib/assistantMemory.ts';
 
 interface PlanSections {
   executiveSummary: string;
@@ -210,6 +213,8 @@ export const BusinessPlanGenerator: React.FC<{
         body: JSON.stringify(payload),
       });
       setSelectedPlan(res.plan);
+      spendAiCredits(100, `Business Plan: ${form.businessName}`);
+      recordVentureInMemory(form.businessName, form.industry, 'Planned');
       await loadPlans();
       await refreshWorkspace();
       notify('13-section business plan generated and saved (+150 XP).', 'success');
@@ -220,6 +225,8 @@ export const BusinessPlanGenerator: React.FC<{
         writeJson(STORAGE_KEYS.PLANS, nextPlans);
         setPlans(nextPlans);
         setSelectedPlan(offlinePlan);
+        spendAiCredits(100, `Business Plan: ${form.businessName}`);
+        recordVentureInMemory(form.businessName, form.industry, 'Planned');
         awardLocalXp(150, {
           key: 'first_plan_offline',
           title: 'Venture Architect',
@@ -500,6 +507,18 @@ export const BusinessPlanGenerator: React.FC<{
                 >
                   <Download className="w-3.5 h-3.5" />
                   DOCX
+                </button>
+                <button
+                  onClick={() =>
+                    shareBusinessPlan(
+                      selectedPlan.businessName,
+                      `${selectedPlan.sections.executiveSummary}\n\nStartup Budget:\n${selectedPlan.sections.startupBudget}`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F5F2F] text-[#0F5F2F] dark:text-[#B7F36B] text-xs font-semibold"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  WhatsApp
                 </button>
               </div>
             </div>

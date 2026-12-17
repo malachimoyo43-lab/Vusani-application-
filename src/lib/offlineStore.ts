@@ -320,14 +320,21 @@ export function saveLocalFinanceData(data: {
 // ================= MARKETPLACE / CONNECT / ACADEMY / TRADES =================
 
 export function getLocalMarketplaceData() {
-  const listings = readJson<any[] | null>(STORAGE_KEYS.MKT_LISTINGS, null);
+  const storedListings = readJson<any[] | null>(STORAGE_KEYS.MKT_LISTINGS, null);
+  const existingListings = Array.isArray(storedListings) && storedListings.length > 0 ? storedListings : [];
+  const existingIds = new Set(existingListings.map((l) => l?.id));
+  const listings =
+    existingListings.length > 0
+      ? [...existingListings, ...OFFLINE_MARKETPLACE_LISTINGS.filter((s) => !existingIds.has(s.id))]
+      : OFFLINE_MARKETPLACE_LISTINGS;
+
   const orders = readJson<any[]>(STORAGE_KEYS.MKT_ORDERS, []);
   const consultRequests = readJson<any[]>(STORAGE_KEYS.CONSULT_REQUESTS, []);
   const posts = readJson<any[] | null>(STORAGE_KEYS.CONNECT_POSTS, null);
   const messages = readJson<any[]>(STORAGE_KEYS.CONNECT_MESSAGES, []);
   const paymentOrders = readJson<any[]>(STORAGE_KEYS.PAYMENTS, []);
   return {
-    listings: Array.isArray(listings) && listings.length > 0 ? listings : OFFLINE_MARKETPLACE_LISTINGS,
+    listings,
     orders: Array.isArray(orders) ? orders : [],
     services: OFFLINE_CONSULTANCY_SERVICES,
     consultRequests: Array.isArray(consultRequests) ? consultRequests : [],

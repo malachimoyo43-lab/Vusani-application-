@@ -44,6 +44,7 @@ import {
   writeJson,
 } from '../lib/offlineStore.ts';
 import { streamAiChat } from '../lib/streamAi.ts';
+import { FormattedAiMessage } from '../lib/formatAiMessage.tsx';
 import { exportCertificatePDF } from '../lib/export.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { LessonLevel, MARKET_LESSONS_30, MarketLessonItem } from '../data/marketLessons.ts';
@@ -1470,15 +1471,23 @@ export const MarketHubView: React.FC = () => {
           <p className="text-xs text-white/70">
             Streaming AI Market Educator — ask about order books, candlestick structure, EMA/SMA strategy, or risk sizing on {symbol}.
           </p>
-          <div className="space-y-3 max-h-72 overflow-y-auto">
+          <div className="ai-chat !text-white space-y-3 max-h-72 overflow-y-auto">
             {eduMessages.map((m, i) => (
               <div
                 key={i}
-                className={`p-3.5 rounded-xl text-sm whitespace-pre-wrap ${
-                  m.role === 'user' ? 'bg-[#0F5F2F] text-white ml-8' : 'bg-white/10 text-white/90 mr-8'
+                className={`p-3.5 rounded-xl ${
+                  m.role === 'user' ? 'bg-[#0F5F2F] text-white ml-8' : 'bg-white/10 text-white/95 mr-8'
                 }`}
               >
-                {m.content || 'Streaming market breakdown...'}
+                {m.content ? (
+                  m.role === 'assistant' ? (
+                    <FormattedAiMessage content={m.content} />
+                  ) : (
+                    <div className="ai-message whitespace-pre-wrap">{m.content}</div>
+                  )
+                ) : (
+                  <span className="ai-message opacity-75">Streaming market breakdown...</span>
+                )}
               </div>
             ))}
           </div>
