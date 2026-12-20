@@ -179,7 +179,7 @@ export const MarketHubView: React.FC = () => {
       setTopTraders(Array.isArray(lb?.traders) ? lb.traders : getLocalLeaderboard());
     } catch (err: any) {
       if (!isBackendUnavailableError(err)) {
-        notify(err.message || 'Could not load simulator.', 'error');
+        notify(err.message || 'Could not load paper trading desk.', 'error');
       }
     }
   }, [notify]);
@@ -430,7 +430,7 @@ export const MarketHubView: React.FC = () => {
         setTrades(nextTrades);
         awardLocalXp(25, {
           key: 'first_virtual_trade',
-          title: 'MARKET SIMULATOR TRADER (+25 XP)',
+          title: 'PAPER TRADER (+25 XP)',
           description: 'Executed a practice trade with a Trade Journal thesis.',
         });
         enqueueSync('POST', '/api/market-hub/simulator/trade', tradePayload);
@@ -685,7 +685,7 @@ export const MarketHubView: React.FC = () => {
         <div>
           <p className="text-xs font-medium text-[#B7F36B] flex items-center gap-2">
             <Activity className="w-3.5 h-3.5" />
-            Vusani Live Market Terminal · Educational Virtual Simulator
+            Vusani Live Market Terminal · Paper Trading Desk
           </p>
           <h1 className="font-display text-xl sm:text-2xl font-bold mt-1">
             Real Global & African Market Feeds
@@ -916,7 +916,7 @@ export const MarketHubView: React.FC = () => {
 
           <p className="mt-3 pt-2 border-t border-white/10 text-[10px] text-white/55 flex items-center gap-1">
             <Info className="w-3 h-3 text-[#B7F36B] shrink-0" />
-            Educational simulator only — zero real capital at risk.
+            Paper trading only — zero real money at risk.
           </p>
         </div>
       </div>

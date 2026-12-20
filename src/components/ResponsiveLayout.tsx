@@ -20,7 +20,7 @@ export default function ResponsiveLayout({
 
   return (
     <div
-      className={`mx-auto min-h-screen bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0] ${className}`}
+      className={`mx-auto min-h-dvh bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0] ${className}`}
       style={{
         width: containerWidth,
         paddingTop: safe.top,

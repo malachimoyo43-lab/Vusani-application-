@@ -397,7 +397,7 @@ export function getOfflineLiveMarketSnapshot(requestedSymbol = 'BTCUSD', request
       low24h: Number((q.basePrice * 0.992).toFixed(q.decimals)),
       volume24h: Math.round(4500000 + idx * 1200000),
       decimals: q.decimals,
-      source: 'Offline Market Simulator',
+      source: 'Offline Market Preview',
     };
   });
 

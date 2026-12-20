@@ -9,6 +9,45 @@ export const THEME_PREF_KEY = 'vusani_theme';
 export const HOME_LAYOUT_KEY = 'vusani_home_layout';
 export const BOTTOM_NAV_KEY = 'vusani_bottom_nav';
 export const FUN_PREFS_KEY = 'vusani_fun_prefs';
+export const PICKED_FEATURES_KEY = 'vusani_picked_features';
+export const SETUP_COMPLETED_KEY = 'vusani_initial_setup_done';
+
+export type AppFeatureId =
+  | 'ai-partner'
+  | 'call-vusani'
+  | 'marketplace'
+  | 'reels'
+  | 'tutorials'
+  | 'wallet'
+  | 'planner'
+  | 'studios'
+  | 'finance'
+  | 'jobs'
+  | 'mukando'
+  | 'markets';
+
+export interface AppFeature {
+  id: AppFeatureId;
+  title: string;
+  subtitle: string;
+  path: string;
+  subTool?: string;
+}
+
+export const APP_FEATURES: AppFeature[] = [
+  { id: 'ai-partner', title: 'AI Partner', subtitle: 'Chat & business ideas', path: '/ai' },
+  { id: 'call-vusani', title: 'Call Vusani', subtitle: 'Voice assistant', path: '/call' },
+  { id: 'marketplace', title: 'Marketplace', subtitle: 'Buy & sell products', path: '/market' },
+  { id: 'reels', title: 'Reels', subtitle: 'Watch & sell videos', path: '/reels' },
+  { id: 'tutorials', title: 'Tutorials', subtitle: 'Guides & courses', path: '/tutorials' },
+  { id: 'wallet', title: 'Wallet', subtitle: 'Earnings & payouts', path: '/wallet' },
+  { id: 'planner', title: 'My Day', subtitle: 'Tasks & reminders', path: '/planner' },
+  { id: 'studios', title: 'Business Studios', subtitle: 'Plans, docs & tools', path: '/studios' },
+  { id: 'finance', title: 'Finance Ledger', subtitle: 'Sales, costs & profit', path: '/studios', subTool: 'finance' },
+  { id: 'jobs', title: 'Jobs Board', subtitle: 'Verified listings', path: '/jobs' },
+  { id: 'mukando', title: 'Safe Mukando', subtitle: 'Group savings', path: '/ecosystem' },
+  { id: 'markets', title: 'Markets', subtitle: 'Charts & paper trading', path: '/markets' },
+];
 
 export type GreetingStyle = 'funny' | 'motivational' | 'chill';
 export type AnswerLength = 'short' | 'medium' | 'long';
@@ -41,6 +80,9 @@ export interface VusaniThemeConfig {
   accentColor: string;
   deepColor: string;
   creamColor: string;
+  darkBgColor?: string;
+  darkCardColor?: string;
+  accentHoverColor?: string;
   presetName: string;
 }
 
@@ -63,7 +105,7 @@ export interface FunPrefs {
 export const DEFAULT_SETTINGS: VusaniSettings = {
   simpleWordsOnly: true,
   answerLength: 'medium',
-  language: 'mix',
+  language: 'english',
   voiceEnabled: true,
   voiceSpeed: 1.0,
   voiceLanguage: 'en-ZA',
@@ -85,8 +127,60 @@ export const DEFAULT_THEME: VusaniThemeConfig = {
   accentColor: '#B7F36B',
   deepColor: '#092A1A',
   creamColor: '#F7F7F0',
-  presetName: 'Default Vusani (Forest Green)',
+  darkBgColor: '#0D1310',
+  darkCardColor: '#171C19',
+  accentHoverColor: '#A6E656',
+  presetName: 'Forest Green',
 };
+
+export const THEME_PRESETS: VusaniThemeConfig[] = [
+  DEFAULT_THEME,
+  {
+    primaryColor: '#0369A1',
+    accentColor: '#7DD3FC',
+    deepColor: '#082F49',
+    creamColor: '#F0F9FF',
+    darkBgColor: '#071622',
+    darkCardColor: '#0F2436',
+    accentHoverColor: '#5BC4FA',
+    presetName: 'Ocean Blue',
+  },
+  {
+    primaryColor: '#B45309',
+    accentColor: '#FCD34D',
+    deepColor: '#451A03',
+    creamColor: '#FFFBEB',
+    darkBgColor: '#1C0D04',
+    darkCardColor: '#29150A',
+    accentHoverColor: '#FBBF24',
+    presetName: 'Sunset Amber',
+  },
+  {
+    primaryColor: '#6D28D9',
+    accentColor: '#C4B5FD',
+    deepColor: '#2E1065',
+    creamColor: '#F5F3FF',
+    darkBgColor: '#140B29',
+    darkCardColor: '#1F133B',
+    accentHoverColor: '#B39CF9',
+    presetName: 'Royal Purple',
+  },
+];
+
+export function getThemeSlug(theme?: Partial<VusaniThemeConfig> | null): 'forest' | 'ocean' | 'amber' | 'purple' {
+  const name = (theme?.presetName || '').toLowerCase();
+  if (name.includes('ocean') || name.includes('blue')) return 'ocean';
+  if (name.includes('sunset') || name.includes('amber')) return 'amber';
+  if (name.includes('royal') || name.includes('purple')) return 'purple';
+  return 'forest';
+}
+
+export function normalizeThemeConfig(theme?: Partial<VusaniThemeConfig> | null): VusaniThemeConfig {
+  const slug = getThemeSlug(theme);
+  const matched =
+    THEME_PRESETS.find((p) => getThemeSlug(p) === slug) || DEFAULT_THEME;
+  return matched;
+}
 
 export const DEFAULT_HOME_LAYOUT: HomeSectionItem[] = [
   { id: 'overview', label: 'Financial Overview', visible: true },
@@ -142,15 +236,107 @@ export function saveSettings(patch: Partial<VusaniSettings>): VusaniSettings {
   return next;
 }
 
+export function applyThemeToDocument(theme: VusaniThemeConfig) {
+  if (typeof document === 'undefined') return;
+  const resolved = normalizeThemeConfig(theme);
+  const slug = getThemeSlug(resolved);
+  document.documentElement.dataset.vusaniTheme = slug;
+  const root = document.documentElement.style;
+  root.setProperty('--vusani-forest', resolved.primaryColor);
+  root.setProperty('--vusani-deep', resolved.deepColor);
+  root.setProperty('--vusani-lime', resolved.accentColor);
+  root.setProperty('--vusani-lime-hover', resolved.accentHoverColor || resolved.accentColor);
+  root.setProperty('--vusani-cream', resolved.creamColor);
+  root.setProperty('--vusani-dark-bg', resolved.darkBgColor || '#0D1310');
+  root.setProperty('--vusani-dark-card', resolved.darkCardColor || '#171C19');
+}
+
 export function getThemeConfig(): VusaniThemeConfig {
-  return { ...DEFAULT_THEME, ...readJson<Partial<VusaniThemeConfig>>(THEME_PREF_KEY, {}) };
+  const saved = readJson<Partial<VusaniThemeConfig>>(THEME_PREF_KEY, {});
+  return normalizeThemeConfig(saved);
 }
 
 export function saveThemeConfig(theme: Partial<VusaniThemeConfig>): VusaniThemeConfig {
-  const next = { ...getThemeConfig(), ...theme };
+  const next = normalizeThemeConfig({ ...getThemeConfig(), ...theme });
   writeJson(THEME_PREF_KEY, next);
+  applyThemeToDocument(next);
   notifySettingsChanged();
   return next;
+}
+
+const VALID_FEATURE_IDS = new Set<string>(APP_FEATURES.map((f) => f.id));
+
+export function hasSavedPickedFeatures(): boolean {
+  const saved = readJson<unknown>(PICKED_FEATURES_KEY, null);
+  return Array.isArray(saved) && saved.some((id) => typeof id === 'string' && VALID_FEATURE_IDS.has(id));
+}
+
+export function getPickedFeatures(): AppFeatureId[] {
+  const saved = readJson<unknown>(PICKED_FEATURES_KEY, null);
+  if (Array.isArray(saved)) {
+    return Array.from(
+      new Set(saved.filter((id): id is AppFeatureId => typeof id === 'string' && VALID_FEATURE_IDS.has(id)))
+    );
+  }
+  return [];
+}
+
+export function isFeatureEnabled(id: AppFeatureId, current?: AppFeatureId[]): boolean {
+  const list = current ?? getPickedFeatures();
+  return list.includes(id);
+}
+
+export function savePickedFeatures(ids: string[]): AppFeatureId[] {
+  const valid = Array.from(
+    new Set(ids.filter((id): id is AppFeatureId => VALID_FEATURE_IDS.has(id)))
+  );
+  if (valid.length === 0) return getPickedFeatures();
+  writeJson(PICKED_FEATURES_KEY, valid);
+  notifySettingsChanged();
+  return valid;
+}
+
+export function hasCompletedInitialSetup(): boolean {
+  const done = readJson<boolean>(SETUP_COMPLETED_KEY, false);
+  return Boolean(done) && getPickedFeatures().length >= 1;
+}
+
+export function markInitialSetupCompleted(
+  pickedIds: AppFeatureId[],
+  theme: VusaniThemeConfig,
+  darkMode: boolean
+) {
+  const valid = Array.from(
+    new Set(pickedIds.filter((id): id is AppFeatureId => VALID_FEATURE_IDS.has(id)))
+  );
+  if (valid.length === 0) return;
+  writeJson(PICKED_FEATURES_KEY, valid);
+  writeJson(THEME_PREF_KEY, theme);
+  applyThemeToDocument(theme);
+  const nextSettings = { ...getSettings(), darkMode };
+  writeJson(SETTINGS_KEY, nextSettings);
+  if (typeof document !== 'undefined') {
+    if (darkMode) document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
+  }
+  writeJson(SETUP_COMPLETED_KEY, true);
+  notifySettingsChanged();
+}
+
+export function resetPickedFeaturesOnly() {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(PICKED_FEATURES_KEY);
+    localStorage.removeItem(SETUP_COMPLETED_KEY);
+  }
+  notifySettingsChanged();
+}
+
+export function resetInitialSetup() {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(SETUP_COMPLETED_KEY);
+    localStorage.removeItem(PICKED_FEATURES_KEY);
+  }
+  notifySettingsChanged();
 }
 
 export function getHomeLayout(): HomeSectionItem[] {
@@ -199,6 +385,7 @@ export function saveFunPrefs(patch: Partial<FunPrefs>): FunPrefs {
 
 export function resetThemeOnly() {
   writeJson(THEME_PREF_KEY, DEFAULT_THEME);
+  applyThemeToDocument(DEFAULT_THEME);
   saveSettings({ darkMode: false });
 }
 
@@ -215,6 +402,7 @@ export function resetBottomNavOnly() {
 export function resetAllToDefaultVusani(defaultTalkMode: TalkMode = 'friend') {
   // Keeps all business data, memory, ledger, planner, credits, jobs, mukando, and streaks untouched!
   writeJson(THEME_PREF_KEY, DEFAULT_THEME);
+  applyThemeToDocument(DEFAULT_THEME);
   writeJson(HOME_LAYOUT_KEY, DEFAULT_HOME_LAYOUT);
   writeJson(BOTTOM_NAV_KEY, DEFAULT_BOTTOM_NAV);
   writeJson(FUN_PREFS_KEY, DEFAULT_FUN_PREFS);

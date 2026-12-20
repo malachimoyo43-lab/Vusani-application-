@@ -2050,8 +2050,8 @@ apiRouter.get('/market-hub/simulator', requireAuth, async (req: AuthRequest, res
       trades,
     });
   } catch (error) {
-    console.error('Simulator load error:', error);
-    res.status(500).json({ error: 'Failed to load virtual simulator.' });
+    console.error('Paper trading load error:', error);
+    res.status(500).json({ error: 'Failed to load paper trading desk.' });
   }
 });
 

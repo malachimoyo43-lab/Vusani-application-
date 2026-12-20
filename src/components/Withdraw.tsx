@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowUpRight, CheckCircle2, Clock, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext.tsx';
 import { apiCall, apiFetch, isBackendUnavailableError } from '../lib/api.ts';
-import { APP_CONFIG } from '../lib/config.ts';
+import { Btn, Row } from './CleanUI.tsx';
 
 interface WithdrawalRecord {
   id: number;
@@ -16,11 +17,12 @@ interface WithdrawalRecord {
 export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => void }> = ({
   onBalanceChange,
 }) => {
+  const { theme: c } = useTheme();
   const [balance, setBalance] = useState(0);
-  const [orphanFundUsd, setOrphanFundUsd] = useState(0);
   const [history, setHistory] = useState<WithdrawalRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [showForm, setShowForm] = useState(false);
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'EcoCash' | 'OneMoney' | 'InnBucks'>('EcoCash');
@@ -40,10 +42,9 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
       setBalance(nextBal);
       onBalanceChange?.(nextBal);
       setHistory(Array.isArray(data?.withdrawals) ? data.withdrawals : []);
-      setOrphanFundUsd(Number(data?.orphanFundUsd || 0));
     } catch (err: any) {
       if (!isBackendUnavailableError(err)) {
-        setErrorMsg(err?.message || 'Could not load wallet balance.');
+        setErrorMsg(err?.message || 'Could not load balance.');
       }
     } finally {
       setLoading(false);
@@ -63,17 +64,15 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
     const numericAmount = Number(amount);
 
     if (cleanPhone.length < 9) {
-      setErrorMsg('Enter your EcoCash mobile number (e.g. 0771234567).');
+      setErrorMsg('Enter your mobile number (e.g. 0771234567).');
       return;
     }
     if (!Number.isFinite(numericAmount) || numericAmount < 1) {
-      setErrorMsg('Minimum withdraw is $1.00 USD.');
+      setErrorMsg('Minimum withdraw is $1.');
       return;
     }
     if (numericAmount > balance) {
-      setErrorMsg(
-        `You only have $${balance.toFixed(2)}. You cannot withdraw more than you earned.`
-      );
+      setErrorMsg(`You only have $${balance.toFixed(2)} available.`);
       return;
     }
 
@@ -96,74 +95,68 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
         setHistory((prev) => [res.withdrawal, ...prev]);
       }
       setAmount('');
+      setShowForm(false);
       setSuccessMsg(
-        res.message ||
-          `Withdraw request for $${numericAmount.toFixed(2)} to ${cleanPhone} sent! You will receive ${method} soon.`
+        res.message || `Withdrawal of $${numericAmount.toFixed(2)} sent to ${cleanPhone}.`
       );
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Withdrawal request failed.');
+      setErrorMsg(err?.message || 'Withdrawal failed.');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const formattedBalance =
+    balance === 0 ? '$0' : `$${balance % 1 === 0 ? balance.toFixed(0) : balance.toFixed(2)}`;
+
   return (
-    <div className="grid lg:grid-cols-12 gap-6">
-      {/* Left: Real Balance + Withdraw Request Form */}
-      <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="font-display text-lg font-bold flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-[#0F5F2F] dark:text-[#B7F36B]" />
-            Withdraw Real Money
-          </h2>
-          <button
-            type="button"
-            onClick={loadWallet}
-            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/10 text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+    <div className="flex flex-col gap-6">
+      <div
+        className="text-[40px] leading-[46px] font-bold tracking-[-0.02em] tabular-nums"
+        style={{ color: c.text }}
+      >
+        {formattedBalance}
+      </div>
+
+      {successMsg && (
+        <div
+          className="flex items-start gap-2.5 text-[14px] py-3 border-b"
+          style={{ color: c.text, borderBottomColor: c.line }}
+        >
+          <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" style={{ color: c.primary }} />
+          <span>{successMsg}</span>
         </div>
+      )}
 
-        {/* Real Balance Card */}
-        <div className="rounded-2xl bg-[#092A1A] text-[#F7F7F0] p-5 text-center space-y-1">
-          <p className="text-xs text-[#B7F36B] font-semibold">Your Real Balance</p>
-          <p className="font-mono-num text-3xl sm:text-4xl font-bold tracking-tight">
-            ${balance.toFixed(2)} USD
-          </p>
-          <p className="text-xs text-white/70 font-mono-num">
-            Est. {Math.round(balance * APP_CONFIG.defaultZigRate)} ZiG · 10% Orphan Fund: $
-            {orphanFundUsd.toFixed(2)}
-          </p>
-        </div>
+      {errorMsg && !showForm && (
+        <p className="text-[14px] text-red-600 dark:text-red-400">{errorMsg}</p>
+      )}
 
-        <p className="text-xs text-[#1A1A1A]/70 dark:text-[#F7F7F0]/70 leading-relaxed">
-          Only real Paynow / EcoCash sales from your videos and paid tutorials add to this wallet.
-          When you withdraw, Vusani sends your payout directly to your mobile wallet.
-        </p>
-
-        {errorMsg && (
-          <div className="p-3.5 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-xs font-semibold text-red-700 dark:text-red-300">
-            {errorMsg}
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{successMsg}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleWithdraw} className="space-y-4">
-          <div className="grid sm:grid-cols-2 gap-3">
+      {!showForm ? (
+        <Btn
+          label="Withdraw"
+          onPress={() => {
+            setErrorMsg(null);
+            setSuccessMsg(null);
+            setShowForm(true);
+          }}
+        />
+      ) : (
+        <form
+          onSubmit={handleWithdraw}
+          className="flex flex-col gap-4 py-5 border-y"
+          style={{ borderColor: c.line }}
+        >
+          <div className="grid sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-semibold opacity-80">Payout Method</label>
+              <label className="text-[14px] block mb-1.5" style={{ color: c.grey }}>
+                Method
+              </label>
               <select
                 value={method}
-                onChange={(e) => setMethod(e.target.value as any)}
-                className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2.5 text-sm"
+                onChange={(e) => setMethod(e.target.value as 'EcoCash' | 'OneMoney' | 'InnBucks')}
+                style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
+                className="w-full h-12 rounded-[16px] border px-4 text-[16px] focus:outline-none"
               >
                 <option value="EcoCash">EcoCash</option>
                 <option value="OneMoney">OneMoney</option>
@@ -171,27 +164,33 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold opacity-80">{method} Number</label>
+              <label className="text-[14px] block mb-1.5" style={{ color: c.grey }}>
+                {method} number
+              </label>
               <input
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="e.g. 0771234567"
-                className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2.5 text-sm font-mono-num"
+                placeholder="0771234567"
+                style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
+                className="w-full h-12 rounded-[16px] border px-4 text-[16px] tabular-nums focus:outline-none"
               />
             </div>
           </div>
 
           <div>
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold opacity-80">Withdraw Amount ($ USD)</label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[14px]" style={{ color: c.grey }}>
+                Amount (USD)
+              </label>
               {balance >= 1 && (
                 <button
                   type="button"
                   onClick={() => setAmount(balance.toFixed(2))}
-                  className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B] hover:underline"
+                  style={{ color: c.primary }}
+                  className="text-[14px] font-semibold hover:underline cursor-pointer"
                 >
-                  Use Max (${balance.toFixed(2)})
+                  Use max
                 </button>
               )}
             </div>
@@ -201,71 +200,62 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               step="0.5"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              placeholder="Minimum $1.00"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2.5 text-base font-mono-num font-bold"
+              placeholder="Minimum $1"
+              style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
+              className="w-full h-12 rounded-[16px] border px-4 text-[16px] font-semibold tabular-nums focus:outline-none"
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting || balance < 1}
-            className="w-full min-h-[44px] py-3 px-5 rounded-xl bg-[#092A1A] hover:bg-[#0F5F2F] text-[#B7F36B] text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-45 transition-colors"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-            {submitting
-              ? 'Sending Request...'
-              : balance < 1
-                ? 'Need at least $1.00 earned to withdraw'
-                : `Request ${method} Withdrawal`}
-          </button>
+          {errorMsg && (
+            <p className="text-[14px] text-red-600 dark:text-red-400">{errorMsg}</p>
+          )}
+
+          {balance < 1 && (
+            <p className="text-[14px]" style={{ color: c.grey }}>
+              Minimum balance to withdraw is $1.
+            </p>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-1">
+            <Btn
+              type="submit"
+              label={submitting ? 'Sending...' : 'Confirm withdraw'}
+              disabled={submitting || balance < 1}
+            />
+            <Btn
+              variant="subtle"
+              label="Cancel"
+              onPress={() => {
+                setShowForm(false);
+                setErrorMsg(null);
+              }}
+            />
+          </div>
         </form>
-      </div>
+      )}
 
-      {/* Right: Real Withdrawal History */}
-      <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-bold">Withdrawal Requests</h2>
-          <span className="inline-flex items-center gap-1 text-xs text-[#0F5F2F] dark:text-[#B7F36B] font-semibold">
-            <ShieldCheck className="w-4 h-4" /> Verified Ledger
-          </span>
-        </div>
-
+      <div className="pt-2">
         {loading ? (
-          <div className="space-y-3">
-            {[1, 2].map((n) => (
-              <div key={n} className="h-16 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] animate-pulse" />
-            ))}
+          <div className="space-y-3 py-2">
+            <div
+              className="h-14 rounded-xl animate-pulse"
+              style={{ backgroundColor: c.card }}
+            />
           </div>
         ) : history.length === 0 ? (
-          <div className="rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] p-6 text-center space-y-1.5">
-            <p className="text-sm font-semibold">No withdrawal requests yet</p>
-            <p className="text-xs text-[#1A1A1A]/65 dark:text-[#F7F7F0]/65">
-              Sell a paid Reel or paid Tutorial to earn real USD, then cash out to EcoCash anytime
-              from $1.00.
-            </p>
-          </div>
+          <Row title="History" sub="No payments yet" />
         ) : (
-          <div className="divide-y divide-black/8 dark:divide-white/8">
+          <div>
+            <p className="text-[14px] mb-2" style={{ color: c.grey }}>
+              History
+            </p>
             {history.map((w) => (
-              <div key={w.id} className="py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold font-mono-num truncate">
-                    {w.method} · {w.phone}
-                  </p>
-                  <p className="text-[11px] text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60 font-mono-num">
-                    {w.reference} · {new Date(w.createdAt).toLocaleDateString()}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="text-sm font-bold font-mono-num">
-                    -${Number(w.amountUsd).toFixed(2)}
-                  </p>
-                  <p className="text-[11px] font-semibold inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 capitalize">
-                    <Clock className="w-3 h-3" />
-                    {w.status}
-                  </p>
-                </div>
-              </div>
+              <Row
+                key={w.id}
+                title={`${w.method} · ${w.phone}`}
+                sub={`${new Date(w.createdAt).toLocaleDateString()} · ${w.status}`}
+                right={`-$${Number(w.amountUsd).toFixed(2)}`}
+              />
             ))}
           </div>
         )}

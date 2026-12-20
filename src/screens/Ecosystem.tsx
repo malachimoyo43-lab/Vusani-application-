@@ -435,7 +435,7 @@ export const EcosystemScreen: React.FC = () => {
                 onClick={() =>
                   openWhatsApp(
                     m.phone,
-                    `Mhoro ${m.name}! My name is ${profile?.displayName || 'a founder'} from Vusani. I'd love 1 quick tip about ${m.specialty}.`
+                    `Hello ${m.name}! My name is ${profile?.displayName || 'a founder'} from Vusani. I'd love 1 quick tip about ${m.specialty}.`
                   )
                 }
                 className="w-full py-2.5 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold inline-flex items-center justify-center gap-1.5"

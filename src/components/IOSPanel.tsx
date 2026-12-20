@@ -112,10 +112,11 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
             exit={{ opacity: 0, y: 24, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 400, damping: 32 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border border-black/10 dark:border-white/15 bg-white/95 dark:bg-[#171C19]/95 p-5 sm:p-6 shadow-2xl max-h-[86vh] flex flex-col"
+            className="w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border border-black/10 dark:border-white/15 bg-white/95 dark:bg-[#171C19]/95 p-5 sm:p-6 shadow-2xl max-h-[86dvh] flex flex-col"
             style={{
               backdropFilter: 'blur(24px)',
               WebkitBackdropFilter: 'blur(24px)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 1.25rem))',
             }}
           >
             {/* Drag Handle */}

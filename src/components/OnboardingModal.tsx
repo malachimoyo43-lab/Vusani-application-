@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Sparkles } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { getUserMemory, recordVentureInMemory, saveUserMemory } from '../lib/assistantMemory.ts';
 import { getTalkMode, setTalkMode, TalkLanguage, TalkMode } from '../lib/talkMode.ts';
 import { getAiCreditsState } from '../lib/aiCredits.ts';
@@ -16,7 +16,7 @@ export const OnboardingModal: React.FC<{
   const [biggestChallenge, setBiggestChallenge] = useState(initial.biggestChallenge || '');
   const [monthlyIncomeGoal, setMonthlyIncomeGoal] = useState(initial.monthlyIncomeGoal || '$500');
   const [talkMode, setMode] = useState<TalkMode>(() => getTalkMode());
-  const [language, setLanguage] = useState<TalkLanguage>(initial.language || 'mix');
+  const [language, setLanguage] = useState<TalkLanguage>(initial.language || 'english');
 
   const credits = getAiCreditsState();
 
@@ -25,7 +25,7 @@ export const OnboardingModal: React.FC<{
     setTalkMode(talkMode);
     saveUserMemory({
       fullName: userName || initial.fullName,
-      businessName: businessName.trim() || 'My Zimbabwe Hustle',
+      businessName: businessName.trim() || 'My Business',
       businessType: whatTheySell.trim() || 'SME Trade',
       whatTheySell: whatTheySell.trim() || 'Daily goods & services',
       location: location.trim() || 'Harare',
@@ -49,27 +49,27 @@ export const OnboardingModal: React.FC<{
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4 overflow-y-auto">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-lg rounded-3xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/15 p-6 space-y-4 shadow-2xl my-auto"
+        className="w-full max-w-lg rounded-3xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/15 p-5 sm:p-6 space-y-4 shadow-2xl my-auto"
       >
         <div className="flex items-center gap-3">
           <AppIcon size={48} />
-          <div>
-            <p className="text-[11px] font-bold text-[#0F5F2F] dark:text-[#B7F36B]">
-              🎉 +{credits.balance.toLocaleString()} FREE WELCOME AI CREDITS ADDED!
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-[#0F5F2F] dark:text-[#B7F36B] truncate">
+              +{credits.balance.toLocaleString()} FREE WELCOME AI CREDITS ADDED
             </p>
-            <h2 className="font-display text-xl font-bold">
-              Mhoro {userName}! Let Vusani know you
+            <h2 className="font-display text-xl font-bold truncate">
+              Welcome, {userName}!
             </h2>
           </div>
         </div>
 
         <p className="text-xs opacity-75">
-          4 quick questions so Vusani remembers your business and gives real Zimbabwe advice made just for you.
+          4 quick questions so Vusani remembers your business and gives practical advice tailored to you.
         </p>
 
         {/* Talk Mode Choice */}
         <div>
-          <label className="text-xs font-bold block mb-1.5">How do you want Vusani to talk to you?</label>
+          <label className="text-xs font-bold block mb-1.5">How should Vusani talk to you?</label>
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -80,8 +80,8 @@ export const OnboardingModal: React.FC<{
                   : 'bg-[#F7F7F0] dark:bg-[#0D1310] border-black/10 dark:border-white/10'
               }`}
             >
-              <p className="text-xs font-bold text-[#B7F36B]">😊 FRIEND MODE (Default)</p>
-              <p className="text-[11px] opacity-80 mt-0.5">Simple, warm, like your best friend</p>
+              <p className="text-xs font-bold text-[#B7F36B]">FRIEND MODE (Default)</p>
+              <p className="text-[11px] opacity-80 mt-0.5">Simple, warm, easy to read</p>
             </button>
             <button
               type="button"
@@ -92,19 +92,19 @@ export const OnboardingModal: React.FC<{
                   : 'bg-[#F7F7F0] dark:bg-[#0D1310] border-black/10 dark:border-white/10'
               }`}
             >
-              <p className="text-xs font-bold">💼 PROFESSIONAL MODE</p>
-              <p className="text-[11px] opacity-80 mt-0.5">Formal English for banks &amp; big clients</p>
+              <p className="text-xs font-bold">PROFESSIONAL MODE</p>
+              <p className="text-[11px] opacity-80 mt-0.5">Formal English for banks &amp; clients</p>
             </button>
           </div>
         </div>
 
         <div className="space-y-3">
           <div>
-            <label className="text-xs font-semibold opacity-80">1. What is your business (or hustle name)?</label>
+            <label className="text-xs font-semibold opacity-80">1. What is your business name?</label>
             <input
               value={businessName}
               onChange={(e) => setBusinessName(e.target.value)}
-              placeholder="e.g. Tariro Tuckshop, Rudo Hair Studio, Chicken Run"
+              placeholder="e.g. Tariro Tuckshop, Rudo Hair Studio"
               className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
             />
           </div>
@@ -114,7 +114,7 @@ export const OnboardingModal: React.FC<{
             <input
               value={whatTheySell}
               onChange={(e) => setWhatTheySell(e.target.value)}
-              placeholder="e.g. Tomatoes, broilers, braids, thrift clothes, food packs"
+              placeholder="e.g. Produce, clothing, braids, food packs"
               className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
             />
           </div>
@@ -142,8 +142,8 @@ export const OnboardingModal: React.FC<{
                   onChange={(e) => setLanguage(e.target.value as TalkLanguage)}
                   className="flex-1 rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-2 py-2 text-xs"
                 >
-                  <option value="mix">Eng + Shona/Ndeb</option>
                   <option value="english">English</option>
+                  <option value="mix">Mixed</option>
                   <option value="shona">Shona Mix</option>
                   <option value="ndebele">Ndebele Mix</option>
                 </select>
@@ -152,11 +152,11 @@ export const OnboardingModal: React.FC<{
           </div>
 
           <div>
-            <label className="text-xs font-semibold opacity-80">4. What is your biggest struggle right now?</label>
+            <label className="text-xs font-semibold opacity-80">4. What is your biggest challenge right now?</label>
             <input
               value={biggestChallenge}
               onChange={(e) => setBiggestChallenge(e.target.value)}
-              placeholder="e.g. Slow sales, ZiG pricing, rent, finding trusted suppliers"
+              placeholder="e.g. Slow sales, pricing, rent, finding suppliers"
               className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
             />
           </div>
@@ -165,16 +165,16 @@ export const OnboardingModal: React.FC<{
         <div className="flex items-center gap-2 pt-2">
           <button
             type="submit"
-            className="flex-1 py-3 rounded-2xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            className="flex-1 min-h-[46px] rounded-2xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
           >
             <CheckCircle2 className="w-4 h-4" /> Save &amp; Start Building
           </button>
           <button
             type="button"
             onClick={handleSkip}
-            className="px-4 py-3 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold"
+            className="min-h-[46px] px-4 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold"
           >
-            Skip for now
+            Skip
           </button>
         </div>
       </form>

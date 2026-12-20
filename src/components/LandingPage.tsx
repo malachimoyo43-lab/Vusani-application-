@@ -130,8 +130,8 @@ export const LandingPage: React.FC = () => {
       a: 'Yes. Business plans, financial ledgers, budgets, and invoices let you operate in USD, ZiG, ZAR, GBP, or EUR while separating verified ledger records from AI projections.',
     },
     {
-      q: 'Are the Market Hub charts and Virtual Simulator connected to real money?',
-      a: 'No. Vusani Market Hub provides educational market data, TradingView Lightweight Charts, and a $10,000 fictional virtual practice simulator. It never accepts broker credentials or real-money deposits.',
+      q: 'Is Market Hub paper trading connected to real money?',
+      a: 'No. Vusani Market Hub provides educational market data, TradingView Lightweight Charts, and a $10,000 fictional paper trading practice account. It never accepts broker credentials or real-money deposits.',
     },
     {
       q: 'Which payment methods are supported for Vusani services?',
@@ -140,10 +140,10 @@ export const LandingPage: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]">
+    <div className="min-h-dvh overflow-x-clip bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]">
       {/* Top Bar Contract: 3 zones */}
       <header className="sticky top-0 z-40 border-b border-black/10 dark:border-white/10 bg-[#F7F7F0]/90 dark:bg-[#0D1310]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-3 md:gap-8">
           <a
             href="#top"
             className="inline-flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-[#092A1A] dark:text-[#B7F36B] whitespace-nowrap shrink-0"
@@ -231,7 +231,7 @@ export const LandingPage: React.FC = () => {
               <PWAInstallButton compact />
             </div>
 
-            <div className="mt-10 pt-8 border-t border-black/10 dark:border-white/10 grid grid-cols-3 gap-6">
+            <div className="mt-10 pt-8 border-t border-black/10 dark:border-white/10 grid grid-cols-3 gap-3 sm:gap-6">
               <div>
                 <p className="font-mono-num text-2xl font-semibold text-[#092A1A] dark:text-[#B7F36B]">13</p>
                 <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-1">Plan sections drafted by AI</p>
@@ -308,9 +308,9 @@ export const LandingPage: React.FC = () => {
               <div className="p-7 flex-1 flex flex-col justify-between">
                 <div>
                   <p className="text-xs font-mono-num text-[#B7F36B]">02. Vusani Market Hub</p>
-                  <h3 className="font-display text-xl font-bold mt-2">Interactive Charts & Virtual Simulator</h3>
+                  <h3 className="font-display text-xl font-bold mt-2">Interactive Charts & Paper Trading</h3>
                   <p className="mt-2 text-sm text-white/75 leading-relaxed">
-                    Study candlesticks, risk management, and price action with TradingView Lightweight Charts and $10,000 fictional virtual practice funds.
+                    Study candlesticks, risk management, and price action with TradingView Lightweight Charts and $10,000 fictional paper trading funds.
                   </p>
                 </div>
               </div>
@@ -433,7 +433,7 @@ export const LandingPage: React.FC = () => {
                 features: [
                   'Browse Vusani Marketplace & Youth Hub',
                   '500 AI Assistant & Idea Lab credits/mo',
-                  'Works Without Data offline ledger & $10k simulator',
+                  'Works Without Data offline ledger & $10k paper trading',
                   '30-Lesson Forex School & Registration Tracker',
                 ],
                 featured: false,

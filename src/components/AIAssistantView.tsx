@@ -628,7 +628,7 @@ export const AIAssistantView: React.FC = () => {
   );
 
   return (
-    <div className="relative flex h-[calc(100vh-8.5rem)] min-h-[540px] max-h-[880px] rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141916] overflow-hidden">
+    <div className="relative flex h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-7.5rem)] min-h-[460px] max-h-[960px] rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141916] overflow-hidden">
       {/* Desktop Collapsible Sidebar */}
       {sidebarOpen && (
         <aside className="hidden lg:flex w-64 shrink-0 border-r border-black/8 dark:border-white/8 flex-col">
@@ -1045,7 +1045,7 @@ export const AIAssistantView: React.FC = () => {
                     </div>
                     <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-balance">
                       {talkMode === 'friend'
-                        ? `Mhoro ${firstName}, how can I help today?`
+                        ? `Hello ${firstName}, how can I help today?`
                         : `How can I assist ${bizDisplay} today?`}
                     </h1>
                     <p className="text-xs text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60">

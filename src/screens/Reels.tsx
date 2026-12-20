@@ -1,13 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Download,
   ExternalLink,
   Heart,
-  Lock,
-  Play,
   RefreshCw,
-  ShoppingBag,
   Upload,
   Video,
   X,
@@ -15,7 +11,8 @@ import {
 import { useAuth } from '../context/AuthContext.tsx';
 import { API_BASE, apiCall, apiFetch, buildAuthHeaders, isBackendUnavailableError } from '../lib/api.ts';
 import { ensureSession } from '../lib/supabase.ts';
-import { LikesComments, ReelComment } from '../components/LikesComments.tsx';
+import { ReelComment } from '../components/LikesComments.tsx';
+import { ReelItem } from '../components/ReelItem.tsx';
 import { Withdraw } from '../components/Withdraw.tsx';
 
 interface VideoItem {
@@ -344,7 +341,7 @@ export const ReelsScreen: React.FC = () => {
       {subTab === 'market' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs">
+            <div className="inline-flex max-w-full overflow-x-auto no-scrollbar items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs">
               {[
                 { id: 'all', label: `All (${videos.length})` },
                 { id: 'free', label: `FREE Reels (${videos.filter((v) => !v.forSale).length})` },
@@ -396,163 +393,28 @@ export const ReelsScreen: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="grid md:grid-cols-2 gap-5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredVideos.map((v) => {
                 const isOwned = purchasedVideoIds.includes(v.id) || v.sellerUserId === profile?.id;
-                const sellerCut = Number((v.priceUsd * 0.9).toFixed(2));
-                const orphanCut = Number((v.priceUsd - sellerCut).toFixed(2));
-
                 return (
-                  <article
+                  <ReelItem
                     key={v.id}
-                    className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-3">
-                      {v.forSale && !isOwned ? (
-                        <div className="w-full aspect-video rounded-xl bg-[#092A1A] text-[#F7F7F0] p-5 flex flex-col justify-between">
-                          <div className="flex items-center justify-between text-xs text-[#B7F36B]">
-                            <span>{v.category}</span>
-                            <span className="font-mono-num font-bold">${v.priceUsd.toFixed(2)} USD</span>
-                          </div>
-                          <div className="flex flex-col items-center text-center gap-2">
-                            <div className="w-11 h-11 rounded-full bg-white/10 flex items-center justify-center">
-                              <Lock className="w-5 h-5 text-[#B7F36B]" />
-                            </div>
-                            <p className="text-xs font-semibold text-white/90">
-                              Paid Reel · Unlock with Paynow / EcoCash to watch
-                            </p>
-                          </div>
-                          <p className="text-[11px] text-white/60">
-                            90% to {v.creatorName} · 10% Vusani Orphans
-                          </p>
-                        </div>
-                      ) : v.videoUrl ? (
-                        <video
-                          src={v.videoUrl}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          onPlay={() => handleTrackView(v.id)}
-                          className="w-full aspect-video rounded-xl bg-black object-cover"
-                        />
-                      ) : (
-                        <div className="w-full aspect-video rounded-xl bg-[#092A1A] text-[#F7F7F0] p-5 flex flex-col justify-between">
-                          <div className="flex items-center justify-between text-xs text-[#B7F36B]">
-                            <span>{v.category}</span>
-                            <span>{v.forSale ? `$${v.priceUsd.toFixed(2)} USD` : 'Free Reel'}</span>
-                          </div>
-                          {previewVideoId === v.id ? (
-                            <p className="text-xs text-white/90 leading-relaxed">
-                              {v.description || 'Sample reel — watching is free and earns $0.'}
-                            </p>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPreviewVideoId(v.id);
-                                handleTrackView(v.id);
-                              }}
-                              className="self-center min-h-[40px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold"
-                            >
-                              <Play className="w-3.5 h-3.5" />
-                              Watch Free ($0 earned)
-                            </button>
-                          )}
-                          <p className="text-[11px] text-white/60">
-                            Watch free · No watch rewards
-                          </p>
-                        </div>
-                      )}
-
-                      <div>
-                        <div className="flex items-start justify-between gap-3">
-                          <h2 className="font-display text-base font-bold leading-snug">{v.title}</h2>
-                          {v.forSale ? (
-                            <span className="font-mono-num text-base font-bold text-[#0F5F2F] dark:text-[#B7F36B] shrink-0">
-                              ${v.priceUsd.toFixed(2)}
-                            </span>
-                          ) : (
-                            <span className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B] shrink-0">
-                              Free
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-xs text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60 mt-1">
-                          {v.creatorName} · {v.creatorCity} · {v.category} ·{' '}
-                          <span className="font-mono-num">{v.views} views</span>
-                          {v.forSale && (
-                            <>
-                              {' · '}
-                              <span className="font-mono-num">{v.sales} sold</span>
-                            </>
-                          )}
-                        </p>
-
-                        {v.description && (
-                          <p className="text-xs text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 mt-2 leading-relaxed">
-                            {v.description}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="pt-3 border-t border-black/8 dark:border-white/8 space-y-2">
-                        {v.forSale ? (
-                          isOwned ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">
-                                <CheckCircle2 className="w-4 h-4" />
-                                {v.sellerUserId === profile?.id ? 'Your Listed Reel' : 'Unlocked & Owned'}
-                              </span>
-                              {v.videoUrl && (
-                                <a
-                                  href={v.videoUrl}
-                                  download
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  Download
-                                </a>
-                              )}
-                            </div>
-                          ) : (
-                            <>
-                              <p className="text-[11px] text-[#1A1A1A]/65 dark:text-[#F7F7F0]/65 font-mono-num">
-                                Seller gets ${sellerCut.toFixed(2)} (90%) · Orphans get ${orphanCut.toFixed(2)} (10%)
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCheckoutVideo(v);
-                                  setPayError(null);
-                                  setPendingPay(null);
-                                }}
-                                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#C5A880] hover:bg-[#b5976d] text-[#092A1A] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
-                              >
-                                <ShoppingBag className="w-3.5 h-3.5" />
-                                Unlock for ${v.priceUsd.toFixed(2)} — Paynow / EcoCash
-                              </button>
-                            </>
-                          )
-                        ) : (
-                          <p className="text-[11px] text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60">
-                            Free Reel · Watching earns $0.00
-                          </p>
-                        )}
-                      </div>
-
-                      <LikesComments
-                        videoId={v.id}
-                        videoTitle={v.title}
-                        initialLikes={Number(v.likesCount || 0)}
-                        initialLiked={Boolean(v.likedByMe)}
-                        initialComments={Array.isArray(v.comments) ? v.comments : []}
-                        onRequireLoginNotify={(msg) => notify(msg, 'error')}
-                      />
-                    </div>
-                  </article>
+                    reel={v}
+                    isOwned={isOwned}
+                    isMine={v.sellerUserId === profile?.id}
+                    previewOpen={previewVideoId === v.id}
+                    onUnlock={() => {
+                      setCheckoutVideo(v);
+                      setPayError(null);
+                      setPendingPay(null);
+                    }}
+                    onPlayPreview={() => {
+                      setPreviewVideoId((prev) => (prev === v.id ? null : v.id));
+                      handleTrackView(v.id);
+                    }}
+                    onTrackView={() => handleTrackView(v.id)}
+                    onRequireLoginNotify={(msg) => notify(msg, 'error')}
+                  />
                 );
               })}
             </div>
@@ -777,14 +639,14 @@ export const ReelsScreen: React.FC = () => {
               ) : (
                 <div className="divide-y divide-black/8 dark:divide-white/8 text-xs">
                   {mySales.map((s) => (
-                    <div key={s.id} className="py-3 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="font-mono-num font-bold">{s.reference}</p>
+                    <div key={s.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono-num font-bold break-all">{s.reference}</p>
                         <p className="opacity-65">
                           {s.method.toUpperCase()} · {new Date(s.createdAt).toLocaleDateString()}
                         </p>
                       </div>
-                      <div className="text-right font-mono-num">
+                      <div className="text-right font-mono-num shrink-0">
                         <p className="font-bold text-[#0F5F2F] dark:text-[#B7F36B]">
                           +${Number(s.sellerEarningsUsd).toFixed(2)} (90%)
                         </p>
@@ -810,7 +672,7 @@ export const ReelsScreen: React.FC = () => {
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 p-6 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 p-5 sm:p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

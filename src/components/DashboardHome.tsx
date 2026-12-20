@@ -15,14 +15,13 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Share2,
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   TrendingUp,
-  Users,
-  Video,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -45,7 +44,34 @@ import { getStreakState } from '../lib/streaks.ts';
 import { getAiCreditsState, subscribeAiCredits } from '../lib/aiCredits.ts';
 import { getPlannerItems, togglePlannerItemDone } from '../lib/planner.ts';
 import { getDataUsageStats, saveDataUsageStats } from '../lib/videoQuality.ts';
-import { getHomeLayout, subscribeSettings } from '../lib/settings.ts';
+import { APP_FEATURES, AppFeatureId, getHomeLayout, getPickedFeatures, subscribeSettings } from '../lib/settings.ts';
+import { FeatureIcon } from './featureIcons.tsx';
+import { AppIcon } from './AppIcon.tsx';
+import CleanHomeLayout, {
+  AvatarLayout,
+  cleanText,
+  LogoLayout,
+} from './CleanHomeLayout.tsx';
+import { Card3DLayout, GridLayout } from './GraphicsLayout.tsx';
+import { BANNER_3D_HERO, FEATURE_3D_IMAGES } from './feature3DAssets.ts';
+import { ChipLayout, PillButtonLayout, SearchLayout } from './TemplateLayout.tsx';
+
+type FeatureFilterChip = 'all' | 'business' | 'community' | 'earn';
+
+const FEATURE_CATEGORY: Record<AppFeatureId, Exclude<FeatureFilterChip, 'all'>> = {
+  'ai-partner': 'business',
+  'call-vusani': 'business',
+  marketplace: 'earn',
+  reels: 'community',
+  tutorials: 'business',
+  wallet: 'earn',
+  planner: 'business',
+  studios: 'business',
+  finance: 'business',
+  jobs: 'earn',
+  mukando: 'community',
+  markets: 'earn',
+};
 
 interface DashboardSummary {
   metrics: {
@@ -187,6 +213,9 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   const [dataStats, setDataStats] = useState(() => getDataUsageStats());
   const [plannerItems, setPlannerItems] = useState(() => getPlannerItems());
   const [homeLayout, setHomeLayout] = useState(() => getHomeLayout());
+  const [pickedFeatures, setPickedFeatures] = useState(() => getPickedFeatures());
+  const [featureQuery, setFeatureQuery] = useState('');
+  const [featureChip, setFeatureChip] = useState<FeatureFilterChip>('all');
   const [marketPreview] = useState(() => {
     const all = getLocalMarketplaceData().listings || [];
     const prioritized = [...all].sort((a, b) => (b.emoji ? 1 : 0) - (a.emoji ? 1 : 0));
@@ -195,7 +224,10 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
 
   useEffect(() => {
     const u1 = subscribeAiCredits(() => setCredits(getAiCreditsState()));
-    const u2 = subscribeSettings(() => setHomeLayout(getHomeLayout()));
+    const u2 = subscribeSettings(() => {
+      setHomeLayout(getHomeLayout());
+      setPickedFeatures(getPickedFeatures());
+    });
     return () => {
       u1();
       u2();
@@ -206,7 +238,15 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
     ? profile.dashboardLayout
     : ALL_WIDGETS.map((w) => w.id);
 
+  const hasFeature = (id: string) => pickedFeatures.includes(id as any);
+
   const isSectionVisible = (id: string) => {
+    if ((id === 'overview' || id === 'cashflow' || id === 'transactions') && !hasFeature('finance')) {
+      return false;
+    }
+    if (id === 'todays_plan' && !hasFeature('planner')) return false;
+    if (id === 'ai_insights' && !hasFeature('ai-partner')) return false;
+    if (id === 'quick_tools' && !hasFeature('studios')) return false;
     const cfg = homeLayout.find((h) => h.id === id);
     if (cfg) return cfg.visible && visibleWidgets.includes(id);
     return visibleWidgets.includes(id);
@@ -376,23 +416,188 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
           ? 'Margins look healthy! Generate a 13-section Business Plan using a Zim template to lock in growth.'
           : 'Strong cashflow discipline and planning! Keep logging sales and tracking orders.';
 
+  const primaryFeature = APP_FEATURES.find((f) => pickedFeatures.includes(f.id));
+  const scrollToFeatures = () => {
+    const el = document.getElementById('vusani-picked-features');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Top Quick Controls Strip (Talk Mode + Data Saver + Streak + Credits + Settings Gear) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-8">
+      {/* CLEAN HOME LAYOUT — Exact minimalist editorial hero with floating 3D graphic */}
+      <CleanHomeLayout
+        logo={
+          <LogoLayout>
+            <AppIcon size={32} />
+          </LogoLayout>
+        }
+        avatar={
+          <AvatarLayout label="Open profile" onPress={() => navigate('/profile')}>
+            <span className={cleanText.avatar}>
+              {(founderName || 'V').slice(0, 1).toUpperCase()}
+            </span>
+          </AvatarLayout>
+        }
+        graphic={
+          <>
+            <img
+              src={
+                primaryFeature
+                  ? FEATURE_3D_IMAGES[primaryFeature.id]
+                  : FEATURE_3D_IMAGES['ai-partner']
+              }
+              alt="Floating 3D Vusani artwork"
+              className="w-full h-full object-contain select-none mix-blend-multiply dark:hidden"
+            />
+            <img
+              src={BANNER_3D_HERO}
+              alt="Floating 3D Vusani growth artwork"
+              className="hidden dark:block w-full h-full object-contain rounded-2xl select-none mix-blend-lighten"
+            />
+          </>
+        }
+        small={
+          <p className={cleanText.small}>
+            {new Date().getHours() < 12
+              ? 'Good morning,'
+              : new Date().getHours() < 18
+                ? 'Good afternoon,'
+                : 'Good evening,'}
+          </p>
+        }
+        title={
+          <h1 className={cleanText.title}>
+            How
+            <br />
+            was your
+            <br />
+            day?
+          </h1>
+        }
+        button={
+          <span className={cleanText.button}>
+            {primaryFeature ? `Open ${primaryFeature.title}  →` : 'Explore Tools  →'}
+          </span>
+        }
+        onButtonPress={() => {
+          triggerHaptic('light');
+          if (primaryFeature) {
+            if (primaryFeature.subTool) onNavigate('tools', primaryFeature.subTool);
+            else navigate(primaryFeature.path);
+          } else {
+            scrollToFeatures();
+          }
+        }}
+        secondaryAction={
+          <button
+            type="button"
+            onClick={scrollToFeatures}
+            className="px-5 py-3.5 sm:py-[18px] rounded-full border border-black/10 dark:border-white/15 text-sm font-semibold text-[#111111] dark:text-[#F7F7F0] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          >
+            All {pickedFeatures.length} Tools
+          </button>
+        }
+      />
+
+      {/* FLOATING 3D FEATURE CARDS (picked features only) */}
+      <section id="vusani-picked-features" className="space-y-4 scroll-mt-20">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'business', label: 'Business' },
+                { id: 'earn', label: 'Earn' },
+                { id: 'community', label: 'Community' },
+              ] as const
+            ).map((chip) => (
+              <ChipLayout
+                key={chip.id}
+                active={featureChip === chip.id}
+                onClick={() => setFeatureChip(chip.id)}
+              >
+                {chip.label}
+              </ChipLayout>
+            ))}
+          </div>
+          <PillButtonLayout dark={false} onClick={() => navigate('/settings')}>
+            Edit features
+          </PillButtonLayout>
+        </div>
+
+        <SearchLayout
+          left={
+            <input
+              value={featureQuery}
+              onChange={(e) => setFeatureQuery(e.target.value)}
+              placeholder="Search your chosen tools..."
+              className="w-full bg-transparent text-xs outline-none text-[#171C19] dark:text-[#F7F7F0] placeholder:text-[#171C19]/45 dark:placeholder:text-[#F7F7F0]/45"
+            />
+          }
+          right={<Search className="w-4 h-4" />}
+        />
+
+        <GridLayout>
+          {APP_FEATURES.filter((f) => pickedFeatures.includes(f.id))
+            .filter((f) => (featureChip === 'all' ? true : FEATURE_CATEGORY[f.id] === featureChip))
+            .filter((f) => {
+              const q = featureQuery.trim().toLowerCase();
+              if (!q) return true;
+              return f.title.toLowerCase().includes(q) || f.subtitle.toLowerCase().includes(q);
+            })
+            .map((feature, idx) => (
+              <Card3DLayout
+                key={feature.id}
+                delayMs={(idx % 4) * 260}
+                imageSrc={FEATURE_3D_IMAGES[feature.id]}
+                imageAlt={feature.title}
+                onClick={() => {
+                  triggerHaptic('light');
+                  if (feature.subTool) {
+                    onNavigate('tools', feature.subTool);
+                  } else {
+                    navigate(feature.path);
+                  }
+                }}
+              >
+                <p className="text-sm sm:text-base font-semibold text-[#111827] dark:text-[#F7F7F0] truncate">
+                  {feature.title}
+                </p>
+                <p className="text-[11px] sm:text-xs text-[#8A8A8A] dark:text-[#F7F7F0]/60 truncate mt-0.5">
+                  {feature.subtitle}
+                </p>
+              </Card3DLayout>
+            ))}
+        </GridLayout>
+
+        {APP_FEATURES.filter((f) => pickedFeatures.includes(f.id))
+          .filter((f) => (featureChip === 'all' ? true : FEATURE_CATEGORY[f.id] === featureChip))
+          .filter((f) => {
+            const q = featureQuery.trim().toLowerCase();
+            if (!q) return true;
+            return f.title.toLowerCase().includes(q) || f.subtitle.toLowerCase().includes(q);
+          }).length === 0 && (
+          <p className="text-xs text-center opacity-65 pt-2">
+            No matching features in this filter. Try another category or edit your tools in Settings.
+          </p>
+        )}
+      </section>
+
+      {/* Compact Controls & Founder Snapshot (kept neatly below the clean 3D Home grid) */}
+      <section className="rounded-3xl border border-[#EEEEEE] dark:border-white/10 bg-white dark:bg-[#171C19] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 p-1 text-xs">
+          <div className="inline-flex rounded-full bg-[#F7F7F0] dark:bg-[#0D1310] border border-black/10 dark:border-white/10 p-1 text-xs">
             <button
               type="button"
               onClick={() => {
                 setTalkMode('friend');
                 setTalkModeState('friend');
               }}
-              className={`px-3 py-1 rounded-xl font-bold transition-colors ${
+              className={`px-3 py-1 rounded-full font-bold transition-colors ${
                 talkMode === 'friend' ? 'bg-[#092A1A] text-[#B7F36B]' : 'opacity-70'
               }`}
             >
-              😊 Friend
+              Friend
             </button>
             <button
               type="button"
@@ -400,154 +605,62 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
                 setTalkMode('professional');
                 setTalkModeState('professional');
               }}
-              className={`px-3 py-1 rounded-xl font-bold transition-colors ${
+              className={`px-3 py-1 rounded-full font-bold transition-colors ${
                 talkMode === 'professional' ? 'bg-[#092A1A] text-[#B7F36B]' : 'opacity-70'
               }`}
             >
-              💼 Professional
+              Professional
             </button>
           </div>
 
           <button
             type="button"
             onClick={cycleDataMode}
-            className="px-3 py-1.5 rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs font-semibold"
+            className="px-3.5 py-1.5 rounded-full bg-[#F7F7F0] dark:bg-[#0D1310] border border-black/10 dark:border-white/10 text-xs font-semibold"
           >
             {dataStats.lowDataMode === 'low'
-              ? '🟢 Low Data'
+              ? 'Low Data'
               : dataStats.lowDataMode === 'normal'
-                ? '🟡 Normal Data'
-                : '🔴 High Quality'}
+                ? 'Normal Data'
+                : 'High Quality'}
           </button>
-        </div>
 
-        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => navigate('/reels')}
-            className="px-3 py-1.5 rounded-2xl bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/15 text-[#0F5F2F] dark:text-[#B7F36B] text-xs font-bold"
+            onClick={() => setCustomizing(!customizing)}
+            className="px-3.5 py-1.5 rounded-full border border-black/10 dark:border-white/10 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/5 dark:hover:bg-white/5"
           >
-            🤖 {credits.balance.toLocaleString()} Credits
-          </button>
-          <span className="px-3 py-1.5 rounded-2xl bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-bold">
-            🔥 {streak.currentStreak} Day Streak
-          </span>
-          <button
-            type="button"
-            onClick={() => navigate('/settings')}
-            aria-label="Open Settings"
-            className="w-9 h-9 rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 flex items-center justify-center hover:bg-black/5"
-          >
-            <Settings className="w-4 h-4" />
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Sections
           </button>
         </div>
-      </div>
 
-      {/* Founder Briefing Card with Personal Friend Greeting */}
-      <motion.section
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="relative overflow-hidden rounded-3xl bg-[#092A1A] text-[#F7F7F0] p-6 sm:p-8 border border-[#0F5F2F]"
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#B7F36B]/15 blur-3xl"
-        />
-        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-medium text-[#B7F36B]">
-              {profile?.role?.replace('_', ' ')} ·{' '}
-              {activeBusiness ? `${activeBusiness.name} (${activeBusiness.currency})` : `${safeBusinesses.length} ventures`}
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              {greetingText}
-            </h1>
-            <p className="text-xs sm:text-sm text-white/80 leading-relaxed">{dailyTip}</p>
-
-            <div className="pt-3 flex flex-wrap items-center gap-2.5">
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={() => navigate('/call')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                Call Vusani
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={() => onNavigate('assistant')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#B7F36B]" />
-                Ask AI Partner
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={() => onNavigate('marketplace')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white text-[#092A1A] hover:bg-[#F7F7F0] text-xs font-bold shadow-sm"
-              >
-                <ShoppingBag className="w-3.5 h-3.5 text-[#0F5F2F]" />
-                Marketplace
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={() => onNavigate('tools', 'finance')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Log Sale
-              </motion.button>
-              {onOpenQuickActions && (
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => {
-                    triggerHaptic('light');
-                    onOpenQuickActions();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-[#B7F36B]"
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  Quick Sheet
-                </motion.button>
-              )}
-              <button
-                onClick={() => setCustomizing(!customizing)}
-                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-2xl border border-white/15 text-xs text-white/80 hover:bg-white/10"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Customize
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-5 rounded-2xl bg-white/5 border border-white/10 p-4 backdrop-blur-md shrink-0">
-            <ActivityRings
-              xpPct={((profile?.xp ?? 50) % 500) / 5}
-              ledgerPct={Math.min(100, (m?.transactionCount ?? 0) * 20 + 15)}
-              streakPct={Math.min(100, (streak.currentStreak || 1) * 14)}
-            />
-            <div className="text-xs space-y-1.5">
-              <p className="font-semibold text-[#B7F36B]">Founder Rings</p>
-              <p className="text-white/85 font-mono-num">XP Level: {profile?.xp ?? 0} XP</p>
-              <p className="text-white/75 font-mono-num">Streak: {streak.currentStreak} days</p>
-              <button
-                type="button"
-                onClick={() =>
-                  shareViaIOSSheet({
-                    title: 'Vusani Founder Snapshot',
-                    text: `${founderName}: ${profile?.xp ?? 0} XP · Net Profit $${(m?.netProfit ?? 0).toFixed(2)} (${currency}) · ${streak.currentStreak}-day streak on Vusani.`,
-                    onCopied: () => notify('Founder snapshot copied.', 'success'),
-                  })
-                }
-                className="pt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#B7F36B] hover:underline"
-              >
-                <Share2 className="w-3 h-3" />
-                Share Snapshot
-              </button>
-            </div>
+        <div className="flex items-center gap-4 rounded-2xl bg-[#092A1A] text-white px-4 py-3">
+          <ActivityRings
+            xpPct={((profile?.xp ?? 50) % 500) / 5}
+            ledgerPct={Math.min(100, (m?.transactionCount ?? 0) * 20 + 15)}
+            streakPct={Math.min(100, (streak.currentStreak || 1) * 14)}
+          />
+          <div className="text-xs space-y-1">
+            <p className="font-semibold text-[#B7F36B]">Founder Rings</p>
+            <p className="text-white/85 font-mono-num">{profile?.xp ?? 0} XP · {streak.currentStreak}d streak</p>
+            <button
+              type="button"
+              onClick={() =>
+                shareViaIOSSheet({
+                  title: 'Vusani Founder Snapshot',
+                  text: `${founderName}: ${profile?.xp ?? 0} XP · Net Profit $${(m?.netProfit ?? 0).toFixed(2)} (${currency}) · ${streak.currentStreak}-day streak on Vusani.`,
+                  onCopied: () => notify('Founder snapshot copied.', 'success'),
+                })
+              }
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B7F36B] hover:underline"
+            >
+              <Share2 className="w-3 h-3" />
+              Share Snapshot
+            </button>
           </div>
         </div>
-      </motion.section>
+      </section>
 
       {/* Customize Drawer */}
       {customizing && (
@@ -574,47 +687,8 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
         </div>
       )}
 
-      {/* Quick Ecosystem Shortcuts Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/planner')}
-          className="p-4 rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]"
-        >
-          <Calendar className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-          <p className="text-xs font-bold mt-2">My Day ({todayTasks.filter((t) => !t.done).length})</p>
-          <p className="text-[11px] opacity-65">Tasks &amp; reminders</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/reels')}
-          className="p-4 rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]"
-        >
-          <Video className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-          <p className="text-xs font-bold mt-2">Video Market</p>
-          <p className="text-[11px] opacity-65">Watch free · Sell 90/10</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/jobs')}
-          className="p-4 rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]"
-        >
-          <Briefcase className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-          <p className="text-xs font-bold mt-2">Zim Jobs Board</p>
-          <p className="text-[11px] opacity-65">Zero-scam free apply</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/ecosystem')}
-          className="p-4 rounded-2xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]"
-        >
-          <Users className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-          <p className="text-xs font-bold mt-2">Safe Mukando &amp; Loans</p>
-          <p className="text-[11px] opacity-65">0.02% safety fee</p>
-        </button>
-      </div>
-
       {/* VUSANI YOUTH MARKETPLACE SPOTLIGHT */}
+      {hasFeature('marketplace') && (
       <section className="rounded-3xl border border-[#0F5F2F]/20 dark:border-[#B7F36B]/20 bg-[#FFF8E6] dark:bg-[#171C19] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -689,6 +763,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
           ))}
         </div>
       </section>
+      )}
 
       {/* TODAY'S PLAN WIDGET */}
       {isSectionVisible('todays_plan') && (
@@ -782,6 +857,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
       )}
 
       {/* Business Health Score Card */}
+      {hasFeature('finance') && (
       <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5 min-w-0">
           <div className="w-11 h-11 rounded-2xl bg-[#092A1A] text-[#B7F36B] flex items-center justify-center shrink-0">
@@ -811,6 +887,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Middle Split: Cashflow Chart + AI Recommendations */}
       <div className="grid lg:grid-cols-12 gap-6">
@@ -982,14 +1059,18 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
                   <Lightbulb className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
                   <p className="text-xs font-semibold mt-2">Idea Lab</p>
                 </motion.button>
-                <motion.button whileTap={{ scale: 0.96 }} onClick={() => onNavigate('market')} className="p-3.5 rounded-2xl border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]">
-                  <TrendingUp className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-                  <p className="text-xs font-semibold mt-2">Live Markets</p>
-                </motion.button>
-                <motion.button whileTap={{ scale: 0.96 }} onClick={() => onNavigate('marketplace', 'payments')} className="p-3.5 rounded-2xl border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]">
-                  <ArrowUpRight className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-                  <p className="text-xs font-semibold mt-2">Payments Hub</p>
-                </motion.button>
+                {hasFeature('markets') && (
+                  <motion.button whileTap={{ scale: 0.96 }} onClick={() => onNavigate('market')} className="p-3.5 rounded-2xl border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]">
+                    <TrendingUp className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
+                    <p className="text-xs font-semibold mt-2">Live Markets</p>
+                  </motion.button>
+                )}
+                {hasFeature('marketplace') && (
+                  <motion.button whileTap={{ scale: 0.96 }} onClick={() => onNavigate('marketplace', 'payments')} className="p-3.5 rounded-2xl border border-black/10 dark:border-white/10 text-left hover:border-[#0F5F2F]">
+                    <ArrowUpRight className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
+                    <p className="text-xs font-semibold mt-2">Payments Hub</p>
+                  </motion.button>
+                )}
               </div>
             </div>
           )}

@@ -138,7 +138,7 @@ export const DynamicIslandPill: React.FC<DynamicIslandProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              className="absolute top-12 left-1/2 -translate-x-1/2 w-[300px] sm:w-[320px] rounded-3xl bg-[#092A1A]/95 backdrop-blur-2xl text-[#F7F7F0] border border-[#B7F36B]/25 p-4 shadow-2xl z-50"
+              className="absolute top-12 left-1/2 -translate-x-1/2 w-[300px] sm:w-[320px] max-w-[calc(100vw-24px)] rounded-3xl bg-[#092A1A]/95 backdrop-blur-2xl text-[#F7F7F0] border border-[#B7F36B]/25 p-4 shadow-2xl z-50"
             >
               <div className="flex items-center justify-between pb-3 border-b border-white/10">
                 <div className="flex items-center gap-2">
@@ -286,7 +286,7 @@ export const SpotlightCommandPalette: React.FC<SpotlightProps> = ({
     { id: 'finance', label: 'Finance Ledger & ZIMRA PDF Invoice', hint: 'Sales, receipts & Smart USD/ZiG Calculator', icon: Wallet, run: () => onNavigate('tools', 'finance') },
     { id: 'plan', label: '13-Section Business Plan Builder', hint: 'Zim templates (USD + ZiG) + PDF & WhatsApp share', icon: Briefcase, run: () => onNavigate('tools', 'planner') },
     { id: 'ideas', label: 'Explore Idea Lab', hint: 'Zero & low-capital venture blueprints', icon: Lightbulb, run: () => onNavigate('tools', 'ideas') },
-    { id: 'market', label: 'Open Live Market Desk', hint: 'Real BTC, Gold, EUR/USD & ZAR simulator', icon: TrendingUp, run: () => onNavigate('market') },
+    { id: 'market', label: 'Open Live Market Desk', hint: 'Live BTC, Gold, EUR/USD & ZAR paper trading', icon: TrendingUp, run: () => onNavigate('market') },
     { id: 'marketplace', label: 'Browse Vusani Market Hub', hint: 'SME products, consultants & B2B Connect', icon: ShoppingBag, run: () => onNavigate('marketplace', 'listings') },
     { id: 'settings', label: 'Settings, Voice & Permissions', hint: 'Choose speaker voice, AI source & home layout', icon: Settings, run: () => onNavigate('settings') },
     { id: 'profile', label: 'Profile & Multi-Business Switcher', hint: 'Manage ventures, XP & Pro badge', icon: User, run: () => onNavigate('profile') },

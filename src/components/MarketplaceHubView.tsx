@@ -1426,7 +1426,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                         </div>
 
                         {/* 4-Step Progress Strip */}
-                        <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-1 text-[10px] font-semibold">
                           {ORDER_STEPS.map((st, idx) => {
                             const reached = currentStepIdx >= idx;
                             return (
@@ -1883,7 +1883,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
           <form onSubmit={handleInitiatePayment} className="lg:col-span-5 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
             <h2 className="font-display text-lg font-bold">Vusani Payments Hub</h2>
             <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 leading-relaxed">
-              Centralized checkout for Vusani Pro ($3/mo), Business ($15/mo), consultancy, courses, and documents. Strictly separated from the educational Virtual Simulator.
+              Centralized checkout for Vusani Pro ($3/mo), Business ($15/mo), consultancy, courses, and documents. Strictly separated from paper trading practice funds.
             </p>
 
             <div className="grid grid-cols-2 gap-2 text-xs">

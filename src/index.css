@@ -2,17 +2,56 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
+  :root,
+  html[data-vusani-theme="forest"] {
     --vusani-forest: #0F5F2F;
     --vusani-deep: #092A1A;
     --vusani-lime: #B7F36B;
+    --vusani-lime-hover: #A6E656;
     --vusani-cream: #F7F7F0;
+    --vusani-dark-bg: #0D1310;
+    --vusani-dark-card: #171C19;
     --vusani-charcoal: #171C19;
+  }
+
+  html[data-vusani-theme="ocean"] {
+    --vusani-forest: #0369A1;
+    --vusani-deep: #082F49;
+    --vusani-lime: #7DD3FC;
+    --vusani-lime-hover: #5BC4FA;
+    --vusani-cream: #F0F9FF;
+    --vusani-dark-bg: #071622;
+    --vusani-dark-card: #0F2436;
+    --vusani-charcoal: #0F172A;
+  }
+
+  html[data-vusani-theme="amber"] {
+    --vusani-forest: #B45309;
+    --vusani-deep: #451A03;
+    --vusani-lime: #FCD34D;
+    --vusani-lime-hover: #FBBF24;
+    --vusani-cream: #FFFBEB;
+    --vusani-dark-bg: #1C0D04;
+    --vusani-dark-card: #29150A;
+    --vusani-charcoal: #292524;
+  }
+
+  html[data-vusani-theme="purple"] {
+    --vusani-forest: #6D28D9;
+    --vusani-deep: #2E1065;
+    --vusani-lime: #C4B5FD;
+    --vusani-lime-hover: #B39CF9;
+    --vusani-cream: #F5F3FF;
+    --vusani-dark-bg: #140B29;
+    --vusani-dark-card: #1F133B;
+    --vusani-charcoal: #1E1B4B;
   }
 
   html {
     font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     scroll-behavior: smooth;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
   }
 
   body,
@@ -22,11 +61,22 @@
     line-height: 1.7;
     letter-spacing: -0.01em;
     color: #1A1A1A;
+    background-color: var(--vusani-cream);
+  }
+
+  body {
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  img, video, canvas {
+    max-width: 100%;
   }
 
   html.dark body,
   html.dark .ai-chat {
     color: #F7F7F0;
+    background-color: var(--vusani-dark-bg);
   }
 
   h1, h2, h3, .font-display {
@@ -36,6 +86,258 @@
   .font-mono-num {
     font-family: 'IBM Plex Mono', monospace;
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Global live theme bindings: switches every Vusani brand utility across all 4 themes */
+@layer utilities {
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\] {
+    background-color: var(--vusani-forest);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/5 {
+    background-color: color-mix(in srgb, var(--vusani-forest) 5%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/8 {
+    background-color: color-mix(in srgb, var(--vusani-forest) 8%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/10 {
+    background-color: color-mix(in srgb, var(--vusani-forest) 10%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/15 {
+    background-color: color-mix(in srgb, var(--vusani-forest) 15%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/40 {
+    background-color: color-mix(in srgb, var(--vusani-forest) 40%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/60 {
+    background-color: color-mix(in srgb, var(--vusani-forest) 60%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#0F5F2F\]:hover {
+    background-color: var(--vusani-forest);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#0F5F2F\]\/10:hover {
+    background-color: color-mix(in srgb, var(--vusani-forest) 10%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#0F5F2F\]\/15:hover {
+    background-color: color-mix(in srgb, var(--vusani-forest) 15%, transparent);
+  }
+
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\] {
+    background-color: var(--vusani-deep);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\]\/10 {
+    background-color: color-mix(in srgb, var(--vusani-deep) 10%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\]\/20 {
+    background-color: color-mix(in srgb, var(--vusani-deep) 20%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\]\/95 {
+    background-color: color-mix(in srgb, var(--vusani-deep) 95%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#092A1A\]:hover {
+    background-color: var(--vusani-deep);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .from-\[\#092A1A\]\/85 {
+    --tw-gradient-from: color-mix(in srgb, var(--vusani-deep) 85%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .via-\[\#092A1A\]\/20 {
+    --tw-gradient-via: color-mix(in srgb, var(--vusani-deep) 20%, transparent);
+  }
+
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#B7F36B\] {
+    background-color: var(--vusani-lime);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#B7F36B\]\/15 {
+    background-color: color-mix(in srgb, var(--vusani-lime) 15%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#B7F36B\]\/20 {
+    background-color: color-mix(in srgb, var(--vusani-lime) 20%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#a6e656\]:hover,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#a5e556\]:hover {
+    background-color: var(--vusani-lime-hover);
+  }
+
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\] {
+    background-color: var(--vusani-cream);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\]\/60 {
+    background-color: color-mix(in srgb, var(--vusani-cream) 60%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\]\/70 {
+    background-color: color-mix(in srgb, var(--vusani-cream) 70%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\]\/90 {
+    background-color: color-mix(in srgb, var(--vusani-cream) 90%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#F7F7F0\]:hover {
+    background-color: var(--vusani-cream);
+  }
+
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#0F5F2F\] {
+    color: var(--vusani-forest);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#0F5F2F\]\/50 {
+    color: color-mix(in srgb, var(--vusani-forest) 50%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#0F5F2F\]\/60 {
+    color: color-mix(in srgb, var(--vusani-forest) 60%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:text-\[\#0F5F2F\]:hover,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .group:hover .group-hover\:text-\[\#0F5F2F\] {
+    color: var(--vusani-forest);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#092A1A\] {
+    color: var(--vusani-deep);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#B7F36B\] {
+    color: var(--vusani-lime);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .fill-\[\#B7F36B\] {
+    fill: var(--vusani-lime);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .accent-\[\#0F5F2F\] {
+    accent-color: var(--vusani-forest);
+  }
+
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\] {
+    border-color: var(--vusani-forest);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\]\/20 {
+    border-color: color-mix(in srgb, var(--vusani-forest) 20%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\]\/25 {
+    border-color: color-mix(in srgb, var(--vusani-forest) 25%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\]\/30 {
+    border-color: color-mix(in srgb, var(--vusani-forest) 30%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#0F5F2F\]:hover,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#0F5F2F\]\/40:hover,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#0F5F2F\]\/60:hover,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .focus\:border-\[\#0F5F2F\]:focus,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .focus-within\:border-\[\#0F5F2F\]:focus-within {
+    border-color: var(--vusani-forest);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#092A1A\],
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#092A1A\]\/20 {
+    border-color: color-mix(in srgb, var(--vusani-deep) 25%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\] {
+    border-color: var(--vusani-lime);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/25 {
+    border-color: color-mix(in srgb, var(--vusani-lime) 25%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/30 {
+    border-color: color-mix(in srgb, var(--vusani-lime) 30%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/40 {
+    border-color: color-mix(in srgb, var(--vusani-lime) 40%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/50,
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#B7F36B\]\/50:hover {
+    border-color: color-mix(in srgb, var(--vusani-lime) 50%, transparent);
+  }
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .ring-\[\#0F5F2F\],
+  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .focus\:ring-\[\#0F5F2F\]:focus {
+    --tw-ring-color: var(--vusani-forest);
+  }
+
+  /* Dark-mode surface & accent overrides */
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\] {
+    background-color: var(--vusani-dark-bg);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\]\/60 {
+    background-color: color-mix(in srgb, var(--vusani-dark-bg) 60%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\]\/90 {
+    background-color: color-mix(in srgb, var(--vusani-dark-bg) 90%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\]\/95 {
+    background-color: color-mix(in srgb, var(--vusani-dark-bg) 95%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:bg-\[\#0D1310\]:hover {
+    background-color: var(--vusani-dark-bg);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\] {
+    background-color: var(--vusani-dark-card);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/70 {
+    background-color: color-mix(in srgb, var(--vusani-dark-card) 70%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/80 {
+    background-color: color-mix(in srgb, var(--vusani-dark-card) 80%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/92 {
+    background-color: color-mix(in srgb, var(--vusani-dark-card) 92%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/95 {
+    background-color: color-mix(in srgb, var(--vusani-dark-card) 95%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#092A1A\],
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#092A1A\]\/90 {
+    background-color: var(--vusani-deep);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0F5F2F\] {
+    background-color: var(--vusani-forest);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\] {
+    background-color: var(--vusani-lime);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\]\/10 {
+    background-color: color-mix(in srgb, var(--vusani-lime) 10%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\]\/15 {
+    background-color: color-mix(in srgb, var(--vusani-lime) 15%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\]\/20 {
+    background-color: color-mix(in srgb, var(--vusani-lime) 20%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#B7F36B\],
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:text-\[\#B7F36B\]:hover,
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .group:hover .dark\:group-hover\:text-\[\#B7F36B\] {
+    color: var(--vusani-lime);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#B7F36B\]\/50 {
+    color: color-mix(in srgb, var(--vusani-lime) 50%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#B7F36B\]\/60 {
+    color: color-mix(in srgb, var(--vusani-lime) 60%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#092A1A\] {
+    color: var(--vusani-deep);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#171C19\] {
+    border-color: var(--vusani-dark-card);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\] {
+    border-color: var(--vusani-lime);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\]\/20 {
+    border-color: color-mix(in srgb, var(--vusani-lime) 20%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\]\/25 {
+    border-color: color-mix(in srgb, var(--vusani-lime) 25%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\]\/30,
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:focus-within\:border-\[\#B7F36B\]:focus-within {
+    border-color: color-mix(in srgb, var(--vusani-lime) 45%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:border-\[\#B7F36B\]\/60:hover {
+    border-color: color-mix(in srgb, var(--vusani-lime) 60%, transparent);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:ring-\[\#171C19\] {
+    --tw-ring-color: var(--vusani-dark-card);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:ring-\[\#B7F36B\] {
+    --tw-ring-color: var(--vusani-lime);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:ring-offset-\[\#0D1310\] {
+    --tw-ring-offset-color: var(--vusani-dark-bg);
+  }
+  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:bg-\[\#B7F36B\]\/10:hover {
+    background-color: color-mix(in srgb, var(--vusani-lime) 10%, transparent);
   }
 }
 
@@ -60,6 +362,15 @@
 
 .text-balance {
   text-wrap: balance;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

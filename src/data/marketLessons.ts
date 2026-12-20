@@ -209,7 +209,7 @@ export const MARKET_LESSONS_30: MarketLessonItem[] = [
     virtualBonus: 100,
     title: 'What is a Broker? Demo vs Real — Never Pay a Stranger',
     summary:
-      'A regulated broker gives you software access to market feeds. Always learn on a free Demo/Virtual account first (like Vusani’s $10,000 simulator). Warning for Zim youth: NEVER send EcoCash or USD to someone claiming "I trade for you and double your money in 48 hours".',
+      'A regulated broker gives you software access to market feeds. Always learn on a free Demo/Virtual account first (like Vusani’s $10,000 paper trading account). Warning for Zim youth: NEVER send EcoCash or USD to someone claiming "I trade for you and double your money in 48 hours".',
     takeaways: [
       'Verify broker regulation (FSCA, FCA, ASIC) before ever considering real funds.',
       'Real trading has no guaranteed weekly percentages — anyone promising fixed returns is running a scam.',

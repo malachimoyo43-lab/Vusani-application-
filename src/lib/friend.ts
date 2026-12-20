@@ -17,31 +17,31 @@ export function getFriendTimeGreeting(name?: string, talkMode?: TalkMode): strin
 
   if (hour < 12) {
     if (fun.greetingStyle === 'funny') {
-      return `Mhoro ${who}!${emoji ? ' ☀️' : ''} Rise before the kombi queues — let's make today's first dollar!`;
+      return `Good morning, ${who}!${emoji ? ' ☀️' : ''} Ready to make today count?`;
     }
     if (fun.greetingStyle === 'chill') {
-      return `Morning ${who}${emoji ? ' ☕' : ''}. Smooth start today — step by step.`;
+      return `Morning, ${who}${emoji ? ' ☕' : ''}. Smooth start today — step by step.`;
     }
-    return `Mhoro ${who}!${emoji ? ' 🚀' : ''} Fresh morning, fresh chances for ${mem.businessName || 'your hustle'}.`;
+    return `Good morning, ${who}!${emoji ? ' 🚀' : ''} Fresh start for ${mem.businessName || 'your business'}.`;
   }
 
   if (hour < 17) {
     if (fun.greetingStyle === 'funny') {
-      return `Zviri sei ${who}?${emoji ? ' 🌞' : ''} Hope EcoCash is ringing louder than ZESA notifications today!`;
+      return `Good afternoon, ${who}!${emoji ? ' 🌞' : ''} Hope your sales are ringing loudly today!`;
     }
     if (fun.greetingStyle === 'chill') {
-      return `Afternoon ${who}${emoji ? ' 🌿' : ''}. Keep steady — how are sales moving?`;
+      return `Afternoon, ${who}${emoji ? ' 🌿' : ''}. Keep steady — how are things moving?`;
     }
-    return `Good afternoon ${who}!${emoji ? ' 💪' : ''} Let's push strong before close of business.`;
+    return `Good afternoon, ${who}!${emoji ? ' 💪' : ''} Let's finish the day strong.`;
   }
 
   if (fun.greetingStyle === 'funny') {
-    return `Manheru ${who}!${emoji ? ' 🌙' : ''} Time to count the cash box and check what sold best today.`;
+    return `Good evening, ${who}!${emoji ? ' 🌙' : ''} Time to review your day and see what worked best.`;
   }
   if (fun.greetingStyle === 'chill') {
-    return `Evening ${who}${emoji ? ' ✨' : ''}. Take a breath, log today's numbers, and plan tomorrow.`;
+    return `Evening, ${who}${emoji ? ' ✨' : ''}. Take a breath, log today's numbers, and plan tomorrow.`;
   }
-  return `Good evening ${who}!${emoji ? ' 🔥' : ''} How was business today? Let's wrap up cleanly.`;
+  return `Good evening, ${who}!${emoji ? ' 🔥' : ''} How was your day? Let's wrap up cleanly.`;
 }
 
 export function getDailyFriendNudge(talkMode?: TalkMode): string {

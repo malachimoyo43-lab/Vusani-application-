@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Heart, MessageCircle, Send, Share2, Check } from 'lucide-react';
+import { Heart, MessageCircle, Send, Check } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext.tsx';
 import { apiCall } from '../lib/api.ts';
 
 export interface ReelComment {
@@ -16,6 +17,7 @@ interface LikesCommentsProps {
   initialLiked: boolean;
   initialComments: ReelComment[];
   onRequireLoginNotify?: (msg: string) => void;
+  minimal?: boolean;
 }
 
 export const LikesComments: React.FC<LikesCommentsProps> = ({
@@ -25,11 +27,13 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
   initialLiked,
   initialComments,
   onRequireLoginNotify,
+  minimal = false,
 }) => {
+  const { theme: c } = useTheme();
   const [likes, setLikes] = useState<number>(initialLikes);
   const [liked, setLiked] = useState<boolean>(initialLiked);
   const [comments, setComments] = useState<ReelComment[]>(initialComments);
-  const [showComments, setShowComments] = useState<boolean>(initialComments.length > 0);
+  const [showComments, setShowComments] = useState<boolean>(!minimal && initialComments.length > 0);
   const [newComment, setNewComment] = useState('');
   const [busyLike, setBusyLike] = useState(false);
   const [busyComment, setBusyComment] = useState(false);
@@ -84,7 +88,7 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
   };
 
   const handleShare = async () => {
-    const shareText = `${videoTitle} — Watch on Vusani Business Assistant`;
+    const shareText = `${videoTitle} — Watch on Vusani`;
     const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -102,63 +106,86 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
   };
 
   return (
-    <div className="pt-3 border-t border-black/8 dark:border-white/8 space-y-3">
+    <div className={minimal ? 'space-y-3' : 'pt-3 border-t border-black/8 dark:border-white/8 space-y-3'}>
       {/* Action Row */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className={minimal ? 'flex items-center gap-7' : 'grid grid-cols-3 gap-2'}>
         <button
           type="button"
           onClick={toggleLike}
           disabled={busyLike}
-          className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-            liked
-              ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/50'
-              : 'bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10'
-          }`}
+          style={minimal ? { color: liked ? c.primary : c.text } : undefined}
+          className={
+            minimal
+              ? 'inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1'
+              : `min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  liked
+                    ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/50'
+                    : 'bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10'
+                }`
+          }
         >
-          <Heart className={`w-3.5 h-3.5 shrink-0 ${liked ? 'fill-current' : ''}`} />
-          <span className="font-mono-num">{likes}</span>
-          <span>Likes</span>
+          <Heart className={`w-4 h-4 shrink-0 ${liked ? 'fill-current' : ''}`} />
+          <span className="tabular-nums">{likes}</span>
+          {!minimal && <span>Likes</span>}
         </button>
 
         <button
           type="button"
           onClick={() => setShowComments((v) => !v)}
-          className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+          style={minimal ? { color: c.text } : undefined}
+          className={
+            minimal
+              ? 'inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1'
+              : 'min-h-[40px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap'
+          }
         >
-          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-          <span className="font-mono-num">{comments.length}</span>
-          <span>Comments</span>
+          <MessageCircle className="w-4 h-4 shrink-0" />
+          <span className="tabular-nums">{comments.length}</span>
+          {!minimal && <span>Comments</span>}
         </button>
 
         <button
           type="button"
           onClick={handleShare}
-          className="min-h-[40px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+          style={minimal ? { color: copied ? c.primary : c.text } : undefined}
+          className={
+            minimal
+              ? 'inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1'
+              : 'min-h-[40px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap'
+          }
         >
-          {copied ? <Check className="w-3.5 h-3.5 text-[#0F5F2F] dark:text-[#B7F36B]" /> : <Share2 className="w-3.5 h-3.5 shrink-0" />}
+          {copied && <Check className="w-4 h-4 shrink-0" />}
           <span>{copied ? 'Copied' : 'Share'}</span>
         </button>
       </div>
 
       {errorMsg && (
-        <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">{errorMsg}</p>
+        <p className="text-[12px] font-medium text-red-600 dark:text-red-400">{errorMsg}</p>
       )}
 
       {showComments && (
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 pt-1">
           {comments.length > 0 && (
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {comments.map((c) => {
-                const initial = (c.authorName || 'V').trim().charAt(0).toUpperCase();
+              {comments.map((cm) => {
+                const initial = (cm.authorName || 'V').trim().charAt(0).toUpperCase();
                 return (
-                  <div key={c.id} className="flex items-start gap-2">
-                    <div className="w-7 h-7 rounded-full bg-[#C5A880] text-[#092A1A] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                  <div key={cm.id} className="flex items-start gap-2">
+                    <div
+                      className="w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5"
+                      style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                    >
                       {initial}
                     </div>
-                    <div className="flex-1 min-w-0 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2">
-                      <p className="text-[11px] font-bold">{c.authorName}</p>
-                      <p className="text-xs text-[#1A1A1A]/85 dark:text-[#F7F7F0]/85 break-words leading-snug">
-                        {c.text}
+                    <div
+                      className="flex-1 min-w-0 rounded-xl px-3 py-2"
+                      style={{ backgroundColor: c.card }}
+                    >
+                      <p className="text-[12px] font-semibold" style={{ color: c.text }}>
+                        {cm.authorName}
+                      </p>
+                      <p className="text-[13px] break-words leading-snug" style={{ color: c.text }}>
+                        {cm.text}
                       </p>
                     </div>
                   </div>
@@ -169,20 +196,21 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
 
           <form onSubmit={sendComment} className="flex items-center gap-2">
             <input
-              type="text"
               value={newComment}
               onChange={(e) => setNewComment(e.target.value)}
-              placeholder="Add a comment..."
+              placeholder="Write a comment..."
               maxLength={400}
-              className="flex-1 min-w-0 rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs focus:outline-none focus:border-[#0F5F2F]"
+              style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
+              className="flex-1 min-w-0 rounded-full border px-4 py-2 text-[14px] focus:outline-none"
             />
             <button
               type="submit"
-              disabled={!newComment.trim() || busyComment}
-              className="min-h-[36px] px-3.5 py-2 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-45 whitespace-nowrap shrink-0"
+              disabled={busyComment || !newComment.trim()}
+              aria-label="Send comment"
+              style={{ backgroundColor: c.primary, color: c.onPrimary }}
+              className="min-h-[38px] min-w-[38px] rounded-full flex items-center justify-center disabled:opacity-40 cursor-pointer"
             >
-              <Send className="w-3 h-3" />
-              <span>{busyComment ? 'Sending' : 'Send'}</span>
+              <Send className="w-3.5 h-3.5" />
             </button>
           </form>
         </div>

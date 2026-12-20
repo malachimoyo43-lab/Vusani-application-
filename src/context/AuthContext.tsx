@@ -12,6 +12,7 @@ import {
   STORAGE_KEYS,
   writeJson,
 } from '../lib/offlineStore.ts';
+import { getSettings, saveSettings, subscribeSettings } from '../lib/settings.ts';
 
 export interface UserProfile {
   id: number;
@@ -123,12 +124,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [settings, setSettings] = useState<Record<string, any>>(initialWs.settings);
   const [loading, setLoading] = useState<boolean>(() => !initialUser);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    if (typeof window !== 'undefined') {
-      return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-    }
-    return 'light';
+    return getSettings().darkMode ? 'dark' : 'light';
   });
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  useEffect(() => {
+    return subscribeSettings(() => {
+      setTheme(getSettings().darkMode ? 'dark' : 'light');
+    });
+  }, []);
 
   const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
@@ -138,15 +142,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === 'light' ? 'dark' : 'light';
-      if (next === 'dark') {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-      return next;
-    });
+    const nextDark = !getSettings().darkMode;
+    saveSettings({ darkMode: nextDark });
+    setTheme(nextDark ? 'dark' : 'light');
   }, []);
 
   const applyWorkspaceState = useCallback(

@@ -573,7 +573,7 @@ export async function ensureEcosystemCatalogSeeded() {
               {
                 title: 'Module 1: Protect Capital Before Chasing Gains',
                 lesson: 'Never risk more than 1% of your account on a single trade and never pay WhatsApp "account flip" scammers.',
-                checklist: ['Practice 30 trades in Vusani Markets Simulator first', 'Set fixed stop-loss before entering'],
+                checklist: ['Practice 30 trades in Vusani Paper Trading first', 'Set fixed stop-loss before entering'],
               },
               {
                 title: 'Module 2: London & New York Overlap Playbook',

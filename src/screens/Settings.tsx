@@ -26,24 +26,32 @@ import { useOnlineDiagnostics } from '../lib/online.ts';
 import { scheduleDailyFriendNotifications, sendTestFriendNotification } from '../lib/planner.ts';
 import {
   AiSourcePreference,
+  AppFeatureId,
   checkAppPermission,
   getBottomNavConfig,
   getFunPrefs,
   getHomeLayout,
+  getPickedFeatures,
   getSettings,
+  getThemeConfig,
   PermissionName,
   pickOrTakePhoto,
   requestAppPermission,
   resetAllToDefaultVusani,
   resetBottomNavOnly,
   resetHomeLayoutOnly,
+  resetInitialSetup,
   resetThemeOnly,
   saveBottomNavConfig,
   saveFunPrefs,
   saveHomeLayout,
+  savePickedFeatures,
   saveSettings,
+  saveThemeConfig,
   VoicePersona,
 } from '../lib/settings.ts';
+import { PickFeaturesScreen } from '../components/PickFeaturesScreen.tsx';
+import { ThemePickerStep } from '../components/ThemePickerStep.tsx';
 import { getStreakState } from '../lib/streaks.ts';
 import { getTalkMode, setTalkMode, TalkLanguage, TalkMode } from '../lib/talkMode.ts';
 import { getDataUsageStats, saveDataUsageStats } from '../lib/videoQuality.ts';
@@ -76,6 +84,8 @@ export const SettingsScreen: React.FC = () => {
   const [homeLayout, setHomeLayout] = useState(() => getHomeLayout());
   const [navConfig, setNavConfig] = useState(() => getBottomNavConfig());
   const [funPrefs, setFunPrefs] = useState(() => getFunPrefs());
+  const [pickedFeatures, setPickedFeatures] = useState<AppFeatureId[]>(() => getPickedFeatures());
+  const [themeConfig, setThemeConfig] = useState(() => getThemeConfig());
   const [dataStats, setDataStats] = useState(() => getDataUsageStats());
   const [storageUsed, setStorageUsed] = useState(() => formatStorageUsed());
   const [streak] = useState(() => getStreakState());
@@ -220,6 +230,8 @@ export const SettingsScreen: React.FC = () => {
     setHomeLayout(getHomeLayout());
     setNavConfig(getBottomNavConfig());
     setFunPrefs(getFunPrefs());
+    setPickedFeatures(getPickedFeatures());
+    setThemeConfig(getThemeConfig());
     setConfirmResetAll(false);
     notify('🔄 Reset to Default Vusani! All your business sales, plans, and streaks stayed safe.', 'success');
   };
@@ -477,7 +489,7 @@ export const SettingsScreen: React.FC = () => {
             onClick={() => {
               stopSpeaking();
               speakNaturally(
-                `Mhoro ${mem.fullName || 'shamwari'}! This is Vusani speaking in my natural human voice. Ready to grow your hustle today!`,
+                `Hello ${mem.fullName || 'there'}! This is Vusani speaking in a natural voice. Ready to grow your business today!`,
                 {
                   force: true,
                   expressive: true,
@@ -672,6 +684,31 @@ export const SettingsScreen: React.FC = () => {
           </button>
         </div>
 
+        {/* My Picked Features & Colour Theme */}
+        <div className="space-y-5 pt-4 border-t border-black/10 dark:border-white/10">
+          <PickFeaturesScreen
+            embedded
+            initialPicked={pickedFeatures}
+            onChange={(ids) => {
+              const saved = savePickedFeatures(ids);
+              setPickedFeatures(saved);
+            }}
+          />
+          <div className="pt-3 border-t border-black/10 dark:border-white/10">
+            <ThemePickerStep
+              embedded
+              pickedFeatureIds={pickedFeatures}
+              initialTheme={themeConfig}
+              initialDarkMode={settings.darkMode}
+              onInstantChange={(theme, nextDark) => {
+                const savedTheme = saveThemeConfig(theme);
+                setThemeConfig(savedTheme);
+                handleUpdateSettings({ darkMode: nextDark });
+              }}
+            />
+          </div>
+        </div>
+
         {/* Home Layout Order & Bottom Nav Customization */}
         <div className="grid sm:grid-cols-2 gap-4 pt-3 border-t border-black/10 dark:border-white/10">
           <div className="space-y-2">
@@ -763,11 +800,22 @@ export const SettingsScreen: React.FC = () => {
                 onClick={() => {
                   resetThemeOnly();
                   setSettings(getSettings());
+                  setThemeConfig(getThemeConfig());
                   notify('Colours restored to Default Vusani Forest Green!', 'info');
                 }}
                 className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold"
               >
                 Reset Colours Only
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetInitialSetup();
+                  notify('Setup reset! Taking you back to Welcome.', 'info');
+                }}
+                className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold"
+              >
+                Re-run Welcome Setup
               </button>
               <button
                 type="button"
