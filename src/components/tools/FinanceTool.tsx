@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Calculator, Camera, Download, Image as ImageIcon, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { useTheme } from '../../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportInvoicePDF, exportTextPDF } from '../../lib/export.ts';
 import { useOnlineStatus } from '../../hooks/usePWA.tsx';
@@ -64,6 +65,8 @@ export const FinanceTool: React.FC = () => {
   const isOnline = useOnlineStatus();
 
   const initialFin = getLocalFinanceData();
+  const { theme: c, isDark } = useTheme();
+  const subtleBorder = isDark ? c.line : '#E8EDE9';
   const [transactions, setTransactions] = useState<TxRecord[]>(initialFin.transactions);
   const [budgets, setBudgets] = useState<BudgetRecord[]>(initialFin.budgets);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialFin.invoices);
@@ -455,16 +458,24 @@ export const FinanceTool: React.FC = () => {
     <div className="space-y-6">
       {/* Offline Mode Status Banner */}
       {(!isOnline || offlineQueueCount > 0) && (
-        <div className="rounded-2xl bg-[#092A1A] text-[#B7F36B] border border-[#0F5F2F] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="inline-flex items-center gap-2 font-semibold">
-            <WifiOff className="w-4 h-4" />
-            Works Without Data: {offlineQueueCount} entry(s) cached locally {isOnline ? '— ready to sync' : '— offline mode active'}
+        <div
+          className="rounded-[16px] border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]"
+          style={{
+            backgroundColor: isDark ? c.card : '#FFFFFF',
+            borderColor: subtleBorder,
+            color: c.text,
+          }}
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <WifiOff className="w-4 h-4" style={{ color: c.primary }} />
+            {offlineQueueCount} entry(s) cached locally {isOnline ? '— ready to sync' : '— offline mode active'}
           </span>
           {isOnline && offlineQueueCount > 0 && (
             <button
               type="button"
               onClick={syncOfflineQueue}
-              className="px-3 py-1 rounded-lg bg-[#B7F36B] text-[#092A1A] font-bold inline-flex items-center gap-1"
+              className="px-3.5 h-[36px] rounded-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              style={{ backgroundColor: c.primary, color: c.onPrimary }}
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Sync Now
@@ -491,9 +502,15 @@ export const FinanceTool: React.FC = () => {
             ${netProfit.toFixed(2)}
           </p>
         </div>
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-[#092A1A] text-white p-5">
-          <p className="text-xs text-[#B7F36B]">Forecasted Revenue (Estimates)</p>
-          <p className="font-mono-num text-2xl font-bold mt-1.5">${estimatedRevenue.toFixed(2)}</p>
+        <div
+          className="rounded-[20px] border p-4"
+          style={{
+            backgroundColor: isDark ? c.card : '#FFFFFF',
+            borderColor: subtleBorder,
+          }}
+        >
+          <p className="text-[12px]" style={{ color: c.grey }}>Forecasted Revenue (Estimates)</p>
+          <p className="font-mono-num text-[22px] font-bold mt-1" style={{ color: c.primary }}>${estimatedRevenue.toFixed(2)}</p>
         </div>
       </div>
 
@@ -535,7 +552,7 @@ export const FinanceTool: React.FC = () => {
               <select
                 value={txForm.type}
                 onChange={(e) => setTxForm({ ...txForm, type: e.target.value as any })}
-                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               >
                 <option value="sale">Sale</option>
                 <option value="income">Income</option>
@@ -544,7 +561,7 @@ export const FinanceTool: React.FC = () => {
               <select
                 value={txForm.recordSource}
                 onChange={(e) => setTxForm({ ...txForm, recordSource: e.target.value as any })}
-                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               >
                 <option value="actual">Verified Actual</option>
                 <option value="ai_estimate">AI Forecast / Estimate</option>
@@ -558,12 +575,12 @@ export const FinanceTool: React.FC = () => {
                 placeholder="Amount"
                 value={txForm.amount}
                 onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
-                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
               <select
                 value={txForm.currency}
                 onChange={(e) => setTxForm({ ...txForm, currency: e.target.value })}
-                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               >
                 <option value="USD">USD</option>
                 <option value="ZiG">ZiG</option>
@@ -576,7 +593,7 @@ export const FinanceTool: React.FC = () => {
               placeholder="Category (e.g. Inventory, Rent, Retail Sales)"
               value={txForm.category}
               onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
-              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             />
             <input
               type="text"
@@ -584,7 +601,7 @@ export const FinanceTool: React.FC = () => {
               placeholder="Description"
               value={txForm.description}
               onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
-              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             />
             <div className="grid grid-cols-2 gap-2">
               <input
@@ -592,14 +609,14 @@ export const FinanceTool: React.FC = () => {
                 required
                 value={txForm.txDate}
                 onChange={(e) => setTxForm({ ...txForm, txDate: e.target.value })}
-                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
               <input
                 type="text"
                 placeholder="Receipt Ref #"
                 value={txForm.receiptRef}
                 onChange={(e) => setTxForm({ ...txForm, receiptRef: e.target.value })}
-                className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
             </div>
             <input
@@ -721,7 +738,7 @@ export const FinanceTool: React.FC = () => {
               placeholder="Category (e.g. Marketing, Rent)"
               value={budgetForm.category}
               onChange={(e) => setBudgetForm({ ...budgetForm, category: e.target.value })}
-              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             />
             <input
               type="number"
@@ -729,17 +746,21 @@ export const FinanceTool: React.FC = () => {
               placeholder="Limit Amount"
               value={budgetForm.limitAmount}
               onChange={(e) => setBudgetForm({ ...budgetForm, limitAmount: e.target.value })}
-              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold">
+            <button
+              type="submit"
+              className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+              style={{ backgroundColor: c.primary, color: c.onPrimary }}
+            >
               Add Budget Target
             </button>
           </form>
 
-          <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
-            <h3 className="font-display text-base font-bold">Active Budgets vs Actual Spend</h3>
+          <div className="lg:col-span-8 rounded-[20px] border border-[#E8EDE9] dark:border-white/10 bg-white dark:bg-[#171C19] p-4 space-y-4">
+            <h3 className="font-display text-[16px] font-semibold">Active Budgets vs Actual Spend</h3>
             {(budgets ?? []).length === 0 ? (
-              <p className="text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No budgets set yet.</p>
+              <p className="text-[14px]" style={{ color: c.grey }}>No budgets set yet.</p>
             ) : (
               (budgets ?? []).map((b) => {
                 const spent = actuals
@@ -752,10 +773,13 @@ export const FinanceTool: React.FC = () => {
                       <span>{b.category} ({b.period})</span>
                       <span className="font-mono-num">{b.currency} {spent.toFixed(2)} / {b.limitAmount.toFixed(2)} ({pct}%)</span>
                     </div>
-                    <div className="h-2.5 rounded-full bg-[#F7F7F0] dark:bg-[#0D1310] overflow-hidden">
+                    <div
+                      className="h-2.5 rounded-full overflow-hidden"
+                      style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9' }}
+                    >
                       <div
-                        style={{ width: `${pct}%` }}
-                        className={`h-full rounded-full ${pct > 90 ? 'bg-red-600' : 'bg-[#0F5F2F] dark:bg-[#B7F36B]'}`}
+                        style={{ width: `${pct}%`, backgroundColor: pct > 90 ? '#DC2626' : c.primary }}
+                        className="h-full rounded-full"
                       />
                     </div>
                   </div>
@@ -771,12 +795,17 @@ export const FinanceTool: React.FC = () => {
           {/* Quick Invoice + Receipt PDF Maker */}
           <form
             onSubmit={handleQuickInvoicePDF}
-            className="rounded-2xl bg-[#092A1A] text-white border border-[#0F5F2F] p-5 flex flex-col lg:flex-row lg:items-end gap-3"
+            className="rounded-[20px] border p-4 flex flex-col lg:flex-row lg:items-end gap-3"
+            style={{
+              backgroundColor: isDark ? c.card : '#FFFFFF',
+              borderColor: subtleBorder,
+              color: c.text,
+            }}
           >
             <div className="flex-1 space-y-1">
-              <p className="text-xs font-bold text-[#B7F36B] flex items-center gap-1.5">
-                <Receipt className="w-3.5 h-3.5" />
-                Quick ZIMRA-Ready Invoice &amp; Receipt Maker
+              <p className="text-[13px] font-semibold flex items-center gap-1.5" style={{ color: c.primary }}>
+                <Receipt className="w-4 h-4" />
+                Quick Invoice & Receipt Maker
               </p>
               <input
                 type="text"
@@ -784,44 +813,45 @@ export const FinanceTool: React.FC = () => {
                 placeholder='Type e.g. "Sold 5 Baobab - $50"'
                 value={quickSaleText}
                 onChange={(e) => setQuickSaleText(e.target.value)}
-                className="w-full rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-sm text-white"
+                className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
               />
             </div>
             <div className="sm:w-56 space-y-1">
-              <label className="text-[11px] text-white/70">Customer Name</label>
+              <label className="text-[12px]" style={{ color: c.grey }}>Customer name</label>
               <input
                 type="text"
                 value={quickClient}
                 onChange={(e) => setQuickClient(e.target.value)}
-                className="w-full rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-sm text-white"
+                className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
               />
             </div>
             <button
               type="submit"
               disabled={quickBusy}
-              className="px-5 py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold shrink-0"
+              className="px-5 h-[52px] rounded-[16px] text-[14px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: c.primary, color: c.onPrimary }}
             >
               {quickBusy ? 'Creating...' : 'Make PDF Invoice'}
             </button>
           </form>
 
-          <div className="grid lg:grid-cols-12 gap-6">
-            <form onSubmit={handleCreateInvoice} className="lg:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
-              <h3 className="font-display text-base font-bold">Detailed Client Invoice</h3>
+          <div className="grid lg:grid-cols-12 gap-3">
+            <form onSubmit={handleCreateInvoice} className="lg:col-span-4 rounded-[20px] border border-[#E8EDE9] dark:border-white/10 bg-white dark:bg-[#171C19] p-4 space-y-3">
+              <h3 className="font-display text-[16px] font-semibold">Detailed Client Invoice</h3>
               <input
                 type="text"
                 required
                 placeholder="Client Name"
                 value={invForm.clientName}
                 onChange={(e) => setInvForm({ ...invForm, clientName: e.target.value })}
-                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
               <input
                 type="email"
                 placeholder="Client Email"
                 value={invForm.clientEmail}
                 onChange={(e) => setInvForm({ ...invForm, clientEmail: e.target.value })}
-                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
               <input
                 type="text"
@@ -829,7 +859,7 @@ export const FinanceTool: React.FC = () => {
                 placeholder="Line Item Description"
                 value={invForm.itemDesc}
                 onChange={(e) => setInvForm({ ...invForm, itemDesc: e.target.value })}
-                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -838,7 +868,7 @@ export const FinanceTool: React.FC = () => {
                   required
                   value={invForm.quantity}
                   onChange={(e) => setInvForm({ ...invForm, quantity: Number(e.target.value) })}
-                  className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                  className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
                 />
                 <input
                   type="number"
@@ -847,7 +877,7 @@ export const FinanceTool: React.FC = () => {
                   required
                   value={invForm.unitPrice}
                   onChange={(e) => setInvForm({ ...invForm, unitPrice: Number(e.target.value) })}
-                  className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                  className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
                 />
               </div>
               <input
@@ -855,9 +885,13 @@ export const FinanceTool: React.FC = () => {
                 required
                 value={invForm.dueDate}
                 onChange={(e) => setInvForm({ ...invForm, dueDate: e.target.value })}
-                className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
               />
-              <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold">
+              <button
+                type="submit"
+                className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+                style={{ backgroundColor: c.primary, color: c.onPrimary }}
+              >
                 Create Invoice
               </button>
             </form>
@@ -930,7 +964,7 @@ export const FinanceTool: React.FC = () => {
                   step="0.01"
                   value={calcForm.itemCost}
                   onChange={(e) => setCalcForm({ ...calcForm, itemCost: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] font-mono-num outline-none"
                 />
               </label>
               <label>
@@ -940,7 +974,7 @@ export const FinanceTool: React.FC = () => {
                   step="0.01"
                   value={calcForm.transportCost}
                   onChange={(e) => setCalcForm({ ...calcForm, transportCost: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] font-mono-num outline-none"
                 />
               </label>
               <label>
@@ -950,7 +984,7 @@ export const FinanceTool: React.FC = () => {
                   step="0.1"
                   value={calcForm.ecoCashFeePct}
                   onChange={(e) => setCalcForm({ ...calcForm, ecoCashFeePct: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] font-mono-num outline-none"
                 />
               </label>
               <label>
@@ -960,7 +994,7 @@ export const FinanceTool: React.FC = () => {
                   step="0.01"
                   value={calcForm.desiredProfit}
                   onChange={(e) => setCalcForm({ ...calcForm, desiredProfit: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] font-mono-num outline-none"
                 />
               </label>
               <label className="sm:col-span-2">
@@ -970,36 +1004,43 @@ export const FinanceTool: React.FC = () => {
                   step="0.1"
                   value={calcForm.zigRate}
                   onChange={(e) => setCalcForm({ ...calcForm, zigRate: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
+                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] font-mono-num outline-none"
                 />
               </label>
             </div>
           </div>
 
-          <div className="lg:col-span-6 rounded-2xl bg-[#092A1A] text-white border border-[#0F5F2F] p-6 flex flex-col justify-between space-y-5">
+          <div
+            className="lg:col-span-6 rounded-[20px] border p-5 flex flex-col justify-between space-y-5"
+            style={{
+              backgroundColor: isDark ? c.card : '#FFFFFF',
+              borderColor: subtleBorder,
+              color: c.text,
+            }}
+          >
             <div className="space-y-3">
-              <p className="text-xs font-bold text-[#B7F36B]">Recommended Selling Price</p>
-              <p className="font-display text-3xl sm:text-4xl font-bold">
-                Sell at <span className="text-[#B7F36B]">${recommendedUsd.toFixed(2)} USD</span>
+              <p className="text-[12px] font-semibold" style={{ color: c.primary }}>Recommended Selling Price</p>
+              <p className="font-display text-[28px] font-bold">
+                Sell at <span style={{ color: c.primary }}>${recommendedUsd.toFixed(2)} USD</span>
               </p>
-              <p className="font-mono-num text-xl font-bold text-white/90">
+              <p className="font-mono-num text-[18px] font-bold" style={{ color: c.grey }}>
                 or ZiG {recommendedZig.toFixed(2)}
               </p>
-              <div className="pt-3 border-t border-white/15 grid grid-cols-2 gap-3 text-xs">
+              <div className="pt-3 border-t grid grid-cols-2 gap-3 text-[13px]" style={{ borderColor: subtleBorder }}>
                 <div>
-                  <p className="text-white/60">Stock + Transport</p>
+                  <p style={{ color: c.grey }}>Stock + Transport</p>
                   <p className="font-mono-num font-bold">${(costVal + transportVal).toFixed(2)}</p>
                 </div>
                 <div>
-                  <p className="text-white/60">EcoCash Fee Buffer</p>
+                  <p style={{ color: c.grey }}>EcoCash Fee Buffer</p>
                   <p className="font-mono-num font-bold">${ecoCashFeeUsd.toFixed(2)}</p>
                 </div>
                 <div>
-                  <p className="text-white/60">Net Profit Kept</p>
-                  <p className="font-mono-num font-bold text-[#B7F36B]">+${profitVal.toFixed(2)}</p>
+                  <p style={{ color: c.grey }}>Net Profit Kept</p>
+                  <p className="font-mono-num font-bold" style={{ color: c.primary }}>+${profitVal.toFixed(2)}</p>
                 </div>
                 <div>
-                  <p className="text-white/60">Markup %</p>
+                  <p style={{ color: c.grey }}>Markup %</p>
                   <p className="font-mono-num font-bold">
                     {costVal + transportVal > 0 ? Math.round((profitVal / (costVal + transportVal)) * 100) : 0}%
                   </p>
@@ -1019,7 +1060,8 @@ export const FinanceTool: React.FC = () => {
                 setSubTab('ledger');
                 notify('Selling price loaded into Ledger sale form!', 'info');
               }}
-              className="w-full py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold"
+              className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+              style={{ backgroundColor: c.primary, color: c.onPrimary }}
             >
               Use This Price in Ledger Sale
             </button>

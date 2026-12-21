@@ -99,17 +99,14 @@ export const ReelItem: React.FC<{
             <img
               src={thumb}
               alt={reel.title}
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              className="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.02]"
             />
 
             {paid ? (
               <>
                 <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-black/20 pointer-events-none" />
-                <div className="absolute top-3.5 left-3.5 w-8 h-8 rounded-full bg-black/45 backdrop-blur-sm text-white flex items-center justify-center">
-                  <Lock className="w-4 h-4" />
-                </div>
                 <div
-                  className="absolute top-3.5 right-3.5 h-[34px] px-3.5 rounded-full flex items-center gap-1.5 text-[14px] font-semibold tabular-nums"
+                  className="absolute top-3 right-3 h-[32px] px-3 rounded-full flex items-center gap-1.5 text-[13px] font-semibold tabular-nums"
                   style={{ backgroundColor: c.primary, color: c.onPrimary }}
                 >
                   <Lock className="w-3.5 h-3.5" />

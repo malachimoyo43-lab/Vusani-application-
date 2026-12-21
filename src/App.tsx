@@ -34,6 +34,7 @@ import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { PreLoginSetup } from './components/PreLoginSetup.tsx';
 import {
   AppFeatureId,
+  DEFAULT_BOTTOM_TAB_FEATURES,
   getPickedFeatures,
   hasCompletedInitialSetup,
   subscribeSettings,
@@ -49,15 +50,17 @@ import { MyApplicationsScreen } from './screens/MyApplications.tsx';
 import { EcosystemScreen } from './screens/Ecosystem.tsx';
 import { SettingsScreen } from './screens/Settings.tsx';
 import { MeScreen } from './screens/Me.tsx';
-import { OfflineIndicator, PWAInstallButton } from './hooks/usePWA.tsx';
+import { PWAInstallButton } from './hooks/usePWA.tsx';
 import {
   DynamicIslandPill,
   SpotlightCommandPalette,
   triggerHaptic,
 } from './hooks/useIOSExperience.tsx';
 import { AppIcon } from './components/AppIcon.tsx';
-import { IOSBottomNav } from './components/IOSBottomNav.tsx';
+import { GhostTabBar } from './components/GhostTabBar.tsx';
 import { IOSPanel, IOSPanelAction } from './components/IOSPanel.tsx';
+import { LegalView } from './components/LegalView.tsx';
+import { SwipeBack } from './components/SwipeBack.tsx';
 import { TopBarOnScroll, useTopBar } from './components/TopBarOnScroll.tsx';
 import { useResponsive } from './hooks/useResponsive.ts';
 import { getSafeArea, scale } from './lib/responsive.ts';
@@ -204,6 +207,13 @@ const VusaniShell: React.FC = () => {
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [setupDone, setSetupDone] = useState(() => hasCompletedInitialSetup());
   const [pickedFeatures, setPickedFeatures] = useState<AppFeatureId[]>(() => getPickedFeatures());
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuota = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
 
   useEffect(() => {
     return subscribeSettings(() => {
@@ -212,7 +222,9 @@ const VusaniShell: React.FC = () => {
     });
   }, []);
 
-  const hasFeature = (id: AppFeatureId) => pickedFeatures.includes(id);
+  const hasFeature = (id: AppFeatureId) =>
+    pickedFeatures.includes(id) ||
+    (pickedFeatures.length <= 1 && DEFAULT_BOTTOM_TAB_FEATURES.includes(id));
   const visibleNavItems = NAV_ITEMS.filter((item) => {
     if (!item.featureId) return true;
     if (item.id === 'tools') return hasFeature('studios') || hasFeature('finance');
@@ -292,12 +304,16 @@ const VusaniShell: React.FC = () => {
       value: 'Margin',
     });
   }
+  const isSellerAccount =
+    profile?.role === 'seller' ||
+    profile?.role === 'business_owner' ||
+    profile?.role === 'service_provider';
   if (hasFeature('marketplace')) {
     quickActions.push({
       id: 'nav-marketplace',
-      label: 'Vusani Marketplace',
+      label: isSellerAccount ? 'Seller Dashboard' : 'Vusani Marketplace',
       icon: 'shop',
-      value: 'Buy & Sell',
+      value: isSellerAccount ? 'Products' : 'Shop',
       isActive: activeTab === 'marketplace',
     });
   }
@@ -384,17 +400,23 @@ const VusaniShell: React.FC = () => {
             setPickedFeatures(getPickedFeatures());
           }}
         />
-        <OfflineIndicator />
         {toast && <ToastBanner toast={toast} />}
       </>
     );
   }
 
   if (!profile) {
+    if (location.pathname.startsWith('/legal')) {
+      return (
+        <div className="min-h-dvh bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]">
+          <LegalView />
+          {toast && <ToastBanner toast={toast} />}
+        </div>
+      );
+    }
     return (
       <>
         <LandingPage />
-        <OfflineIndicator />
         {toast && <ToastBanner toast={toast} />}
       </>
     );
@@ -407,6 +429,22 @@ const VusaniShell: React.FC = () => {
         paddingTop: safe.top ? `${Math.min(18, safe.top)}px` : 'env(safe-area-inset-top, 0px)',
       }}
     >
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-[80] shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       {/* Top Bar — unchanged colors/design; hidden on Home until scroll (80px -> 140px) */}
       <TopBarOnScroll
         active={isHome}
@@ -436,7 +474,7 @@ const VusaniShell: React.FC = () => {
                 aria-label="Active Business Workspace"
                 value={activeBusiness?.id || ''}
                 onChange={(e) => setActiveBusinessId(Number(e.target.value))}
-                className="hidden xl:block max-w-[180px] truncate rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-2.5 py-1 text-xs font-medium"
+                className="hidden xl:block max-w-[180px] truncate rounded-xl border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-2.5 py-1 text-xs font-medium"
               >
                 {safeBusinesses.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -457,72 +495,27 @@ const VusaniShell: React.FC = () => {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {hasFeature('marketplace') && (
-              <Link
-                to="/market"
-                onClick={() => triggerHaptic('light')}
-                aria-label="Open Vusani Marketplace"
-                className={`h-9 px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 hover:bg-black/5 dark:hover:bg-white/5 ${
-                  activeTab === 'marketplace'
-                    ? 'text-[#16A34A] dark:text-[#4ADE80]'
-                    : 'text-[#171C19] dark:text-[#F7F7F0]'
-                }`}
-              >
-                <ShoppingBag className="w-4 h-4 shrink-0 text-[#16A34A]" />
-                <span className="hidden sm:inline">Marketplace</span>
-                <span className="sm:hidden">Shop</span>
-              </Link>
-            )}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 triggerHaptic('light');
                 setQuickPanelOpen(true);
               }}
-              aria-label="Open Quick Menu"
-              className="h-9 px-2.5 sm:px-3 rounded-xl bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/15 text-[#0F5F2F] dark:text-[#B7F36B] border border-[#0F5F2F]/20 dark:border-[#B7F36B]/25 flex items-center gap-1.5 text-xs font-semibold shrink-0"
+              aria-label="Open Menu"
+              className="h-9 px-3 rounded-xl border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#171C19] text-[#171C19] dark:text-[#F7F7F0] flex items-center gap-1.5 text-[13px] font-semibold shrink-0 cursor-pointer"
             >
-              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden min-[380px]:inline">Menu</span>
+              <LayoutGrid className="w-4 h-4 shrink-0" />
+              <span>Menu</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                setSpotlightOpen(true);
-              }}
-              aria-label="Open Search"
-              className="hidden sm:flex h-9 px-2.5 rounded-xl border border-black/10 dark:border-white/15 items-center gap-1.5 text-xs hover:bg-black/5 dark:hover:bg-white/5"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span className="font-mono-num text-[11px] opacity-65">⌘K</span>
-            </button>
-            <div className="hidden lg:flex">
-              <PWAInstallButton compact />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                toggleTheme();
-              }}
-              aria-label="Toggle theme"
-              className="hidden sm:flex w-9 h-9 rounded-xl border border-black/10 dark:border-white/15 items-center justify-center hover:bg-black/5 dark:hover:bg-white/5"
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            </button>
-            <Link
-              to="/settings"
-              aria-label="Settings"
-              className="w-9 h-9 rounded-xl border border-black/10 dark:border-white/15 flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5"
-            >
-              <Settings className="w-4 h-4" />
-            </Link>
             <Link
               to="/profile"
               onClick={() => triggerHaptic('light')}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+              className="h-9 px-3 rounded-xl inline-flex items-center justify-center text-[13px] font-semibold whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: 'var(--vusani-forest, #0F5F2F)',
+                color: '#FFFFFF',
+              }}
             >
               {profile.xp ?? 0} XP
             </Link>
@@ -535,9 +528,9 @@ const VusaniShell: React.FC = () => {
       <div
         className="flex-1 max-w-[1440px] w-full mx-auto py-4 sm:py-6 flex gap-4 lg:gap-6"
         style={{
-          paddingLeft: isPhone ? `${scale(12, size)}px` : '24px',
-          paddingRight: isPhone ? `${scale(12, size)}px` : '24px',
-          paddingBottom: isPhone ? `calc(${safe.bottom + 104}px + env(safe-area-inset-bottom, 0px))` : '32px',
+          paddingLeft: isPhone ? '16px' : '24px',
+          paddingRight: isPhone ? '16px' : '24px',
+          paddingBottom: isPhone ? `calc(${Math.max(116, safe.bottom + 116)}px + env(safe-area-inset-bottom, 0px))` : '32px',
         }}
       >
         <aside className="hidden md:flex flex-col w-48 lg:w-56 shrink-0 space-y-1 sticky top-[4.5rem] self-start max-h-[calc(100dvh-5.5rem)] overflow-y-auto no-scrollbar">
@@ -556,13 +549,20 @@ const VusaniShell: React.FC = () => {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span>{item.id === 'marketplace' && isSellerAccount ? 'Seller Dashboard' : item.label}</span>
               </Link>
             );
           })}
         </aside>
 
         <main className="flex-1 min-w-0 w-full max-w-full overflow-x-clip">
+          <SwipeBack
+            onGoBack={() => navigate(-1)}
+            enabled={
+              !['/', '/ai', '/market', '/ecosystem'].includes(location.pathname) &&
+              !location.pathname.startsWith('/reels')
+            }
+          >
           <Routes>
             <Route
               path="/"
@@ -687,15 +687,14 @@ const VusaniShell: React.FC = () => {
             />
             <Route path="/me" element={<MeScreen />} />
             <Route path="/settings" element={<SettingsScreen />} />
+            <Route path="/legal" element={<LegalView />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </SwipeBack>
         </main>
       </div>
 
-      <IOSBottomNav
-        activeTab={activeTab}
-        badges={{ assistant: aiCreditsRemaining > 0 }}
-      />
+      <GhostTabBar />
 
       <IOSPanel
         isOpen={quickPanelOpen}
@@ -725,7 +724,6 @@ const VusaniShell: React.FC = () => {
         />
       )}
 
-      <OfflineIndicator />
       {toast && <ToastBanner toast={toast} />}
     </div>
   );

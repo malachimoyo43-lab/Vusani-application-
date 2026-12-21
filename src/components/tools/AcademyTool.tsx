@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Award, CheckCircle2, PlayCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { useTheme } from '../../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
 import { exportCertificatePDF } from '../../lib/export.ts';
 import { OFFLINE_ACADEMY_COURSES } from '../../data/offlineSeedData.ts';
@@ -52,6 +53,7 @@ interface Enrollment {
 
 export const AcademyTool: React.FC = () => {
   const { profile, notify, refreshWorkspace } = useAuth();
+  const { theme: c, isDark } = useTheme();
   const [courses, setCourses] = useState<Course[]>(() => OFFLINE_ACADEMY_COURSES);
   const [enrollments, setEnrollments] = useState<Enrollment[]>(() => getLocalAcademyData().enrollments);
   const [activeCourse, setActiveCourse] = useState<Course | null>(() => OFFLINE_ACADEMY_COURSES[0] || null);
@@ -207,7 +209,13 @@ export const AcademyTool: React.FC = () => {
     <div className="grid lg:grid-cols-12 gap-6">
       {/* Course Catalog */}
       <div className="lg:col-span-4 space-y-4">
-        <div className="rounded-2xl overflow-hidden border border-black/10 dark:border-white/10 bg-[#092A1A] text-white">
+        <div
+          className="rounded-[20px] overflow-hidden border"
+          style={{
+            backgroundColor: isDark ? c.card : '#FFFFFF',
+            borderColor: isDark ? c.line : '#E8EDE9',
+          }}
+        >
           <img
             src="/src/assets/images/academy_leadership_1796404037100.jpg"
             alt="Vusani Business Academy curriculum"
@@ -215,8 +223,12 @@ export const AcademyTool: React.FC = () => {
             className="w-full h-36 object-cover"
           />
           <div className="p-4">
-            <h2 className="font-display text-lg font-bold">Vusani Business Academy</h2>
-            <p className="text-xs text-white/75 mt-1">Earn XP and verified completion certificates.</p>
+            <h2 className="font-display text-[16px] font-semibold" style={{ color: c.text }}>
+              Vusani Business Academy
+            </h2>
+            <p className="text-[12px] mt-1" style={{ color: c.grey }}>
+              Earn XP and completion certificates.
+            </p>
           </div>
         </div>
 
@@ -275,7 +287,8 @@ export const AcademyTool: React.FC = () => {
                       completedDate: new Date().toLocaleDateString(),
                     })
                   }
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold"
+                  className="inline-flex items-center gap-2 px-4 h-[44px] rounded-[14px] text-[13px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: c.primary, color: c.onPrimary }}
                 >
                   <Award className="w-4 h-4" />
                   Download Certificate
@@ -305,7 +318,13 @@ export const AcademyTool: React.FC = () => {
             </div>
 
             {currentLesson && (
-              <div className="rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] p-6 space-y-4">
+              <div
+                className="rounded-[16px] border p-5 space-y-4"
+                style={{
+                  backgroundColor: isDark ? c.bg : '#FFFFFF',
+                  borderColor: isDark ? c.line : '#E8EDE9',
+                }}
+              >
                 <div className="flex items-center justify-between gap-4">
                   <h3 className="font-display text-lg font-bold">{currentLesson.title}</h3>
                   <span className="text-xs font-mono-num text-[#171C19]/60 dark:text-[#F7F7F0]/60">
@@ -366,7 +385,8 @@ export const AcademyTool: React.FC = () => {
               ))}
               <button
                 onClick={submitQuiz}
-                className="px-5 py-2.5 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
+                className="px-5 h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+                style={{ backgroundColor: c.primary, color: c.onPrimary }}
               >
                 Submit Assessment
               </button>

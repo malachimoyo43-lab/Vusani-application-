@@ -318,7 +318,7 @@ export const BusinessPlanGenerator: React.FC<{
       {/* Input Form & Saved List */}
       <div className="lg:col-span-5 space-y-6">
         {!isOnline && (
-          <div className="rounded-2xl bg-[#092A1A] text-[#B7F36B] border border-[#0F5F2F] px-4 py-2.5 text-xs font-semibold flex items-center gap-2">
+          <div className="rounded-[16px] bg-white dark:bg-[#171C19] border border-[#E8EDE9] dark:border-white/10 px-4 py-3 text-[13px] font-medium flex items-center gap-2">
             <WifiOff className="w-4 h-4 shrink-0" />
             Works Without Data: view &amp; edit saved plans offline; edits sync automatically when online.
           </div>
@@ -347,7 +347,7 @@ export const BusinessPlanGenerator: React.FC<{
                   });
                   notify(`Loaded "${tpl.label}" Zimbabwe template (USD + ZiG).`, 'info');
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] border border-black/10 dark:border-white/15 text-xs font-semibold hover:border-[#0F5F2F]"
+                className="px-3.5 h-[38px] rounded-full bg-white dark:bg-[#0D1310] border border-[#DDE5DF] dark:border-white/15 text-[13px] font-medium hover:border-[#0F5F2F] cursor-pointer"
               >
                 {tpl.label}
               </button>
@@ -364,7 +364,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Business Name"
               value={form.businessName}
               onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
             />
             <input
               type="text"
@@ -372,7 +372,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Industry (e.g. AgriTech, Retail)"
               value={form.industry}
               onChange={(e) => setForm({ ...form, industry: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
             />
           </div>
           <div className="grid sm:grid-cols-3 gap-3">
@@ -382,12 +382,12 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Location"
               value={form.location}
               onChange={(e) => setForm({ ...form, location: e.target.value })}
-              className="sm:col-span-2 rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+              className="sm:col-span-2 h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
             />
             <select
               value={form.currency}
               onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             >
               <option value="USD">USD</option>
               <option value="ZiG">ZiG</option>
@@ -403,7 +403,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Available Capital (e.g. $500)"
               value={form.availableCapital}
               onChange={(e) => setForm({ ...form, availableCapital: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
             />
             <input
               type="text"
@@ -411,7 +411,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Target Market"
               value={form.targetMarket}
               onChange={(e) => setForm({ ...form, targetMarket: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
             />
           </div>
           <textarea
@@ -420,7 +420,7 @@ export const BusinessPlanGenerator: React.FC<{
             placeholder="Business description & core offering"
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
           />
           <textarea
             required
@@ -428,12 +428,12 @@ export const BusinessPlanGenerator: React.FC<{
             placeholder="Key 12-month objectives"
             value={form.objectives}
             onChange={(e) => setForm({ ...form, objectives: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
           />
           <button
             type="submit"
             disabled={generating}
-            className="w-full py-3 rounded-xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white font-semibold text-sm disabled:opacity-60"
+            className="w-full h-[52px] rounded-[16px] bg-[#0F5F2F] hover:opacity-90 text-white font-semibold text-[14px] disabled:opacity-60 cursor-pointer"
           >
             {generating ? 'Drafting 13 Sections with AI...' : 'Generate Complete Business Plan'}
           </button>
@@ -451,7 +451,7 @@ export const BusinessPlanGenerator: React.FC<{
                   onClick={() => setSelectedPlan(p)}
                   className={`w-full p-3 rounded-xl text-left text-xs border transition-colors ${
                     selectedPlan?.id === p.id
-                      ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/10 font-semibold'
+                      ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 font-semibold'
                       : 'border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
@@ -541,7 +541,7 @@ export const BusinessPlanGenerator: React.FC<{
                         },
                       })
                     }
-                    className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-[#F7F7F0] dark:bg-[#0D1310] p-3 text-sm leading-relaxed"
+                    className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/10 bg-white dark:bg-[#0D1310] p-3 text-[14px] leading-relaxed outline-none"
                   />
                 </div>
               ))}
@@ -643,7 +643,7 @@ export const BusinessIdeaLab: React.FC<{
           <select
             value={capitalTier}
             onChange={(e) => setCapitalTier(e.target.value as 'zero' | 'low' | 'growth')}
-            className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2.5 text-sm"
+            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           >
             <option value="zero">Zero-Capital ($0-$20)</option>
             <option value="low">Low-Capital ($50-$500)</option>
@@ -654,28 +654,28 @@ export const BusinessIdeaLab: React.FC<{
             placeholder="Industry (e.g. Logistics, Food, Tech)"
             value={industry}
             onChange={(e) => setIndustry(e.target.value)}
-            className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2.5 text-sm"
+            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           />
           <input
             type="text"
             placeholder="Location (e.g. Bulawayo, Zimbabwe)"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-            className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2.5 text-sm"
+            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           />
           <input
             type="text"
             placeholder="Your skills or assets"
             value={skills}
             onChange={(e) => setSkills(e.target.value)}
-            className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2.5 text-sm"
+            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           />
         </div>
 
         <button
           type="submit"
           disabled={generating}
-          className="mt-4 px-5 py-2.5 rounded-xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-sm font-semibold disabled:opacity-60"
+          className="mt-4 px-5 h-[52px] rounded-[16px] bg-[#0F5F2F] hover:opacity-90 text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
         >
           {generating ? 'Generating Ideas...' : 'Generate Tailored Business Ideas'}
         </button>
@@ -710,7 +710,7 @@ export const BusinessIdeaLab: React.FC<{
               </div>
               <button
                 onClick={() => onTurnIntoPlan(idea)}
-                className="mt-5 w-full py-2.5 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#0F5F2F] hover:text-white transition-colors"
+                className="mt-5 w-full h-[52px] rounded-[16px] bg-[#0F5F2F] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
               >
                 Turn Into 13-Section Business Plan
                 <ArrowRight className="w-3.5 h-3.5" />

@@ -1,5 +1,6 @@
 import React, { ReactNode } from 'react';
 import { motion } from 'motion/react';
+import { MOTION } from '../lib/motion.ts';
 
 // ---------- 1. 3D FLOATING CARD LAYOUT ----------
 
@@ -107,8 +108,9 @@ export function Welcome3DLayout({
 
       <div className="relative flex-1 min-h-[210px] sm:min-h-[300px] lg:min-h-[360px] flex items-center justify-center my-4 sm:my-6">
         <motion.div
-          animate={{ rotate: 360 }}
-          transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
+          initial={{ opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: MOTION.enter, ease: MOTION.easing }}
           className="absolute w-[210px] h-[210px] sm:w-[300px] sm:h-[300px] lg:w-[340px] lg:h-[340px] flex items-center justify-center pointer-events-none"
         >
           {ring ?? (
@@ -119,8 +121,9 @@ export function Welcome3DLayout({
         <motion.img
           src={imageSrc}
           alt={imageAlt}
-          animate={{ y: [0, -14, 0], rotate: -5 }}
-          transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
+          initial={{ opacity: 0, y: 12, rotate: -5 }}
+          animate={{ opacity: 1, y: 0, rotate: -5 }}
+          transition={{ duration: MOTION.enter, ease: MOTION.easing }}
           className="relative z-10 w-[160px] h-[210px] sm:w-[225px] sm:h-[295px] lg:w-[250px] lg:h-[330px] object-cover rounded-[28px] sm:rounded-[32px] shadow-[0_28px_60px_rgba(0,0,0,0.35)] border border-white/25 select-none"
         />
       </div>

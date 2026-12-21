@@ -8,16 +8,20 @@ import {
   CheckCircle2,
   Database,
   Download,
+  FileText,
   HelpCircle,
   LogOut,
   MessageCircle,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Trash2,
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useTheme } from '../context/ThemeContext.tsx';
+import { apiFetch } from '../lib/api.ts';
 import { APP_CONFIG, clearNonEssentialCache, formatStorageUsed } from '../lib/config.ts';
 import { getUserMemory, saveUserMemory } from '../lib/assistantMemory.ts';
 import { analyzeScamRisk, ScamAnalysis } from '../lib/decisionHelper.ts';
@@ -57,11 +61,22 @@ import { getTalkMode, setTalkMode, TalkLanguage, TalkMode } from '../lib/talkMod
 import { getDataUsageStats, saveDataUsageStats } from '../lib/videoQuality.ts';
 import { speakNaturally, stopSpeaking, VOICE_PERSONA_OPTIONS } from '../lib/voice.ts';
 import { contactSupport, shareToWhatsApp } from '../lib/whatsapp.ts';
+import { getTapOrigin } from '../lib/motion.ts';
+import {
+  BottomSheet,
+  Card,
+  GhostButton,
+  Input,
+  PrimaryButton,
+  ScreenHeader,
+  Select,
+  Textarea,
+} from '../components/DesignSystem.tsx';
 
 const ALL_NAV_CHOICES = [
   { path: '/', label: 'Home' },
   { path: '/ai', label: 'AI' },
-  { path: '/market', label: 'Market (Shop)' },
+  { path: '/market', label: 'Marketplace' },
   { path: '/reels', label: 'Reels' },
   { path: '/tutorials', label: 'Tutorials' },
   { path: '/wallet', label: 'Wallet' },
@@ -69,14 +84,16 @@ const ALL_NAV_CHOICES = [
   { path: '/jobs', label: 'Jobs' },
   { path: '/ecosystem', label: 'Mukando' },
   { path: '/planner', label: 'My Day' },
-  { path: '/markets', label: 'Markets (Trading)' },
+  { path: '/markets', label: 'Markets' },
   { path: '/profile', label: 'Profile' },
 ];
 
 export const SettingsScreen: React.FC = () => {
   const { profile, refreshWorkspace, logout, notify } = useAuth();
+  const { theme: c, isDark } = useTheme();
   const navigate = useNavigate();
   const { diag, recheck, checking } = useOnlineDiagnostics();
+  const subtleBorder = isDark ? c.line : '#E8EDE9';
 
   const [mem, setMem] = useState(() => getUserMemory());
   const [settings, setSettings] = useState(() => getSettings());
@@ -100,6 +117,67 @@ export const SettingsScreen: React.FC = () => {
   const [scamInput, setScamInput] = useState('');
   const [scamResult, setScamResult] = useState<ScamAnalysis | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [resetOrigin, setResetOrigin] = useState('50% 80%');
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deleteOrigin, setDeleteOrigin] = useState('50% 80%');
+  const [legalBusy, setLegalBusy] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState<boolean>(Boolean(profile?.marketingOptIn));
+
+  useEffect(() => {
+    setMarketingOptIn(Boolean(profile?.marketingOptIn));
+  }, [profile?.marketingOptIn]);
+
+  const handleToggleMarketing = async () => {
+    const next = !marketingOptIn;
+    setMarketingOptIn(next);
+    try {
+      await apiFetch('/api/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ marketingOptIn: next }),
+      });
+      await refreshWorkspace().catch(() => {});
+      notify(next ? 'Marketing updates enabled.' : 'Unsubscribed from marketing messages.', 'info');
+    } catch (err: any) {
+      setMarketingOptIn(!next);
+      notify(err?.message || 'Could not update marketing preference.', 'error');
+    }
+  };
+
+  const handleExportMyData = async () => {
+    setLegalBusy(true);
+    try {
+      const data = await apiFetch<Record<string, any>>('/api/me/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vusani-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      notify('Your data export has downloaded as JSON.', 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Could not export your data right now.', 'error');
+    } finally {
+      setLegalBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setLegalBusy(true);
+    try {
+      await apiFetch('/api/me', { method: 'DELETE' });
+      setConfirmDeleteAccount(false);
+      await logout();
+      navigate('/');
+      notify('Your account has been deleted and profile anonymized.', 'info');
+    } catch (err: any) {
+      notify(err?.message || 'Could not delete account right now.', 'error');
+    } finally {
+      setLegalBusy(false);
+    }
+  };
 
   useEffect(() => {
     Promise.all([
@@ -107,8 +185,8 @@ export const SettingsScreen: React.FC = () => {
       checkAppPermission('microphone'),
       checkAppPermission('notifications'),
       checkAppPermission('photos'),
-    ]).then(([c, m, n, p]) => {
-      setPerms({ camera: c, microphone: m, notifications: n, photos: p });
+    ]).then(([cam, mic, notif, pho]) => {
+      setPerms({ camera: cam, microphone: mic, notifications: notif, photos: pho });
     });
   }, []);
 
@@ -124,7 +202,7 @@ export const SettingsScreen: React.FC = () => {
       });
       refreshWorkspace().catch(() => {});
     }
-    notify('✅ Profile & business memory saved cleanly!', 'success');
+    notify('Profile & business memory saved.', 'success');
   };
 
   const handleUpdateSettings = (patch: Partial<typeof settings>) => {
@@ -140,7 +218,7 @@ export const SettingsScreen: React.FC = () => {
     const res = await pickOrTakePhoto(source);
     if (res.dataUrl) {
       handleUpdateSettings({ photoDataUrl: res.dataUrl });
-      notify('Photo updated!', 'success');
+      notify('Photo updated.', 'success');
     } else if (res.error && res.error !== 'use_file_input') {
       notify(res.error, 'info');
     }
@@ -152,7 +230,7 @@ export const SettingsScreen: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       handleUpdateSettings({ photoDataUrl: String(reader.result || '') });
-      notify('Profile photo saved locally!', 'success');
+      notify('Profile photo saved locally.', 'success');
     };
     reader.readAsDataURL(f);
   };
@@ -162,8 +240,8 @@ export const SettingsScreen: React.FC = () => {
     setPerms((p) => ({ ...p, [name]: status }));
     notify(
       status === 'granted'
-        ? `✅ ${name} permission allowed!`
-        : `Please enable ${name} in your phone Settings when ready.`,
+        ? `${name} permission allowed.`
+        : `Enable ${name} in your device settings when ready.`,
       status === 'granted' ? 'success' : 'info'
     );
   };
@@ -183,13 +261,13 @@ export const SettingsScreen: React.FC = () => {
     a.download = `Vusani_Business_Backup_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    notify('📦 Business backup file downloaded!', 'success');
+    notify('Business backup file downloaded.', 'success');
   };
 
   const handleClearCache = () => {
     const count = clearNonEssentialCache();
     setStorageUsed(formatStorageUsed());
-    notify(`Cleared ${count} temporary cache items. Your business records are untouched.`, 'success');
+    notify(`Cleared ${count} temporary cache items. Business records are untouched.`, 'success');
   };
 
   const moveHomeSection = (idx: number, dir: -1 | 1) => {
@@ -213,7 +291,7 @@ export const SettingsScreen: React.FC = () => {
       next = current.filter((p) => p !== path);
     } else {
       if (current.length >= 6) {
-        notify('Max 6 tabs fit cleanly on mobile — untap one first.', 'info');
+        notify('Max 6 tabs fit cleanly on mobile.', 'info');
         return;
       }
       next = [...current, path];
@@ -233,130 +311,116 @@ export const SettingsScreen: React.FC = () => {
     setPickedFeatures(getPickedFeatures());
     setThemeConfig(getThemeConfig());
     setConfirmResetAll(false);
-    notify('🔄 Reset to Default Vusani! All your business sales, plans, and streaks stayed safe.', 'success');
+    notify('Reset to Default Vusani. Business sales, plans, and streaks stayed intact.', 'success');
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      {/* Header */}
-      <div className="rounded-3xl bg-[#092A1A] text-[#F7F7F0] p-6 border border-[#0F5F2F] flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold text-[#B7F36B]">VUSANI SETTINGS · FULL CONTROL</p>
-          <h1 className="font-display text-2xl font-bold mt-1">Profile, Friend Mode, Data &amp; Safety</h1>
-          <p className="text-xs text-white/75 mt-1">{APP_CONFIG.brandSubtitle}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold"
-        >
-          Done
-        </button>
-      </div>
+    <div className="space-y-4 max-w-4xl mx-auto">
+      <ScreenHeader
+        title="Settings"
+        subtitle={APP_CONFIG.brandSubtitle}
+        action={
+          <GhostButton compact onClick={() => navigate(-1)}>
+            Done
+          </GhostButton>
+        }
+      />
 
       {/* SECTION A: MY PROFILE */}
-      <form
-        onSubmit={handleSaveProfileMemory}
-        className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-lg font-bold flex items-center gap-2">
-            <User className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-            A. My Profile &amp; Business Memory
-          </h2>
-          <div className="flex items-center gap-2">
-            {settings.photoDataUrl && (
-              <img
-                src={settings.photoDataUrl}
-                alt="Founder"
-                className="w-10 h-10 rounded-full object-cover border border-[#0F5F2F]"
+      <Card>
+        <form onSubmit={handleSaveProfileMemory} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+              <User className="w-4 h-4" style={{ color: c.primary }} />
+              A. Profile & Business Memory
+            </h2>
+            <div className="flex items-center gap-2">
+              {settings.photoDataUrl && (
+                <img
+                  src={settings.photoDataUrl}
+                  alt="Founder"
+                  className="w-10 h-10 rounded-full object-cover border"
+                  style={{ borderColor: c.primary }}
+                />
+              )}
+              <GhostButton compact onClick={() => handlePickPhoto('camera')}>
+                <Camera className="w-3.5 h-3.5" /> Camera
+              </GhostButton>
+              <label
+                className="inline-flex items-center justify-center px-3.5 rounded-[12px] border text-[13px] font-semibold cursor-pointer"
+                style={{ height: 40, borderColor: isDark ? c.line : '#DDE5DF', color: c.primary }}
+              >
+                Gallery
+                <input type="file" accept="image/*" onChange={handleWebPhotoFile} className="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                My name
+              </label>
+              <Input value={mem.fullName} onChange={(e) => setMem({ ...mem, fullName: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                Business name
+              </label>
+              <Input value={mem.businessName} onChange={(e) => setMem({ ...mem, businessName: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                What I sell
+              </label>
+              <Input value={mem.whatTheySell} onChange={(e) => setMem({ ...mem, whatTheySell: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                City / location
+              </label>
+              <Input value={mem.location} onChange={(e) => setMem({ ...mem, location: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                Monthly income goal
+              </label>
+              <Input
+                value={mem.monthlyIncomeGoal}
+                onChange={(e) => setMem({ ...mem, monthlyIncomeGoal: e.target.value })}
               />
-            )}
-            <button
-              type="button"
-              onClick={() => handlePickPhoto('camera')}
-              className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1"
+            </div>
+            <div>
+              <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                Biggest challenge right now
+              </label>
+              <Input
+                value={mem.biggestChallenge}
+                onChange={(e) => setMem({ ...mem, biggestChallenge: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <PrimaryButton type="submit">
+              <CheckCircle2 className="w-4 h-4" /> Save Changes
+            </PrimaryButton>
+            <GhostButton
+              onClick={() => logout()}
+              style={{ color: '#B91C1C', borderColor: '#FCA5A5' }}
             >
-              <Camera className="w-3.5 h-3.5" /> Camera
-            </button>
-            <label className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold cursor-pointer">
-              Gallery
-              <input type="file" accept="image/*" onChange={handleWebPhotoFile} className="hidden" />
-            </label>
+              <LogOut className="w-4 h-4" /> Log Out
+            </GhostButton>
           </div>
-        </div>
-
-        <div className="grid sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold opacity-75">My Name</label>
-            <input
-              value={mem.fullName}
-              onChange={(e) => setMem({ ...mem, fullName: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">Business Name</label>
-            <input
-              value={mem.businessName}
-              onChange={(e) => setMem({ ...mem, businessName: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">What I Sell</label>
-            <input
-              value={mem.whatTheySell}
-              onChange={(e) => setMem({ ...mem, whatTheySell: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">City / Location</label>
-            <input
-              value={mem.location}
-              onChange={(e) => setMem({ ...mem, location: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">Monthly Income Goal</label>
-            <input
-              value={mem.monthlyIncomeGoal}
-              onChange={(e) => setMem({ ...mem, monthlyIncomeGoal: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">Biggest Challenge Right Now</label>
-            <input
-              value={mem.biggestChallenge}
-              onChange={(e) => setMem({ ...mem, biggestChallenge: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <CheckCircle2 className="w-4 h-4" /> Save Changes
-          </button>
-          <button
-            type="button"
-            onClick={() => logout()}
-            className="px-4 py-2 rounded-xl border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Log Out / Switch Account
-          </button>
-        </div>
-      </form>
+        </form>
+      </Card>
 
       {/* SECTION B: HOW VUSANI TALKS TO ME */}
-      <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
-        <h2 className="font-display text-lg font-bold">B. How Vusani Talks To Me</h2>
+      <Card className="space-y-4">
+        <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
+          B. How Vusani Talks To Me
+        </h2>
+
         <div className="grid sm:grid-cols-2 gap-3">
           <button
             type="button"
@@ -364,14 +428,18 @@ export const SettingsScreen: React.FC = () => {
               setTalkMode('friend');
               setTalkModeState('friend');
             }}
-            className={`p-3.5 rounded-2xl border text-left ${
-              talkMode === 'friend'
-                ? 'bg-[#092A1A] text-white border-[#092A1A]'
-                : 'bg-[#F7F7F0] dark:bg-[#0D1310] border-black/10 dark:border-white/10'
-            }`}
+            className="p-4 rounded-[16px] border text-left cursor-pointer transition-colors duration-200"
+            style={{
+              borderColor: talkMode === 'friend' ? c.primary : subtleBorder,
+              backgroundColor: talkMode === 'friend' ? `${c.primary}14` : undefined,
+            }}
           >
-            <p className="text-xs font-bold text-[#B7F36B]">😊 Friend Mode (Default)</p>
-            <p className="text-[11px] opacity-80">Simple words, encouraging, Zim mix</p>
+            <p className="text-[14px] font-semibold" style={{ color: talkMode === 'friend' ? c.primary : c.text }}>
+              Friend Mode (Default)
+            </p>
+            <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
+              Simple words, encouraging tone, local mix
+            </p>
           </button>
           <button
             type="button"
@@ -379,45 +447,56 @@ export const SettingsScreen: React.FC = () => {
               setTalkMode('professional');
               setTalkModeState('professional');
             }}
-            className={`p-3.5 rounded-2xl border text-left ${
-              talkMode === 'professional'
-                ? 'bg-[#092A1A] text-white border-[#092A1A]'
-                : 'bg-[#F7F7F0] dark:bg-[#0D1310] border-black/10 dark:border-white/10'
-            }`}
+            className="p-4 rounded-[16px] border text-left cursor-pointer transition-colors duration-200"
+            style={{
+              borderColor: talkMode === 'professional' ? c.primary : subtleBorder,
+              backgroundColor: talkMode === 'professional' ? `${c.primary}14` : undefined,
+            }}
           >
-            <p className="text-xs font-bold">💼 Professional Mode</p>
-            <p className="text-[11px] opacity-80">Formal business English for banks</p>
+            <p
+              className="text-[14px] font-semibold"
+              style={{ color: talkMode === 'professional' ? c.primary : c.text }}
+            >
+              Professional Mode
+            </p>
+            <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
+              Formal business English for banks and reports
+            </p>
           </button>
         </div>
 
-        <div className="grid sm:grid-cols-3 gap-3 text-xs">
+        <div className="grid sm:grid-cols-3 gap-3">
           <div>
-            <label className="font-semibold opacity-75">Language</label>
-            <select
+            <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              Language
+            </label>
+            <Select
               value={settings.language}
               onChange={(e) => handleUpdateSettings({ language: e.target.value as TalkLanguage })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2"
             >
               <option value="mix">Mixed (Eng + Shona/Ndebele)</option>
               <option value="english">English</option>
               <option value="shona">Shona Mix</option>
               <option value="ndebele">Ndebele Mix</option>
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="font-semibold opacity-75">Answer Length</label>
-            <select
+            <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              Answer length
+            </label>
+            <Select
               value={settings.answerLength}
               onChange={(e) => handleUpdateSettings({ answerLength: e.target.value as any })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2"
             >
               <option value="short">Short</option>
               <option value="medium">Medium</option>
               <option value="long">Long</option>
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="font-semibold opacity-75">Voice Speed ({settings.voiceSpeed}x)</label>
+            <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              Voice speed ({settings.voiceSpeed}x)
+            </label>
             <input
               type="range"
               min="0.7"
@@ -425,71 +504,82 @@ export const SettingsScreen: React.FC = () => {
               step="0.1"
               value={settings.voiceSpeed}
               onChange={(e) => handleUpdateSettings({ voiceSpeed: Number(e.target.value) })}
-              className="mt-3 w-full"
+              className="mt-4 w-full"
             />
           </div>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3 text-xs">
+        <div className="grid sm:grid-cols-2 gap-3">
           <div>
-            <label className="font-semibold opacity-75">Natural Voice Speaker</label>
-            <select
+            <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              Natural voice speaker
+            </label>
+            <Select
               value={settings.voicePersona}
               onChange={(e) => handleUpdateSettings({ voicePersona: e.target.value as VoicePersona })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2"
             >
               {VOICE_PERSONA_OPTIONS.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.label} — {v.description}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="font-semibold opacity-75">AI Engine Sourcing</label>
-            <select
+            <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              AI engine sourcing
+            </label>
+            <Select
               value={settings.aiSourcePreference}
               onChange={(e) => handleUpdateSettings({ aiSourcePreference: e.target.value as AiSourcePreference })}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2"
             >
-              <option value="auto">Open-Source AI First + Studio Fallback</option>
-              <option value="opensource">Open-Source AI + Local Open Brain</option>
-              <option value="offline">100% Offline Open Brain</option>
-            </select>
+              <option value="auto">Auto (Online + Offline Fallback)</option>
+              <option value="opensource">Open-Source + Local Brain</option>
+              <option value="offline">Offline Local Brain</option>
+            </Select>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+        <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={settings.simpleWordsOnly}
               onChange={(e) => handleUpdateSettings({ simpleWordsOnly: e.target.checked })}
             />
-            Simple Words Only
+            Simple words only
           </label>
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={settings.voiceEnabled}
               onChange={(e) => handleUpdateSettings({ voiceEnabled: e.target.checked })}
             />
-            Voice Reading ON
+            Voice reading on
           </label>
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={settings.autoSpeakReplies}
               onChange={(e) => handleUpdateSettings({ autoSpeakReplies: e.target.checked })}
             />
-            Auto-Read AI Replies
+            Auto-read replies
           </label>
-          <button
-            type="button"
+          <GhostButton
+            compact
             onClick={() => {
               stopSpeaking();
               speakNaturally(
-                `Hello ${mem.fullName || 'there'}! This is Vusani speaking in a natural voice. Ready to grow your business today!`,
+                `Hello ${mem.fullName || 'there'}! This is Vusani speaking in a natural voice.`,
                 {
                   force: true,
                   expressive: true,
@@ -497,52 +587,51 @@ export const SettingsScreen: React.FC = () => {
                   onStart: (eng) =>
                     notify(
                       eng === 'device-natural'
-                        ? 'Playing Device Natural Offline Voice'
-                        : `Playing Real Neural Voice (${eng})`,
+                        ? 'Playing device offline voice.'
+                        : `Playing voice (${eng}).`,
                       'info'
                     ),
                 }
               );
             }}
-            className="px-4 py-2 rounded-xl bg-[#092A1A] text-[#B7F36B] font-bold"
           >
-            Test AI Voice 🔊
-          </button>
+            Test AI Voice
+          </GhostButton>
         </div>
-      </div>
+      </Card>
 
       {/* SECTION C: MY DAY + NOTIFICATIONS + PERMISSIONS */}
-      <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
+      <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-lg font-bold flex items-center gap-2">
-            <Bell className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-            C. My Day, Streaks ({streak.currentStreak} days) &amp; Permissions
+          <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+            <Bell className="w-4 h-4" style={{ color: c.primary }} />
+            C. Reminders, Streaks ({streak.currentStreak}d) & Permissions
           </h2>
-          <button
-            type="button"
+          <GhostButton
+            compact
             onClick={async () => {
               const r = await sendTestFriendNotification();
               notify(r.message, r.sent ? 'success' : 'info');
             }}
-            className="px-4 py-2 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
           >
             Test Notification
-          </button>
+          </GhostButton>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3 text-xs">
+        <div className="grid sm:grid-cols-2 gap-3 text-[13px]">
           {[
-            { key: 'streakReminderEnabled', label: 'Daily 8am Streak Alert 🔥' },
-            { key: 'morningGreetingEnabled', label: 'Morning Plan Greeting ☀️' },
-            { key: 'eveningCheckInEnabled', label: 'Evening 7pm Sales Check-in 🌙' },
-            { key: 'plannerReminderEnabled', label: '30m Planner Event Reminders ⏰' },
-            { key: 'businessTipsEnabled', label: 'Smart Business Nudges 💡' },
+            { key: 'streakReminderEnabled', label: 'Daily 8am streak reminder' },
+            { key: 'morningGreetingEnabled', label: 'Morning plan greeting' },
+            { key: 'eveningCheckInEnabled', label: 'Evening 7pm sales check-in' },
+            { key: 'plannerReminderEnabled', label: '30m planner reminders' },
+            { key: 'businessTipsEnabled', label: 'Smart business nudges' },
           ].map((row) => (
             <label
               key={row.key}
-              className="flex items-center justify-between p-3 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310]"
+              className="flex items-center justify-between px-3.5 py-3 rounded-[14px] border cursor-pointer"
+              style={{ borderColor: subtleBorder }}
             >
-              <span className="font-semibold">{row.label}</span>
+              <span className="font-medium">{row.label}</span>
               <input
                 type="checkbox"
                 checked={Boolean((settings as any)[row.key])}
@@ -550,87 +639,99 @@ export const SettingsScreen: React.FC = () => {
               />
             </label>
           ))}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310]">
-            <span className="font-semibold">Morning Greeting Time</span>
+          <div
+            className="flex items-center justify-between px-3.5 py-2.5 rounded-[14px] border"
+            style={{ borderColor: subtleBorder }}
+          >
+            <span className="font-medium">Morning time</span>
             <input
               type="time"
               value={settings.morningTime}
               onChange={(e) => handleUpdateSettings({ morningTime: e.target.value })}
-              className="rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] px-2 py-1"
+              className="rounded-lg border px-2 py-1 bg-transparent"
+              style={{ borderColor: isDark ? c.line : '#DDE5DF' }}
             />
           </div>
         </div>
 
-        {/* Permissions Status */}
-        <div className="pt-2 border-t border-black/10 dark:border-white/10">
-          <p className="text-xs font-bold mb-2">Device Permissions (Requested only when you use each feature)</p>
-          <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
+        <div className="pt-3 border-t space-y-2.5" style={{ borderColor: subtleBorder }}>
+          <p className="text-[13px] font-semibold">Device Permissions</p>
+          <div className="grid sm:grid-cols-2 gap-2.5 text-[13px]">
             {(['camera', 'microphone', 'notifications', 'photos'] as PermissionName[]).map((perm) => (
               <div
                 key={perm}
-                className="flex items-center justify-between p-3 rounded-2xl border border-black/10 dark:border-white/10"
+                className="flex items-center justify-between px-3.5 py-2.5 rounded-[14px] border"
+                style={{ borderColor: subtleBorder }}
               >
-                <span className="capitalize font-semibold">
+                <span className="capitalize font-medium">
                   {perm}:{' '}
-                  <span className={perms[perm] === 'granted' ? 'text-[#0F5F2F] dark:text-[#B7F36B]' : 'opacity-70'}>
+                  <span style={{ color: perms[perm] === 'granted' ? c.primary : c.grey }}>
                     {perms[perm]}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleRequestPerm(perm)}
-                  className="px-3 py-1 rounded-lg bg-[#0F5F2F]/10 text-[#0F5F2F] dark:text-[#B7F36B] font-bold"
-                >
-                  {perms[perm] === 'granted' ? 'Allowed ✓' : 'Allow'}
-                </button>
+                <GhostButton compact onClick={() => handleRequestPerm(perm)}>
+                  {perms[perm] === 'granted' ? 'Allowed' : 'Allow'}
+                </GhostButton>
               </div>
             ))}
           </div>
         </div>
-      </div>
+      </Card>
 
       {/* SECTION D: APP, DATA & CUSTOMIZATION */}
-      <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-5">
-        <h2 className="font-display text-lg font-bold flex items-center gap-2">
-          <Database className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-          D. App, Data Saver &amp; Layout Customisation
+      <Card className="space-y-4">
+        <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+          <Database className="w-4 h-4" style={{ color: c.primary }} />
+          D. App, Data Saver & Layout
         </h2>
 
-        <div className="grid sm:grid-cols-3 gap-3 text-xs">
-          <div className="p-3.5 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310]">
-            <p className="opacity-65">Connection</p>
-            <p className="font-bold mt-1">{diag.label}</p>
+        <div className="grid sm:grid-cols-3 gap-3 text-[13px]">
+          <div className="p-3.5 rounded-[14px] border space-y-1" style={{ borderColor: subtleBorder }}>
+            <p className="text-[12px]" style={{ color: c.grey }}>
+              Connection
+            </p>
+            <p className="font-semibold">{diag.label}</p>
             <button
               type="button"
               onClick={() => recheck()}
-              className="mt-2 text-[#0F5F2F] dark:text-[#B7F36B] font-bold underline"
+              className="text-[12px] font-semibold hover:underline cursor-pointer"
+              style={{ color: c.primary }}
             >
-              {checking ? 'Checking...' : 'Sync / Check Now'}
+              {checking ? 'Checking...' : 'Check now'}
             </button>
           </div>
-          <div className="p-3.5 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310]">
-            <p className="opacity-65">Storage Used</p>
-            <p className="font-bold mt-1">{storageUsed}</p>
-            <p className="opacity-70 mt-1">Version {APP_CONFIG.version}</p>
+          <div className="p-3.5 rounded-[14px] border space-y-1" style={{ borderColor: subtleBorder }}>
+            <p className="text-[12px]" style={{ color: c.grey }}>
+              Storage used
+            </p>
+            <p className="font-semibold">{storageUsed}</p>
+            <p className="text-[12px]" style={{ color: c.grey }}>
+              Version {APP_CONFIG.version}
+            </p>
           </div>
-          <div className="p-3.5 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310]">
-            <p className="opacity-65">Watch Video Quality</p>
-            <select
+          <div className="p-3.5 rounded-[14px] border space-y-1" style={{ borderColor: subtleBorder }}>
+            <p className="text-[12px]" style={{ color: c.grey }}>
+              Video quality
+            </p>
+            <Select
               value={dataStats.watchQuality}
               onChange={(e) => setDataStats(saveDataUsageStats({ watchQuality: e.target.value as any }))}
-              className="mt-1 w-full rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] px-2 py-1"
+              style={{ height: 40 }}
             >
               <option value="auto">Auto (Mobile Saver)</option>
               <option value="360p">360p Low Data</option>
               <option value="480p">480p Balanced</option>
-              <option value="720p">720p HD (WiFi)</option>
+              <option value="720p">720p HD</option>
               <option value="audio">Audio Only</option>
-            </select>
+            </Select>
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-3 text-xs">
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+        <div className="flex flex-wrap gap-2.5 text-[13px]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={settings.alwaysOfflineMode}
@@ -639,53 +740,53 @@ export const SettingsScreen: React.FC = () => {
                 recheck();
               }}
             />
-            Always Offline Mode (Save Mobile Data)
+            Always offline mode
           </label>
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={settings.darkMode}
               onChange={(e) => handleUpdateSettings({ darkMode: e.target.checked })}
             />
-            Dark Mode
+            Dark mode
           </label>
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={funPrefs.funAnimations}
               onChange={(e) => setFunPrefs(saveFunPrefs({ funAnimations: e.target.checked }))}
             />
-            Fun Animations
+            Fun animations
           </label>
-          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310]">
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
             <input
               type="checkbox"
               checked={funPrefs.emojiMode}
               onChange={(e) => setFunPrefs(saveFunPrefs({ emojiMode: e.target.checked }))}
             />
-            Emoji Mode
+            Emoji mode
           </label>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={handleExportAllData}
-            className="px-4 py-2 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <Download className="w-3.5 h-3.5" /> Export My Business Data
-          </button>
-          <button
-            type="button"
-            onClick={handleClearCache}
-            className="px-4 py-2 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Clear Cache
-          </button>
+        <div className="flex flex-wrap gap-2.5">
+          <PrimaryButton onClick={handleExportAllData}>
+            <Download className="w-4 h-4" /> Export Business Backup
+          </PrimaryButton>
+          <GhostButton onClick={handleClearCache}>
+            <Trash2 className="w-4 h-4" /> Clear Cache
+          </GhostButton>
         </div>
 
-        {/* My Picked Features & Colour Theme */}
-        <div className="space-y-5 pt-4 border-t border-black/10 dark:border-white/10">
+        <div className="space-y-4 pt-4 border-t" style={{ borderColor: subtleBorder }}>
           <PickFeaturesScreen
             embedded
             initialPicked={pickedFeatures}
@@ -694,7 +795,7 @@ export const SettingsScreen: React.FC = () => {
               setPickedFeatures(saved);
             }}
           />
-          <div className="pt-3 border-t border-black/10 dark:border-white/10">
+          <div className="pt-3 border-t" style={{ borderColor: subtleBorder }}>
             <ThemePickerStep
               embedded
               pickedFeatureIds={pickedFeatures}
@@ -709,32 +810,33 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Home Layout Order & Bottom Nav Customization */}
-        <div className="grid sm:grid-cols-2 gap-4 pt-3 border-t border-black/10 dark:border-white/10">
+        <div className="grid sm:grid-cols-2 gap-4 pt-3 border-t" style={{ borderColor: subtleBorder }}>
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-bold flex items-center gap-1">
-                <Sliders className="w-3.5 h-3.5" /> Home Screen Order
+              <p className="text-[13px] font-semibold flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5" style={{ color: c.primary }} /> Home screen order
               </p>
               <button
                 type="button"
                 onClick={() => {
                   resetHomeLayoutOnly();
                   setHomeLayout(getHomeLayout());
-                  notify('Home layout reset!', 'info');
+                  notify('Home layout reset.', 'info');
                 }}
-                className="text-[11px] font-bold text-[#0F5F2F] dark:text-[#B7F36B] hover:underline"
+                className="text-[12px] font-semibold hover:underline cursor-pointer"
+                style={{ color: c.primary }}
               >
-                Reset Layout Only
+                Reset layout
               </button>
             </div>
             <div className="space-y-1.5">
               {homeLayout.map((sec, idx) => (
                 <div
                   key={sec.id}
-                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-xs"
+                  className="flex items-center justify-between px-3 py-2 rounded-[14px] border text-[13px]"
+                  style={{ borderColor: subtleBorder }}
                 >
-                  <label className="flex items-center gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={sec.visible}
@@ -747,11 +849,21 @@ export const SettingsScreen: React.FC = () => {
                     {sec.label}
                   </label>
                   <div className="flex gap-1">
-                    <button type="button" onClick={() => moveHomeSection(idx, -1)} className="p-1 opacity-70 hover:opacity-100">
-                      <ArrowUp className="w-3 h-3" />
+                    <button
+                      type="button"
+                      onClick={() => moveHomeSection(idx, -1)}
+                      aria-label={`Move ${sec.label} up`}
+                      className="p-1 opacity-70 hover:opacity-100 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
                     </button>
-                    <button type="button" onClick={() => moveHomeSection(idx, 1)} className="p-1 opacity-70 hover:opacity-100">
-                      <ArrowDown className="w-3 h-3" />
+                    <button
+                      type="button"
+                      onClick={() => moveHomeSection(idx, 1)}
+                      aria-label={`Move ${sec.label} down`}
+                      className="p-1 opacity-70 hover:opacity-100 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -761,140 +873,134 @@ export const SettingsScreen: React.FC = () => {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-bold">Bottom Bar Tabs (4–6 pinned)</p>
+              <p className="text-[13px] font-semibold">Bottom bar tabs (4–6 pinned)</p>
               <button
                 type="button"
                 onClick={() => {
                   resetBottomNavOnly();
                   setNavConfig(getBottomNavConfig());
-                  notify('Bottom bar tabs reset!', 'info');
+                  notify('Bottom bar tabs reset.', 'info');
                 }}
-                className="text-[11px] font-bold text-[#0F5F2F] dark:text-[#B7F36B] hover:underline"
+                className="text-[12px] font-semibold hover:underline cursor-pointer"
+                style={{ color: c.primary }}
               >
-                Reset Bottom Nav Only
+                Reset tabs
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_NAV_CHOICES.map((tab) => {
-                const active = navConfig.pinnedTabs.includes(tab.path);
+            <div className="flex flex-wrap gap-2">
+              {ALL_NAV_CHOICES.map((t) => {
+                const active = navConfig.pinnedTabs.includes(t.path);
                 return (
                   <button
-                    key={tab.path}
+                    key={t.path}
                     type="button"
-                    onClick={() => toggleBottomNavPath(tab.path)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
-                      active
-                        ? 'bg-[#092A1A] text-[#B7F36B] border-[#092A1A]'
-                        : 'border-black/15 dark:border-white/15 opacity-75'
-                    }`}
+                    onClick={() => toggleBottomNavPath(t.path)}
+                    className="px-3 rounded-full text-[12px] font-medium border cursor-pointer transition-colors duration-200"
+                    style={{
+                      height: 36,
+                      backgroundColor: active ? `${c.primary}1F` : 'transparent',
+                      color: active ? c.primary : c.text,
+                      borderColor: active ? `${c.primary}55` : isDark ? c.line : '#DDE5DF',
+                    }}
                   >
-                    {tab.label}
+                    {t.label}
                   </button>
                 );
               })}
             </div>
 
             <div className="pt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
+              <GhostButton
+                compact
                 onClick={() => {
                   resetThemeOnly();
                   setSettings(getSettings());
                   setThemeConfig(getThemeConfig());
-                  notify('Colours restored to Default Vusani Forest Green!', 'info');
+                  notify('Colours restored to default.', 'info');
                 }}
-                className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold"
               >
-                Reset Colours Only
-              </button>
-              <button
-                type="button"
+                Reset colours
+              </GhostButton>
+              <GhostButton
+                compact
                 onClick={() => {
                   resetInitialSetup();
-                  notify('Setup reset! Taking you back to Welcome.', 'info');
+                  notify('Setup reset.', 'info');
                 }}
-                className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold"
               >
-                Re-run Welcome Setup
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmResetAll(true)}
-                className="px-3 py-1.5 rounded-xl bg-amber-600/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1"
+                Re-run setup
+              </GhostButton>
+              <GhostButton
+                compact
+                onClick={(e) => {
+                  setResetOrigin(getTapOrigin(e.currentTarget));
+                  setConfirmResetAll(true);
+                }}
               >
-                <RotateCcw className="w-3.5 h-3.5" /> Reset to Default Vusani
-              </button>
+                <RotateCcw className="w-3.5 h-3.5" /> Reset defaults
+              </GhostButton>
             </div>
           </div>
         </div>
-      </div>
+      </Card>
 
-      {/* SECTION E: HELP, SCAM CHECKER & TRUST */}
-      <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
-        <h2 className="font-display text-lg font-bold flex items-center gap-2">
-          <HelpCircle className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B]" />
-          E. Help, Scam Checker &amp; Vusani Support
+      {/* SECTION E: HELP, SCAM CHECKER & SUPPORT */}
+      <Card className="space-y-4">
+        <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+          <HelpCircle className="w-4 h-4" style={{ color: c.primary }} />
+          E. Help, Scam Checker & Support
         </h2>
 
-        {/* Scam Checker Tool */}
-        <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] space-y-3">
-          <p className="text-xs font-bold flex items-center gap-1.5">
+        <div className="p-4 rounded-[16px] border space-y-3" style={{ borderColor: subtleBorder }}>
+          <p className="text-[14px] font-semibold flex items-center gap-1.5">
             <ShieldAlert className="w-4 h-4 text-amber-600" />
-            Ask Vusani Before You Pay Anyone (Scam Checker)
+            Scam Checker
           </p>
-          <textarea
+          <Textarea
             rows={2}
             value={scamInput}
             onChange={(e) => setScamInput(e.target.value)}
-            placeholder='Paste any WhatsApp message or pitch (e.g. "Pay $20 registration fee on EcoCash to start job...")'
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] p-3 text-xs"
+            placeholder='Paste any WhatsApp message or pitch (e.g. "Pay $20 registration fee to start job...")'
           />
-          <button
-            type="button"
+          <PrimaryButton
             onClick={() => {
               if (!scamInput.trim()) return;
               setScamResult(analyzeScamRisk(scamInput, talkMode));
             }}
-            className="px-4 py-2 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
           >
-            Check Message Now
-          </button>
+            Check Message
+          </PrimaryButton>
 
           {scamResult && (
-            <div className="p-3.5 rounded-xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs space-y-1.5">
-              <p className="font-bold">{scamResult.verdictLabel}</p>
+            <div
+              className="p-3.5 rounded-[14px] border text-[13px] space-y-1.5"
+              style={{ borderColor: subtleBorder }}
+            >
+              <p className="font-semibold">{scamResult.verdictLabel}</p>
               {scamResult.redFlags.map((rf, i) => (
                 <p key={i}>• {rf}</p>
               ))}
-              <p className="opacity-85">{scamResult.advice}</p>
+              <p style={{ color: c.grey }}>{scamResult.advice}</p>
               <button
                 type="button"
                 onClick={() => shareToWhatsApp(scamResult.whatsappReportText)}
-                className="text-[#0F5F2F] dark:text-[#B7F36B] font-bold inline-flex items-center gap-1 hover:underline"
+                className="font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer"
+                style={{ color: c.primary }}
               >
-                <MessageCircle className="w-3.5 h-3.5" /> Warn Friends / Report on WhatsApp
+                <MessageCircle className="w-3.5 h-3.5" /> Warn friends on WhatsApp
               </button>
             </div>
           )}
         </div>
 
-        {/* 5-step simple guide */}
-        <div className="p-4 rounded-2xl border border-black/10 dark:border-white/10 text-xs space-y-1.5">
-          <p className="font-bold">5-Step Vusani Friend Guide</p>
-          <p>1. Open AI or Call Vusani anytime you want pricing, customer ideas, or a quick decision check.</p>
-          <p>2. Log every sale &amp; kombi cost in Studios &gt; Finance (works 100% offline).</p>
-          <p>3. Watch videos for free, or upload &amp; sell tutorials on Video Market (90% seller / 10% orphans).</p>
-          <p>4. Check Jobs &amp; Safe Mukando to grow income without scam risks.</p>
-          <p>5. Tap WhatsApp Support below anytime you get stuck.</p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
           <div>
-            <p className="font-bold">Vusani Youth Movement Support</p>
-            <p className="opacity-85 flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
+            <p className="font-semibold">Vusani Support</p>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5" style={{ color: c.grey }}>
               <a
                 href={`mailto:${APP_CONFIG.supportEmail}`}
-                className="font-medium text-[#0F5F2F] dark:text-[#B7F36B] hover:underline"
+                className="font-medium hover:underline"
+                style={{ color: c.primary }}
               >
                 {APP_CONFIG.supportEmail}
               </a>
@@ -908,43 +1014,129 @@ export const SettingsScreen: React.FC = () => {
               ))}
             </p>
           </div>
+          <GhostButton compact onClick={() => contactSupport('Help from Vusani Settings')}>
+            <MessageCircle className="w-4 h-4" /> WhatsApp Support
+          </GhostButton>
+        </div>
+      </Card>
+
+      {/* SECTION F: LEGAL, PRIVACY & ACCOUNT DATA */}
+      <Card className="space-y-4">
+        <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+          <ShieldCheck className="w-4 h-4" style={{ color: c.primary }} />
+          F. Legal, Privacy & Account Data
+        </h2>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {(
+            [
+              { tab: 'privacy', label: 'Privacy Policy' },
+              { tab: 'terms', label: 'Terms of Service' },
+              { tab: 'refunds', label: 'Refund Policy' },
+              { tab: 'cookies', label: 'Cookies & Storage' },
+              { tab: 'sdks', label: 'Third-Party SDKs' },
+              { tab: 'business', label: 'Business Details' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.tab}
+              type="button"
+              onClick={() => navigate(`/legal?tab=${item.tab}`)}
+              className="min-h-[44px] px-3.5 py-2.5 rounded-[14px] border hover:bg-black/5 dark:hover:bg-white/5 text-left text-[13px] font-medium flex items-center gap-2 transition-colors duration-200 cursor-pointer"
+              style={{ borderColor: subtleBorder, color: c.text }}
+            >
+              <FileText className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-4 p-4 rounded-[16px] border"
+          style={{ borderColor: subtleBorder }}
+        >
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold">Marketing emails & tips</p>
+            <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
+              Separate from essential order receipts and delivery updates. Turn off anytime.
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => contactSupport('Help from Vusani Settings')}
-            className="px-4 py-2.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold inline-flex items-center gap-1.5"
+            role="switch"
+            aria-checked={marketingOptIn}
+            aria-label="Toggle marketing emails and tips"
+            onClick={handleToggleMarketing}
+            className="min-h-[32px] w-14 rounded-full p-1 transition-colors duration-200 ease-out shrink-0 cursor-pointer"
+            style={{ backgroundColor: marketingOptIn ? c.primary : isDark ? 'rgba(255,255,255,0.2)' : '#DDE5DF' }}
           >
-            <MessageCircle className="w-4 h-4" /> Chat Support on WhatsApp
+            <span
+              className={`block w-6 h-6 rounded-full bg-white shadow transition-transform duration-200 ease-out ${
+                marketingOptIn ? 'translate-x-6' : 'translate-x-0'
+              }`}
+            />
           </button>
         </div>
-      </div>
 
-      {/* Confirm Reset Modal */}
-      {confirmResetAll && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#171C19] p-6 border border-black/10 dark:border-white/10 space-y-4">
-            <h3 className="font-display text-lg font-bold">Reset to Default Vusani?</h3>
-            <p className="text-xs opacity-80 leading-relaxed">
-              This will restore Default Forest Green colours, Friend Mode, home layout, and bottom bar tabs. Your sales, ventures, planner, credits, Mukando, and streaks will NOT be deleted!
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleFullReset}
-                className="flex-1 py-2.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold"
-              >
-                Yes, Reset Layout &amp; Settings
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmResetAll(false)}
-                className="px-4 py-2.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
+        <div className="flex flex-wrap gap-2.5">
+          <PrimaryButton disabled={legalBusy} onClick={handleExportMyData}>
+            <Download className="w-4 h-4" /> Export My Data (JSON)
+          </PrimaryButton>
+          <GhostButton
+            disabled={legalBusy}
+            onClick={(e) => {
+              setDeleteOrigin(getTapOrigin(e.currentTarget));
+              setConfirmDeleteAccount(true);
+            }}
+            style={{ color: '#B91C1C', borderColor: '#FCA5A5' }}
+          >
+            <Trash2 className="w-4 h-4" /> Delete Account
+          </GhostButton>
         </div>
-      )}
+      </Card>
+
+      {/* Confirm Reset BottomSheet */}
+      <BottomSheet
+        open={confirmResetAll}
+        onClose={() => setConfirmResetAll(false)}
+        title="Reset to Default Vusani?"
+        origin={resetOrigin}
+      >
+        <p className="text-[14px] leading-relaxed" style={{ color: c.grey }}>
+          This restores default colours, Friend Mode, home layout, and bottom bar tabs. Your sales, ventures, planner, credits, Mukando, and streaks will not be deleted.
+        </p>
+        <div className="flex gap-2.5">
+          <PrimaryButton fullWidth onClick={handleFullReset}>
+            Yes, Reset
+          </PrimaryButton>
+          <GhostButton onClick={() => setConfirmResetAll(false)}>Cancel</GhostButton>
+        </div>
+      </BottomSheet>
+
+      {/* Confirm Delete Account BottomSheet */}
+      <BottomSheet
+        open={confirmDeleteAccount}
+        onClose={() => setConfirmDeleteAccount(false)}
+        title="Delete Your Account?"
+        origin={deleteOrigin}
+      >
+        <p className="text-[14px] leading-relaxed" style={{ color: c.grey }}>
+          This permanently removes your profile access and anonymizes your personal details. Legally required order and payment records are retained solely for tax and accounting compliance.
+        </p>
+        <div className="flex gap-2.5">
+          <PrimaryButton
+            fullWidth
+            disabled={legalBusy}
+            onClick={handleDeleteAccount}
+            style={{ backgroundColor: '#DC2626', color: '#FFFFFF' }}
+          >
+            {legalBusy ? 'Deleting...' : 'Delete Account'}
+          </PrimaryButton>
+          <GhostButton disabled={legalBusy} onClick={() => setConfirmDeleteAccount(false)}>
+            Cancel
+          </GhostButton>
+        </div>
+      </BottomSheet>
     </div>
   );
 };

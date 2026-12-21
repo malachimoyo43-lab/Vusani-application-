@@ -283,7 +283,11 @@ export const marketplaceListings = pgTable('marketplace_listings', {
   listingType: text('listing_type').notNull().default('product'), // product | service
   category: text('category').notNull(),
   location: text('location').notNull().default('Harare, Zimbabwe'),
+  city: text('city').notNull().default('Harare'),
   priceUsd: real('price_usd').notNull(),
+  stock: integer('stock').notNull().default(1),
+  lat: real('lat'),
+  lng: real('lng'),
   description: text('description').notNull(),
   imageUrl: text('image_url').default(''),
   sellerWhatsapp: text('seller_whatsapp').default(''),
@@ -301,18 +305,37 @@ export const marketplaceOrders = pgTable('marketplace_orders', {
   buyerUserId: integer('buyer_user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  sellerUserId: integer('seller_user_id'),
   listingId: integer('listing_id')
     .references(() => marketplaceListings.id, { onDelete: 'cascade' })
     .notNull(),
-  orderType: text('order_type').notNull().default('enquiry'), // enquiry | order
+  orderType: text('order_type').notNull().default('order'), // enquiry | order
   quantity: integer('quantity').notNull().default(1),
+  amountUsd: real('amount_usd').notNull().default(0),
+  deliveryFeeUsd: real('delivery_fee_usd').notNull().default(2),
+  sellerDeliveryBonusUsd: real('seller_delivery_bonus_usd').notNull().default(0.2),
+  vusaniDeliveryKeepUsd: real('vusani_delivery_keep_usd').notNull().default(1.8),
   totalUsd: real('total_usd').notNull(),
+  buyerLat: real('buyer_lat'),
+  buyerLng: real('buyer_lng'),
+  deliveryAddress: text('delivery_address').default(''),
   note: text('note').default(''),
-  status: text('status').notNull().default('new'), // new | paid | packed | delivered | cancelled
+  status: text('status').notNull().default('paid'), // paid | preparing | ready_for_pickup | picked_up | on_the_way | delivered | cancelled
   paymentMethod: text('payment_method').default(''),
   paymentRef: text('payment_ref').default(''),
   proofOfPaymentUrl: text('proof_of_payment_url').default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const deliveryTracking = pgTable('delivery_tracking', {
+  id: serial('id').primaryKey(),
+  orderId: integer('order_id')
+    .references(() => marketplaceOrders.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  lat: real('lat').notNull(),
+  lng: real('lng').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 export const marketplaceReviews = pgTable('marketplace_reviews', {

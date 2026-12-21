@@ -6,7 +6,8 @@ import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { getPickedFeatures, subscribeSettings, type AppFeatureId } from '../lib/settings.ts';
 
 const EXTRA_LINKS: Array<{ id: AppFeatureId; title: string; path: string }> = [
-  { id: 'reels', title: 'Reels', path: '/reels' },
+  { id: 'ai-partner', title: 'AI Partner', path: '/ai' },
+  { id: 'marketplace', title: 'Marketplace', path: '/market' },
   { id: 'planner', title: 'My Day', path: '/planner' },
   { id: 'studios', title: 'Studios', path: '/studios' },
   { id: 'mukando', title: 'Safe Mukando', path: '/ecosystem' },

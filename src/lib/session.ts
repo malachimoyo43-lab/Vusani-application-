@@ -3,7 +3,12 @@ import type { InferSelectModel } from 'drizzle-orm';
 import type { users } from '../db/schema.ts';
 
 export type DbUser = InferSelectModel<typeof users>;
-export type SafeUser = Omit<DbUser, 'passwordHash'>;
+export type SafeUser = Omit<DbUser, 'passwordHash'> & {
+  marketingOptIn?: boolean;
+  termsAcceptedAt?: string | null;
+  privacyAcceptedAt?: string | null;
+  ageConfirmed?: boolean;
+};
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
@@ -21,7 +26,17 @@ export interface SessionPayload {
 
 export function sanitizeUser(user: DbUser): SafeUser {
   const { passwordHash: _passwordHash, ...safe } = user;
-  return safe;
+  const steps =
+    safe.registrationSteps && typeof safe.registrationSteps === 'object'
+      ? (safe.registrationSteps as Record<string, any>)
+      : {};
+  return {
+    ...safe,
+    marketingOptIn: Boolean(steps._marketingOptIn),
+    termsAcceptedAt: typeof steps._termsAcceptedAt === 'string' ? steps._termsAcceptedAt : null,
+    privacyAcceptedAt: typeof steps._privacyAcceptedAt === 'string' ? steps._privacyAcceptedAt : null,
+    ageConfirmed: Boolean(steps._ageConfirmed),
+  };
 }
 
 export function hashPassword(password: string): string {

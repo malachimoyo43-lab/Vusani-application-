@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   Check,
@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch } from '../lib/api.ts';
+import { MOTION } from '../lib/motion.ts';
 import { PWAInstallButton } from '../hooks/usePWA.tsx';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { AppIcon } from './AppIcon.tsx';
+import { LegalTab, LegalView } from './LegalView.tsx';
 
 export const LandingPage: React.FC = () => {
   const {
@@ -36,10 +38,14 @@ export const LandingPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
-  const [accountRole, setAccountRole] = useState('entrepreneur');
+  const [accountRole, setAccountRole] = useState<'buyer' | 'seller'>('buyer');
   const [referralCode, setReferralCode] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
 
   useEffect(() => {
     try {
@@ -79,17 +85,30 @@ export const LandingPage: React.FC = () => {
         await requestPasswordReset(email);
         setAuthMode('signin');
       } else if (authMode === 'register') {
+        if (!acceptedTerms) {
+          setAuthError('Please read and agree to the Terms of Service and Privacy Policy to continue.');
+          setAuthBusy(false);
+          return;
+        }
+        if (!ageConfirmed) {
+          setAuthError('Please confirm the age requirement before creating an account.');
+          setAuthBusy(false);
+          return;
+        }
         await registerVusani({
           displayName: fullName,
           email,
           password,
           role: accountRole,
           referralCode: referralCode.trim() || undefined,
+          acceptedTerms,
+          ageConfirmed,
+          marketingOptIn,
         });
         setAuthModalOpen(false);
         navigate('/');
       } else {
-        await loginVusani(email, password);
+        await loginVusani(email, password, accountRole);
         setAuthModalOpen(false);
         navigate('/');
       }
@@ -188,7 +207,7 @@ export const LandingPage: React.FC = () => {
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
+            transition={{ duration: 0.25, ease: [0.33, 1, 0.68, 1] }}
             className="lg:col-span-6 flex flex-col justify-center"
           >
             <p className="text-xs font-medium tracking-wide text-[#0F5F2F] dark:text-[#B7F36B] mb-4">
@@ -623,16 +642,24 @@ export const LandingPage: React.FC = () => {
             Vusani Business Assistant · Rise. Work. Build. · An Initiative of Vusani Youth Movement
           </p>
           <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <button type="button" onClick={() => setLegalModalTab('privacy')} className="hover:underline">
+              Privacy Policy
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => setLegalModalTab('terms')} className="hover:underline">
+              Terms
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => setLegalModalTab('refunds')} className="hover:underline">
+              Refunds
+            </button>
+            <span>·</span>
+            <button type="button" onClick={() => setLegalModalTab('business')} className="hover:underline">
+              Business Details
+            </button>
+            <span>·</span>
             <a href="mailto:Vusaniyouthmovement@gmail.com" className="hover:underline">
               Vusaniyouthmovement@gmail.com
-            </a>
-            <span>·</span>
-            <a href="tel:+263782216626" className="hover:underline font-mono-num">
-              +263 78 221 6626
-            </a>
-            <span>·</span>
-            <a href="tel:+263775839686" className="hover:underline font-mono-num">
-              +263 77 583 9686
             </a>
             <span>·</span>
             <span>© {new Date().getFullYear()} Vusani Youth Movement</span>
@@ -700,6 +727,49 @@ export const LandingPage: React.FC = () => {
               </div>
             )}
 
+            {authMode !== 'reset' && (
+              <div className="mt-4 space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#171C19]/60 dark:text-[#F7F7F0]/60">
+                  {authMode === 'register' ? 'Choose account type' : 'Login as'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'buyer', label: 'Buyer', desc: 'Shop & track orders' },
+                      { id: 'seller', label: 'Seller', desc: 'Products & 10% bonus' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = accountRole === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setAccountRole(opt.id);
+                          setAuthError(null);
+                        }}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#092A1A] text-white border-[#092A1A]'
+                            : 'bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0] border-black/15 dark:border-white/15 hover:border-[#0F5F2F]/50'
+                        }`}
+                      >
+                        <span className={`block text-sm font-bold ${active ? 'text-[#B7F36B]' : ''}`}>
+                          {opt.label}
+                        </span>
+                        <span className={`block text-[11px] mt-0.5 ${active ? 'text-white/80' : 'text-[#171C19]/60 dark:text-[#F7F7F0]/60'}`}>
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#171C19]/60 dark:text-[#F7F7F0]/60 px-0.5">
+                  Deliveries are handled by internal Vusani riders.
+                </p>
+              </div>
+            )}
+
             <form onSubmit={handleVusaniAuth} className="mt-4 space-y-3">
               {authMode === 'register' && (
                 <>
@@ -711,18 +781,6 @@ export const LandingPage: React.FC = () => {
                     onChange={(e) => setFullName(e.target.value)}
                     className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-4 py-2.5 text-sm"
                   />
-                  <select
-                    aria-label="Account Role"
-                    value={accountRole}
-                    onChange={(e) => setAccountRole(e.target.value)}
-                    className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-4 py-2.5 text-sm"
-                  >
-                    <option value="entrepreneur">Entrepreneur</option>
-                    <option value="business_owner">Business Owner</option>
-                    <option value="service_provider">Service Provider</option>
-                    <option value="customer">Customer</option>
-                    <option value="student">Student</option>
-                  </select>
                   <input
                     type="text"
                     placeholder="Referral Code (Optional, e.g. VUS-ABC123)"
@@ -767,18 +825,80 @@ export const LandingPage: React.FC = () => {
                   </button>
                 </div>
               )}
+              {authMode === 'register' && (
+                <div className="space-y-2.5 pt-1 text-xs">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (authError) setAuthError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-[#0F5F2F] shrink-0"
+                    />
+                    <span className="leading-snug text-[#171C19]/80 dark:text-[#F7F7F0]/80">
+                      I agree to the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab('terms')}
+                        className="font-semibold text-[#0F5F2F] dark:text-[#B7F36B] underline"
+                      >
+                        Terms of Service
+                      </button>{' '}
+                      and{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab('privacy')}
+                        className="font-semibold text-[#0F5F2F] dark:text-[#B7F36B] underline"
+                      >
+                        Privacy Policy
+                      </button>{' '}
+                      <span className="text-red-600">*</span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={ageConfirmed}
+                      onChange={(e) => {
+                        setAgeConfirmed(e.target.checked);
+                        if (authError) setAuthError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-[#0F5F2F] shrink-0"
+                    />
+                    <span className="leading-snug text-[#171C19]/80 dark:text-[#F7F7F0]/80">
+                      I confirm I am 18+ (or have parent/guardian consent where permitted by law){' '}
+                      <span className="text-red-600">*</span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={marketingOptIn}
+                      onChange={(e) => setMarketingOptIn(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#0F5F2F] shrink-0"
+                    />
+                    <span className="leading-snug text-[#171C19]/70 dark:text-[#F7F7F0]/70">
+                      Optional: send me Vusani updates and tips (unsubscribe anytime in Settings).
+                    </span>
+                  </label>
+                </div>
+              )}
               <button
                 type="submit"
                 disabled={authBusy}
-                className="w-full py-3 rounded-xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white font-semibold text-sm transition-colors disabled:opacity-60"
+                className="w-full min-h-[44px] py-3 rounded-xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white font-semibold text-sm transition-colors duration-200 ease-out disabled:opacity-60"
               >
                 {authBusy
                   ? 'Please wait...'
                   : authMode === 'register'
-                    ? 'Create Vusani Account'
+                    ? `Create ${accountRole === 'seller' ? 'Seller' : 'Buyer'} Account`
                     : authMode === 'reset'
                       ? 'Request Password Reset'
-                      : 'Sign In with Vusani Account'}
+                      : `Sign In as ${accountRole === 'seller' ? 'Seller' : 'Buyer'}`}
               </button>
             </form>
 
@@ -840,6 +960,30 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Legal Viewer Modal (reachable from signup & footer without leaving page) */}
+      <AnimatePresence>
+        {legalModalTab && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: MOTION.exit, ease: MOTION.easing }}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+            onClick={() => setLegalModalTab(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: MOTION.enter, ease: MOTION.easing }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-3xl max-h-[85dvh] overflow-y-auto rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] p-4 sm:p-6 border border-black/10 dark:border-white/15"
+            >
+              <LegalView initialTab={legalModalTab} onClose={() => setLegalModalTab(null)} compact />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

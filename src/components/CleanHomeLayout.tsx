@@ -1,6 +1,7 @@
 import React, { ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { useTheme } from '../context/ThemeContext.tsx';
+import { MOTION } from '../lib/motion.ts';
 
 export interface CleanHomeLayoutProps {
   logo?: ReactNode;
@@ -55,8 +56,9 @@ export default function CleanHomeLayout({
       <div className="flex-1 flex flex-col justify-center py-8 sm:py-10 lg:py-12">
         {(graphic || graphicSrc) && (
           <motion.div
-            animate={{ y: [0, -10, 0], rotate: [0, 1.5, 0] }}
-            transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+            initial={{ opacity: 0, y: 10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: MOTION.enter, ease: MOTION.easing }}
             className="self-end mr-1 sm:mr-4 lg:mr-8 -mb-2 sm:-mb-4 w-[112px] h-[112px] sm:w-[144px] sm:h-[144px] lg:w-[170px] lg:h-[170px] flex items-center justify-center shrink-0"
           >
             {graphic ? (

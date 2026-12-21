@@ -192,8 +192,10 @@ export const DEFAULT_HOME_LAYOUT: HomeSectionItem[] = [
   { id: 'quick_tools', label: 'Quick-Access Studios', visible: true },
 ];
 
+export const DEFAULT_BOTTOM_TAB_FEATURES: AppFeatureId[] = ['marketplace', 'ai-partner', 'mukando'];
+
 export const DEFAULT_BOTTOM_NAV: BottomNavConfig = {
-  pinnedTabs: ['/', '/ai', '/market', '/reels', '/tutorials', '/wallet'],
+  pinnedTabs: ['/', '/market', '/ai', '/ecosystem'],
 };
 
 export const DEFAULT_FUN_PREFS: FunPrefs = {
@@ -355,6 +357,7 @@ export function getBottomNavConfig(): BottomNavConfig {
     const legacyDefaults = [
       ['/', '/ai', '/studios', '/reels', '/jobs', '/profile'],
       ['/', '/ai', '/market', '/studios', '/reels', '/profile'],
+      ['/', '/ai', '/market', '/reels', '/tutorials', '/wallet'],
     ];
     const matchesLegacy = legacyDefaults.some(
       (def) =>

@@ -35,6 +35,10 @@ export interface UserProfile {
   referralProWeeksGranted?: number;
   registrationSteps?: Record<string, boolean>;
   wishlistListingIds?: number[];
+  marketingOptIn?: boolean;
+  termsAcceptedAt?: string | null;
+  privacyAcceptedAt?: string | null;
+  ageConfirmed?: boolean;
 }
 
 export interface BusinessProfile {
@@ -70,13 +74,16 @@ interface AuthContextValue {
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   refreshWorkspace: () => Promise<void>;
-  loginVusani: (email: string, password: string) => Promise<void>;
+  loginVusani: (email: string, password: string, expectedRole?: 'buyer' | 'seller') => Promise<void>;
   registerVusani: (input: {
     displayName: string;
     email: string;
     password: string;
     role: string;
     referralCode?: string;
+    acceptedTerms?: boolean;
+    ageConfirmed?: boolean;
+    marketingOptIn?: boolean;
   }) => Promise<void>;
   continueAsGuest: () => void;
   upgradeGuestAccount: (input: {
@@ -255,12 +262,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [applyWorkspaceState, notify, refreshWorkspace]);
 
-  const loginVusani = async (email: string, password: string) => {
+  const loginVusani = async (email: string, password: string, expectedRole?: 'buyer' | 'seller') => {
     const cleanEmail = email.trim();
     try {
       const res = await apiFetch<{ token: string; user: UserProfile }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: cleanEmail, password }),
+        body: JSON.stringify({ email: cleanEmail, password, expectedRole }),
       });
       setAuthToken(res.token);
       writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
@@ -270,7 +277,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: cleanEmail.toLowerCase(),
         password,
         displayName: res.user.displayName || 'Founder',
-        role: res.user.role || 'entrepreneur',
+        role: res.user.role || expectedRole || 'buyer',
         createdAt: new Date().toISOString(),
       });
       await refreshWorkspace();
@@ -284,6 +291,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const localAcc = findLocalAccount(cleanEmail, password);
       if (localAcc) {
+        const localIsSeller =
+          localAcc.role === 'seller' ||
+          localAcc.role === 'business_owner' ||
+          localAcc.role === 'service_provider';
+        if (expectedRole === 'seller' && localAcc.role !== 'admin' && !localIsSeller) {
+          throw new Error('This email is registered as a Buyer account. Switch to Buyer login to continue.');
+        }
+        if (expectedRole === 'buyer' && localAcc.role !== 'admin' && localIsSeller) {
+          throw new Error('This email is registered as a Seller account. Switch to Seller login to continue.');
+        }
         const localUser = createDefaultUserProfile({
           uid: localAcc.uid,
           email: localAcc.email,
@@ -299,14 +316,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      // If no matching local account yet, allow instant local sign-in on device
+      // If no matching local account yet, allow instant local sign-in on device with selected role
       const fallbackName = cleanEmail.split('@')[0] || 'Founder';
       const createdLocal = {
         uid: `local-${Date.now()}`,
         email: cleanEmail.toLowerCase(),
         password,
         displayName: fallbackName,
-        role: 'entrepreneur',
+        role: expectedRole || 'buyer',
         createdAt: new Date().toISOString(),
       };
       saveLocalAccount(createdLocal);
@@ -331,6 +348,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     password: string;
     role: string;
     referralCode?: string;
+    acceptedTerms?: boolean;
+    ageConfirmed?: boolean;
+    marketingOptIn?: boolean;
   }) => {
     const cleanEmail = input.email.trim();
     const cleanName = input.displayName.trim() || 'Founder';
@@ -343,6 +363,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           displayName: cleanName,
           email: cleanEmail,
           referralCode: cleanRef,
+          acceptedTerms: input.acceptedTerms,
+          ageConfirmed: input.ageConfirmed,
+          marketingOptIn: input.marketingOptIn,
         }),
       });
       setAuthToken(res.token);

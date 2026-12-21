@@ -160,13 +160,13 @@ export const CreativeStudioTool: React.FC = () => {
             placeholder="Business Name"
             value={form.businessName}
             onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           />
           <div className="grid grid-cols-2 gap-3">
             <select
               value={form.assetType}
               onChange={(e) => setForm({ ...form, assetType: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             >
               <option value="logo">Business Logo</option>
               <option value="social_graphic">Social Graphic</option>
@@ -178,7 +178,7 @@ export const CreativeStudioTool: React.FC = () => {
             <select
               value={form.platform}
               onChange={(e) => setForm({ ...form, platform: e.target.value })}
-              className="rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
             >
               <option value="instagram">Instagram</option>
               <option value="whatsapp">WhatsApp Status / Catalog</option>
@@ -192,7 +192,7 @@ export const CreativeStudioTool: React.FC = () => {
             placeholder="Describe your product offer, pricing, or brand message..."
             value={form.offerDetails}
             onChange={(e) => setForm({ ...form, offerDetails: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
           />
           <div className="grid grid-cols-2 gap-3">
             <label className="text-xs flex items-center justify-between rounded-xl border border-black/15 dark:border-white/15 px-3 py-2">
@@ -207,7 +207,7 @@ export const CreativeStudioTool: React.FC = () => {
           <button
             type="submit"
             disabled={generating}
-            className="w-full py-3 rounded-xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-sm font-semibold disabled:opacity-60"
+            className="w-full h-[52px] rounded-[16px] bg-[var(--vusani-primary,#0F5F2F)] hover:opacity-90 text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
           >
             {generating ? 'Designing Visual & Campaign...' : 'Generate Creative Package'}
           </button>
@@ -258,7 +258,7 @@ export const CreativeStudioTool: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-xl overflow-hidden border border-black/10 dark:border-white/10 max-w-md mx-auto bg-[#F7F7F0]">
+            <div className="rounded-[16px] overflow-hidden border border-[#E8EDE9] dark:border-white/10 max-w-md mx-auto bg-white">
               <img
                 src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
                   selected.svgMarkup
@@ -272,7 +272,7 @@ export const CreativeStudioTool: React.FC = () => {
               />
             </div>
 
-            <div className="rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] p-4">
+            <div className="rounded-[16px] border border-[#E8EDE9] dark:border-white/10 bg-white dark:bg-[#0D1310] p-4">
               <p className="text-xs font-semibold">Ready-to-Post Caption ({selected.platform})</p>
               <p className="text-sm mt-1 whitespace-pre-wrap">{selected.caption}</p>
             </div>
@@ -408,7 +408,7 @@ export const DocumentGeneratorTool: React.FC = () => {
           <select
             value={form.docType}
             onChange={(e) => setForm({ ...form, docType: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           >
             <option value="proposal">Business Proposal</option>
             <option value="company_profile">Company Profile</option>
@@ -426,14 +426,14 @@ export const DocumentGeneratorTool: React.FC = () => {
             placeholder="Your Business Name"
             value={form.businessName}
             onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           />
           <input
             type="text"
             placeholder="Recipient / Client / Partner Name"
             value={form.recipientOrPartner}
             onChange={(e) => setForm({ ...form, recipientOrPartner: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
           />
           <textarea
             rows={4}
@@ -441,7 +441,7 @@ export const DocumentGeneratorTool: React.FC = () => {
             placeholder="Key scope, pricing, timeline, or terms to include..."
             value={form.details}
             onChange={(e) => setForm({ ...form, details: e.target.value })}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3.5 py-2 text-sm"
+            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
           />
           <button
             type="submit"
@@ -532,7 +532,7 @@ export const DocumentGeneratorTool: React.FC = () => {
               rows={18}
               value={selected.content}
               onChange={(e) => setSelected({ ...selected, content: e.target.value })}
-              className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-[#F7F7F0] dark:bg-[#0D1310] p-4 text-sm leading-relaxed font-sans"
+              className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/10 bg-white dark:bg-[#0D1310] p-4 text-[14px] leading-relaxed font-sans outline-none"
             />
           </div>
         )}

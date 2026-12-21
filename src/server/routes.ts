@@ -19,6 +19,7 @@ import {
   consultancyServices,
   contactInquiries,
   creativeAssets,
+  deliveryTracking,
   financialBudgets,
   financialTransactions,
   generatedDocuments,
@@ -72,6 +73,12 @@ import {
 } from './ai.ts';
 import { checkEnv, env } from './env.ts';
 import { getLiveMarketSnapshot } from './marketData.ts';
+import {
+  detectRealVideoExt,
+  isReservedName,
+  isValidImageDataUrlOrUrl,
+  normalizeUserText,
+} from './security.ts';
 
 export const apiRouter = Router();
 
@@ -137,29 +144,47 @@ apiRouter.post('/public/contact', async (req: Request, res: Response) => {
 
 // ================= VUSANI & GUEST AUTHENTICATION =================
 
-const ALLOWED_SIGNUP_ROLES = [
-  'entrepreneur',
-  'business_owner',
-  'service_provider',
-  'customer',
-  'student',
-];
+const ALLOWED_SIGNUP_ROLES = ['buyer', 'seller'];
 
 apiRouter.post('/auth/register', async (req: Request, res: Response) => {
   try {
-    const { displayName, email, password, role, referralCode } = req.body ?? {};
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    const cleanName = String(displayName || '').trim().slice(0, 120);
+    const {
+      displayName,
+      email,
+      password,
+      role,
+      referralCode,
+      acceptedTerms,
+      ageConfirmed,
+      marketingOptIn,
+    } = req.body ?? {};
+    const normalizedEmail = String(email || '').trim().toLowerCase().slice(0, 180);
+    const rawName = normalizeUserText(displayName, 200);
+    if (rawName.length < 2 || rawName.length > 52) {
+      return res.status(400).json({ error: 'Please enter a full name between 2 and 52 characters.' });
+    }
+    const cleanName = rawName;
     const rawPassword = String(password || '');
-
-    if (cleanName.length < 2) {
-      return res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+    if (isReservedName(cleanName)) {
+      return res.status(400).json({ error: 'That display name is reserved. Please choose another name.' });
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
-    if (rawPassword.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    if (rawPassword.length < 6 || rawPassword.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    }
+
+    const requestedRole = String(role || 'buyer').trim().toLowerCase();
+    if (!ALLOWED_SIGNUP_ROLES.includes(requestedRole) && normalizedEmail !== INITIAL_ADMIN_EMAIL.toLowerCase()) {
+      return res.status(400).json({ error: 'Signup role must be Buyer or Seller.' });
+    }
+
+    if (acceptedTerms === false) {
+      return res.status(400).json({ error: 'Please accept the Terms of Service and Privacy Policy.' });
+    }
+    if (ageConfirmed === false) {
+      return res.status(400).json({ error: 'Please confirm you meet the minimum age requirement.' });
     }
 
     const existing = await db
@@ -171,12 +196,12 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
     if (existing.length > 0) {
       return res.status(409).json({
         error:
-          'This Vusani account is already taken. Sign-in is blocked — please sign in with your password or choose a different email.',
+          'Unable to create account with that email. Please sign in or use a different email address.',
       });
     }
 
     let referredByUserId: number | null = null;
-    const cleanRef = String(referralCode || '').trim().toUpperCase();
+    const cleanRef = normalizeUserText(referralCode, 32).toUpperCase();
     if (cleanRef) {
       const [referrer] = await db
         .select({ id: users.id })
@@ -189,15 +214,19 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
     }
 
     const assignedRole =
-      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase()
-        ? 'admin'
-        : ALLOWED_SIGNUP_ROLES.includes(String(role))
-          ? String(role)
-          : 'entrepreneur';
+      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase() ? 'admin' : requestedRole;
 
     const today = new Date().toISOString().slice(0, 10);
     const uid = `vusani_${crypto.randomUUID()}`;
-    const myRefCode = `VUS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const myRefCode = `VUS-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+    const nowIso = new Date().toISOString();
+    const consentSteps: Record<string, any> = {
+      _termsAcceptedAt: acceptedTerms === true ? nowIso : null,
+      _privacyAcceptedAt: acceptedTerms === true ? nowIso : null,
+      _ageConfirmed: ageConfirmed === true,
+      _marketingOptIn: marketingOptIn === true,
+    };
 
     const [created] = await db
       .insert(users)
@@ -207,13 +236,14 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
         displayName: cleanName,
         passwordHash: hashPassword(rawPassword),
         isGuest: false,
-        emailVerified: true,
+        emailVerified: false,
         role: assignedRole,
         lastActiveDate: today,
         xp: 50,
         streakDays: 1,
         referralCode: myRefCode,
         referredByUserId,
+        registrationSteps: consentSteps as any,
       })
       .returning();
 
@@ -241,7 +271,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
 
 apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body ?? {};
+    const { email, password, expectedRole } = req.body ?? {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
 
@@ -261,6 +291,20 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
 
     if (found.isSuspended) {
       return res.status(403).json({ error: 'Account is suspended by an administrator.' });
+    }
+
+    const userRole = String(found.role || 'buyer');
+    const isSellerAccount =
+      userRole === 'seller' || userRole === 'business_owner' || userRole === 'service_provider';
+    if (expectedRole === 'seller' && userRole !== 'admin' && !isSellerAccount) {
+      return res.status(403).json({
+        error: 'This email is registered as a Buyer account. Switch to Buyer login to continue.',
+      });
+    }
+    if (expectedRole === 'buyer' && userRole !== 'admin' && isSellerAccount) {
+      return res.status(403).json({
+        error: 'This email is registered as a Seller account. Switch to Seller login to continue.',
+      });
     }
 
     const activeUser = (await touchUserLoginActivity(found.id)) || found;
@@ -343,18 +387,21 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
     }
 
     const { displayName, email, password, role } = req.body ?? {};
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    const cleanName = String(displayName || '').trim().slice(0, 120);
+    const normalizedEmail = String(email || '').trim().toLowerCase().slice(0, 180);
+    const cleanName = normalizeUserText(displayName, 52);
     const rawPassword = String(password || '');
 
-    if (cleanName.length < 2) {
-      return res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+    if (cleanName.length < 2 || cleanName.length > 52) {
+      return res.status(400).json({ error: 'Please enter a full name between 2 and 52 characters.' });
+    }
+    if (isReservedName(cleanName)) {
+      return res.status(400).json({ error: 'That display name is reserved. Please choose another name.' });
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
-    if (rawPassword.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    if (rawPassword.length < 6 || rawPassword.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
     }
 
     const existing = await db
@@ -366,16 +413,16 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
     if (existing.length > 0) {
       return res.status(409).json({
         error:
-          'This Vusani account is already taken. Sign-in is blocked — choose a different email to save this guest workspace.',
+          'Unable to save guest workspace with that email. Please choose a different email address.',
       });
     }
 
+    const requestedRole = String(role || 'buyer').trim().toLowerCase();
+    if (!ALLOWED_SIGNUP_ROLES.includes(requestedRole) && normalizedEmail !== INITIAL_ADMIN_EMAIL.toLowerCase()) {
+      return res.status(400).json({ error: 'Account role must be Buyer or Seller.' });
+    }
     const assignedRole =
-      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase()
-        ? 'admin'
-        : ALLOWED_SIGNUP_ROLES.includes(String(role))
-          ? String(role)
-          : current.role;
+      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase() ? 'admin' : requestedRole;
 
     const [updated] = await db
       .update(users)
@@ -384,7 +431,7 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
         displayName: cleanName,
         passwordHash: hashPassword(rawPassword),
         isGuest: false,
-        emailVerified: true,
+        emailVerified: false,
         role: assignedRole,
       })
       .where(eq(users.id, current.id))
@@ -448,30 +495,50 @@ apiRouter.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {
 apiRouter.patch('/me', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
-    const { displayName, role, country, city, bio, dashboardLayout, registrationSteps, wishlistListingIds } = req.body ?? {};
-    const allowedRoles = ['entrepreneur', 'business_owner', 'service_provider', 'customer', 'student'];
-    const nextRole =
-      user.role === 'admin' && role === 'admin'
-        ? 'admin'
-        : allowedRoles.includes(role)
-          ? role
-          : user.role;
+    const { displayName, country, city, bio, dashboardLayout, registrationSteps, wishlistListingIds, marketingOptIn } =
+      req.body ?? {};
 
+    let nextDisplayName = user.displayName;
+    if (displayName !== undefined) {
+      const cleaned = normalizeUserText(displayName, 52);
+      if (cleaned.length < 2) {
+        return res.status(400).json({ error: 'Display name must be between 2 and 52 characters.' });
+      }
+      if (isReservedName(cleaned) && user.role !== 'admin') {
+        return res.status(400).json({ error: 'That display name is reserved.' });
+      }
+      nextDisplayName = cleaned;
+    }
+
+    const prevSteps =
+      user.registrationSteps && typeof user.registrationSteps === 'object' && !Array.isArray(user.registrationSteps)
+        ? { ...(user.registrationSteps as Record<string, any>) }
+        : {};
+    const mergedSteps: Record<string, any> =
+      registrationSteps && typeof registrationSteps === 'object' && !Array.isArray(registrationSteps)
+        ? { ...registrationSteps }
+        : { ...prevSteps };
+    // Preserve server-recorded legal consent timestamps; only update _marketingOptIn via explicit boolean.
+    mergedSteps._termsAcceptedAt = prevSteps._termsAcceptedAt ?? null;
+    mergedSteps._privacyAcceptedAt = prevSteps._privacyAcceptedAt ?? null;
+    mergedSteps._ageConfirmed = Boolean(prevSteps._ageConfirmed);
+    mergedSteps._marketingOptIn =
+      typeof marketingOptIn === 'boolean' ? marketingOptIn : Boolean(prevSteps._marketingOptIn);
+
+    // Users cannot edit their own role — only server-verified admin endpoint may change roles.
     const [updated] = await db
       .update(users)
       .set({
-        displayName: displayName !== undefined ? String(displayName).slice(0, 120) : user.displayName,
-        role: nextRole,
-        country: country !== undefined ? String(country).slice(0, 80) : user.country,
-        city: city !== undefined ? String(city).slice(0, 80) : user.city,
-        bio: bio !== undefined ? String(bio).slice(0, 600) : user.bio,
-        dashboardLayout: Array.isArray(dashboardLayout) ? dashboardLayout : user.dashboardLayout,
-        registrationSteps:
-          registrationSteps && typeof registrationSteps === 'object'
-            ? registrationSteps
-            : user.registrationSteps,
+        displayName: nextDisplayName,
+        country: country !== undefined ? normalizeUserText(country, 80) : user.country,
+        city: city !== undefined ? normalizeUserText(city, 80) : user.city,
+        bio: bio !== undefined ? normalizeUserText(bio, 600) : user.bio,
+        dashboardLayout: Array.isArray(dashboardLayout)
+          ? dashboardLayout.slice(0, 12).map((s) => normalizeUserText(s, 40))
+          : user.dashboardLayout,
+        registrationSteps: mergedSteps as any,
         wishlistListingIds: Array.isArray(wishlistListingIds)
-          ? wishlistListingIds.map(Number).filter((n) => !Number.isNaN(n))
+          ? wishlistListingIds.slice(0, 200).map(Number).filter((n) => Number.isInteger(n) && n > 0)
           : user.wishlistListingIds,
       })
       .where(eq(users.id, user.id))
@@ -481,6 +548,66 @@ apiRouter.patch('/me', requireAuth, async (req: AuthRequest, res: Response) => {
   } catch (error) {
     console.error('Update /me error:', error);
     res.status(500).json({ error: 'Failed to update profile.' });
+  }
+});
+
+apiRouter.get('/me/export', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.dbUser!.id;
+    const [userBusinesses, userPlans, userTx, userOrders, userPayments] = await Promise.all([
+      db.select().from(businesses).where(eq(businesses.userId, userId)),
+      db.select().from(businessPlans).where(eq(businessPlans.userId, userId)),
+      db.select().from(financialTransactions).where(eq(financialTransactions.userId, userId)),
+      db.select().from(marketplaceOrders).where(eq(marketplaceOrders.buyerUserId, userId)),
+      db.select().from(paymentOrders).where(eq(paymentOrders.userId, userId)),
+    ]);
+    res.json({
+      exportedAt: new Date().toISOString(),
+      profile: req.dbUser,
+      businesses: userBusinesses,
+      businessPlans: userPlans,
+      financialTransactions: userTx,
+      marketplaceOrders: userOrders,
+      paymentOrders: userPayments,
+    });
+  } catch (error) {
+    console.error('Export data error:', error);
+    res.status(500).json({ error: 'Failed to export account data.' });
+  }
+});
+
+apiRouter.delete('/me', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    if (user.role === 'admin') {
+      return res.status(403).json({ error: 'Administrator accounts cannot be self-deleted.' });
+    }
+    // Anonymize user profile so legally required order/payment ledgers remain intact.
+    const anonSuffix = crypto.randomBytes(6).toString('hex');
+    await db
+      .update(users)
+      .set({
+        email: `deleted_${anonSuffix}@deleted.vusani.local`,
+        displayName: 'Deleted User',
+        passwordHash: null,
+        bio: '',
+        city: '',
+        country: '',
+        isSuspended: true,
+        wishlistListingIds: [],
+        registrationSteps: { _marketingOptIn: false } as any,
+      })
+      .where(eq(users.id, user.id));
+
+    clearSessionCookie(req, res);
+    res.json({
+      deleted: true,
+      message:
+        'Your profile has been deleted and anonymized. Required financial/order records are retained solely for legal compliance.',
+    });
+  } catch (error) {
+    console.error('Delete account error:', error);
+    res.status(500).json({ error: 'Failed to delete account.' });
   }
 });
 
@@ -1541,10 +1668,18 @@ apiRouter.post('/consultancy/requests', requireAuth, async (req: AuthRequest, re
 
 // ================= VUSANI MARKETPLACE =================
 
+const MARKET_DELIVERY_FEE_USD = 2.0;
+const SELLER_DELIVERY_BONUS_RATE = 0.1;
+
+function roundMoney(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
 apiRouter.get('/marketplace', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.dbUser!.id;
-    const [listings, allUserListings, reviews] = await Promise.all([
+    const isAdmin = req.dbUser!.role === 'admin';
+    const [listings, allUserListings, reviews, trackingRows] = await Promise.all([
       db
         .select()
         .from(marketplaceListings)
@@ -1552,39 +1687,128 @@ apiRouter.get('/marketplace', requireAuth, async (req: AuthRequest, res: Respons
         .orderBy(desc(marketplaceListings.isBoosted), desc(marketplaceListings.createdAt)),
       db.select().from(marketplaceListings).where(eq(marketplaceListings.sellerUserId, userId)),
       db.select().from(marketplaceReviews).orderBy(desc(marketplaceReviews.createdAt)).limit(50),
+      db.select().from(deliveryTracking),
     ]);
 
     const myListingIds = allUserListings.map((l) => l.id);
-    const rawOrders =
-      myListingIds.length > 0
+    const rawOrders = isAdmin
+      ? await db.select().from(marketplaceOrders).orderBy(desc(marketplaceOrders.createdAt)).limit(100)
+      : myListingIds.length > 0
         ? await db
             .select()
             .from(marketplaceOrders)
-            .where(or(eq(marketplaceOrders.buyerUserId, userId), inArray(marketplaceOrders.listingId, myListingIds)))
+            .where(
+              or(
+                eq(marketplaceOrders.buyerUserId, userId),
+                eq(marketplaceOrders.sellerUserId, userId),
+                inArray(marketplaceOrders.listingId, myListingIds)
+              )
+            )
             .orderBy(desc(marketplaceOrders.createdAt))
         : await db
             .select()
             .from(marketplaceOrders)
-            .where(eq(marketplaceOrders.buyerUserId, userId))
+            .where(
+              or(
+                eq(marketplaceOrders.buyerUserId, userId),
+                eq(marketplaceOrders.sellerUserId, userId)
+              )
+            )
             .orderBy(desc(marketplaceOrders.createdAt));
 
-    const listingById = new Map(listings.map((l) => [l.id, l]));
+    const allListingById = new Map<number, (typeof listings)[number]>();
+    for (const l of listings) allListingById.set(l.id, l);
+    for (const l of allUserListings) allListingById.set(l.id, l);
+
+    const trackingByOrderId = new Map<number, (typeof trackingRows)[number]>();
+    for (const tr of trackingRows) trackingByOrderId.set(tr.orderId, tr);
+
     const enrichedOrders = rawOrders.map((o) => {
-      const lst = listingById.get(o.listingId);
+      const lst = allListingById.get(o.listingId);
+      const tr = trackingByOrderId.get(o.id) || null;
+      const sellerId = o.sellerUserId ?? lst?.sellerUserId ?? 0;
+      const isMySellerOrder = sellerId === userId;
+      const productAmount = Number(o.amountUsd || Math.max(0, o.totalUsd - (o.deliveryFeeUsd ?? MARKET_DELIVERY_FEE_USD)));
+      const deliveryFee = Number(o.deliveryFeeUsd ?? MARKET_DELIVERY_FEE_USD);
+      const deliveryBonus = Number(o.sellerDeliveryBonusUsd ?? roundMoney(deliveryFee * SELLER_DELIVERY_BONUS_RATE));
+      const vusaniKeep = Number(o.vusaniDeliveryKeepUsd ?? roundMoney(deliveryFee - deliveryBonus));
+      // Trim sensitive fields: sellers never see buyer exact GPS/address or rider tracking; buyers never see seller private phone/EcoCash.
       return {
-        ...o,
-        listingTitle: lst?.title || `Listing #${o.listingId}`,
+        id: o.id,
+        buyerUserId: o.buyerUserId,
+        sellerUserId: sellerId,
+        listingId: o.listingId,
+        quantity: o.quantity,
+        status: o.status,
+        createdAt: o.createdAt,
+        totalUsd: roundMoney(o.totalUsd),
+        amountUsd: roundMoney(productAmount),
+        deliveryFeeUsd: roundMoney(deliveryFee),
+        sellerDeliveryBonusUsd: isMySellerOrder || isAdmin ? roundMoney(deliveryBonus) : 0,
+        vusaniDeliveryKeepUsd: isAdmin ? roundMoney(vusaniKeep) : 0,
+        deliveryAddress: isAdmin || o.buyerUserId === userId ? o.deliveryAddress : '',
+        buyerLat: isAdmin ? o.buyerLat : null,
+        buyerLng: isAdmin ? o.buyerLng : null,
+        listingTitle: lst?.title || `Product #${o.listingId}`,
+        productImageUrl: lst?.imageUrl || '',
+        productCity: lst?.city || lst?.location || 'Harare',
         sellerBusiness: lst?.businessName || 'Vusani Seller',
-        sellerWhatsapp: lst?.sellerWhatsapp || '',
-        sellerEcocash: lst?.sellerEcocash || '',
-        isSellerOrder: lst?.sellerUserId === userId,
+        isSellerOrder: isMySellerOrder,
+        tracking: isAdmin && tr ? { lat: tr.lat, lng: tr.lng, updatedAt: tr.updatedAt } : null,
       };
     });
 
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const sellerOrders = enrichedOrders.filter(
+      (o) => o.isSellerOrder && o.status !== 'cancelled'
+    );
+    const todaySellerOrders = sellerOrders.filter((o) => {
+      const created = o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '';
+      return created === todayKey;
+    });
+
+    const sellerStats = {
+      todaySalesUsd: roundMoney(todaySellerOrders.reduce((s, o) => s + o.amountUsd, 0)),
+      todayDeliveryBonusUsd: roundMoney(todaySellerOrders.reduce((s, o) => s + o.sellerDeliveryBonusUsd, 0)),
+      totalProductEarningsUsd: roundMoney(sellerOrders.reduce((s, o) => s + o.amountUsd, 0)),
+      totalDeliveryBonusUsd: roundMoney(sellerOrders.reduce((s, o) => s + o.sellerDeliveryBonusUsd, 0)),
+      totalSellerEarningsUsd: roundMoney(
+        sellerOrders.reduce((s, o) => s + o.amountUsd + o.sellerDeliveryBonusUsd, 0)
+      ),
+      pendingPrepareCount: sellerOrders.filter((o) =>
+        ['new', 'paid', 'preparing'].includes(o.status)
+      ).length,
+    };
+
+    // Trim seller private contact/EcoCash numbers from public buyer listing rows
+    const trimmedListings = listings.map((l) => ({
+      id: l.id,
+      sellerUserId: l.sellerUserId,
+      businessName: l.businessName,
+      title: l.title,
+      listingType: l.listingType,
+      category: l.category,
+      location: l.location,
+      city: l.city,
+      priceUsd: l.priceUsd,
+      stock: l.stock,
+      description: l.description,
+      imageUrl: l.imageUrl,
+      isBoosted: l.isBoosted,
+      isVerifiedSeller: l.isVerifiedSeller,
+      ratingAvg: l.ratingAvg,
+      reviewCount: l.reviewCount,
+      createdAt: l.createdAt,
+    }));
+
     res.json({
-      listings,
+      listings: trimmedListings,
+      myListings: allUserListings,
       orders: enrichedOrders,
       reviews,
+      sellerStats,
+      deliveryFeeUsd: MARKET_DELIVERY_FEE_USD,
+      sellerDeliveryBonusRate: SELLER_DELIVERY_BONUS_RATE,
       wishlistListingIds: req.dbUser!.wishlistListingIds || [],
     });
   } catch (error) {
@@ -1596,22 +1820,56 @@ apiRouter.get('/marketplace', requireAuth, async (req: AuthRequest, res: Respons
 apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
+    const userRole = String(user.role || 'buyer');
+    const isSeller =
+      userRole === 'seller' ||
+      userRole === 'business_owner' ||
+      userRole === 'service_provider' ||
+      userRole === 'admin';
+    if (!isSeller) {
+      return res.status(403).json({
+        error: 'Only Seller accounts can list products. Please sign in with a Seller account.',
+      });
+    }
     const {
       businessName,
       title,
       listingType,
       category,
       location,
+      city,
       priceUsd,
+      stock,
+      lat,
+      lng,
       description,
       imageUrl,
       sellerWhatsapp,
       sellerEcocash,
       isBoosted,
     } = req.body ?? {};
-    if (!businessName || !title || !category || !priceUsd || !description) {
-      return res.status(400).json({ error: 'All listing details are required.' });
+    const cleanTitle = normalizeUserText(title, 120);
+    if (cleanTitle.length < 2) {
+      return res.status(400).json({ error: 'Product name must be at least 2 characters.' });
     }
+    const priceNum = Number(priceUsd);
+    if (!Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 1_000_000) {
+      return res.status(400).json({ error: 'Enter a valid positive product price.' });
+    }
+    const cleanStock = Math.floor(Number(stock ?? 1));
+    if (!Number.isInteger(cleanStock) || cleanStock < 0 || cleanStock > 1_000_000) {
+      return res.status(400).json({ error: 'Stock must be zero or a positive whole number.' });
+    }
+    const photoCheck = isValidImageDataUrlOrUrl(imageUrl);
+    if (!photoCheck.ok) {
+      return res.status(400).json({ error: 'Product photo must be a real JPEG, PNG, or WebP image (no SVG/scripts).' });
+    }
+
+    const parsedLat = lat !== undefined && lat !== null && lat !== '' && Number.isFinite(Number(lat)) ? Number(lat) : null;
+    const parsedLng = lng !== undefined && lng !== null && lng !== '' && Number.isFinite(Number(lng)) ? Number(lng) : null;
+    const cleanCity = normalizeUserText(city || user.city || 'Harare', 80);
+    const cleanBusiness = normalizeUserText(businessName || user.displayName || 'Vusani Seller', 80);
+    const cleanCategory = normalizeUserText(category || 'General', 40);
 
     const existingSellerListings = await db
       .select({ id: marketplaceListings.id })
@@ -1625,16 +1883,20 @@ apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, re
       .insert(marketplaceListings)
       .values({
         sellerUserId: user.id,
-        businessName: String(businessName),
-        title: String(title),
+        businessName: cleanBusiness,
+        title: cleanTitle,
         listingType: listingType === 'service' ? 'service' : 'product',
-        category: String(category),
-        location: String(location || 'Harare, Zimbabwe'),
-        priceUsd: Math.max(0, Number(priceUsd)),
-        description: String(description),
-        imageUrl: String(imageUrl || ''),
-        sellerWhatsapp: String(sellerWhatsapp || '').slice(0, 40),
-        sellerEcocash: String(sellerEcocash || '').slice(0, 40),
+        category: cleanCategory,
+        location: normalizeUserText(location || `${cleanCity}, Zimbabwe`, 120),
+        city: cleanCity,
+        priceUsd: roundMoney(priceNum),
+        stock: cleanStock,
+        lat: parsedLat,
+        lng: parsedLng,
+        description: normalizeUserText(description || cleanTitle, 1500),
+        imageUrl: photoCheck.value,
+        sellerWhatsapp: normalizeUserText(sellerWhatsapp, 40),
+        sellerEcocash: normalizeUserText(sellerEcocash, 40),
         isBoosted: Boolean(isBoosted) && canBoost,
         isVerifiedSeller: isVerified,
       })
@@ -1642,7 +1904,6 @@ apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, re
 
     await awardUserXp(user.id, 80);
 
-    // Referral reward: Friend lists first product -> referrer gets 1 week Pro Free
     if (existingSellerListings.length === 0 && user.referredByUserId) {
       const [referrer] = await db
         .select()
@@ -1668,7 +1929,7 @@ apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, re
     res.status(201).json({ listing: created });
   } catch (error) {
     console.error('Create listing error:', error);
-    res.status(500).json({ error: 'Failed to publish marketplace listing.' });
+    res.status(500).json({ error: 'Failed to publish product.' });
   }
 });
 
@@ -1719,42 +1980,112 @@ apiRouter.post('/marketplace/wishlist/toggle', requireAuth, async (req: AuthRequ
 
 apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const { listingId, orderType, quantity, note, paymentMethod, paymentRef, proofOfPaymentUrl } = req.body ?? {};
+    const {
+      listingId,
+      quantity,
+      note,
+      paymentMethod,
+      paymentRef,
+      buyerLat,
+      buyerLng,
+      deliveryAddress,
+    } = req.body ?? {};
+    const parsedListingId = Number(listingId);
+    if (!Number.isInteger(parsedListingId) || parsedListingId <= 0) {
+      return res.status(400).json({ error: 'Valid product ID is required.' });
+    }
+    const qty = Number(quantity ?? 1);
+    if (!Number.isInteger(qty) || qty <= 0 || qty > 100) {
+      return res.status(400).json({ error: 'Quantity must be a whole number between 1 and 100.' });
+    }
+
     const [listing] = await db
       .select()
       .from(marketplaceListings)
-      .where(eq(marketplaceListings.id, Number(listingId)))
+      .where(eq(marketplaceListings.id, parsedListingId))
       .limit(1);
-    if (!listing) return res.status(404).json({ error: 'Listing not found.' });
+    if (!listing) return res.status(404).json({ error: 'Product not found.' });
 
-    const qty = Math.max(1, Number(quantity || 1));
+    if (listing.stock < qty) {
+      return res.status(409).json({
+        error: listing.stock <= 0 ? 'This product is out of stock.' : `Only ${listing.stock} left in stock.`,
+      });
+    }
+
+    // Atomic conditional stock decrement prevents negative stock and double-tap overselling
+    const [reserved] = await db
+      .update(marketplaceListings)
+      .set({ stock: sql`${marketplaceListings.stock} - ${qty}` })
+      .where(and(eq(marketplaceListings.id, listing.id), sql`${marketplaceListings.stock} >= ${qty}`))
+      .returning();
+
+    if (!reserved) {
+      return res.status(409).json({ error: 'Stock changed — please refresh and try again.' });
+    }
+
+    // Server-authoritative split: NEVER trust price/fees/status sent by the client.
+    const amountUsd = roundMoney(Number(listing.priceUsd) * qty);
+    const deliveryFeeUsd = MARKET_DELIVERY_FEE_USD;
+    const sellerDeliveryBonusUsd = roundMoney(deliveryFeeUsd * SELLER_DELIVERY_BONUS_RATE);
+    const vusaniDeliveryKeepUsd = roundMoney(deliveryFeeUsd - sellerDeliveryBonusUsd);
+    const totalUsd = roundMoney(amountUsd + deliveryFeeUsd);
+
+    const parsedBuyerLat =
+      buyerLat !== undefined && buyerLat !== null && buyerLat !== '' && Number.isFinite(Number(buyerLat))
+        ? Number(buyerLat)
+        : null;
+    const parsedBuyerLng =
+      buyerLng !== undefined && buyerLng !== null && buyerLng !== '' && Number.isFinite(Number(buyerLng))
+        ? Number(buyerLng)
+        : null;
+
+    const secureRef = `VUS-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+
     const [created] = await db
       .insert(marketplaceOrders)
       .values({
         buyerUserId: req.dbUser!.id,
+        sellerUserId: listing.sellerUserId,
         listingId: listing.id,
-        orderType: orderType === 'order' ? 'order' : 'enquiry',
+        orderType: 'order',
         quantity: qty,
-        totalUsd: listing.priceUsd * qty,
-        note: String(note || ''),
-        status: proofOfPaymentUrl ? 'paid' : 'new',
-        paymentMethod: String(paymentMethod || ''),
-        paymentRef: String(paymentRef || `VUS-${Date.now().toString().slice(-6)}`),
-        proofOfPaymentUrl: String(proofOfPaymentUrl || '').slice(0, 2000000),
+        amountUsd,
+        deliveryFeeUsd,
+        sellerDeliveryBonusUsd,
+        vusaniDeliveryKeepUsd,
+        totalUsd,
+        buyerLat: parsedBuyerLat,
+        buyerLng: parsedBuyerLng,
+        deliveryAddress: normalizeUserText(deliveryAddress, 240),
+        note: normalizeUserText(note, 500),
+        status: 'awaiting_payment', // Never mark 'paid' until server confirms payment gateway
+        paymentMethod: normalizeUserText(paymentMethod || 'paynow', 40),
+        paymentRef: secureRef,
       })
       .returning();
+
+    // Seed initial pickup coordinate in delivery_tracking if product has lat/lng
+    if (listing.lat !== null && listing.lng !== null) {
+      await db
+        .insert(deliveryTracking)
+        .values({ orderId: created.id, lat: listing.lat, lng: listing.lng })
+        .onConflictDoNothing();
+    }
+
     res.status(201).json({ order: created });
   } catch (error) {
     console.error('Create marketplace order error:', error);
-    res.status(500).json({ error: 'Failed to submit order/enquiry.' });
+    res.status(500).json({ error: 'Failed to place order.' });
   }
 });
 
 apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.dbUser!.id;
+    const isAdmin = req.dbUser!.role === 'admin';
     const orderId = Number(req.params.id);
-    const { status, proofOfPaymentUrl, paymentRef, paymentMethod } = req.body ?? {};
+    const { status } = req.body ?? {};
+    const requested = String(status || '').trim();
 
     const [order] = await db
       .select()
@@ -1769,40 +2100,153 @@ apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthR
       .where(eq(marketplaceListings.id, order.listingId))
       .limit(1);
 
-    const isSeller = listing?.sellerUserId === userId;
+    const isSeller = (order.sellerUserId ?? listing?.sellerUserId) === userId;
     const isBuyer = order.buyerUserId === userId;
-    if (!isSeller && !isBuyer) {
+    if (!isSeller && !isBuyer && !isAdmin) {
       return res.status(403).json({ error: 'Not authorized to update this order.' });
     }
 
-    const allowedStatuses = ['new', 'paid', 'packed', 'delivered', 'cancelled'];
-    let nextStatus = order.status;
-    if (status && allowedStatuses.includes(String(status))) {
-      if (isSeller || (isBuyer && ['paid', 'cancelled'].includes(String(status)))) {
-        nextStatus = String(status);
-      }
-    } else if (proofOfPaymentUrl && isBuyer) {
-      nextStatus = 'paid';
+    // Role-strict transitions: Vusani internal rider statuses are admin-only!
+    const sellerAllowed = ['preparing', 'ready_for_pickup'];
+    const buyerAllowed = ['cancelled'];
+    const adminAllowed = ['paid', 'preparing', 'ready_for_pickup', 'picked_up', 'on_the_way', 'delivered', 'cancelled'];
+
+    let allowed = false;
+    if (isAdmin && adminAllowed.includes(requested)) allowed = true;
+    else if (isSeller && sellerAllowed.includes(requested)) allowed = true;
+    else if (isBuyer && buyerAllowed.includes(requested) && ['new', 'paid', 'preparing'].includes(order.status)) {
+      allowed = true;
+    }
+
+    if (!allowed) {
+      return res.status(403).json({
+        error: 'Status change not allowed for your role. Only Vusani admin can update rider delivery progress.',
+      });
     }
 
     const [updated] = await db
       .update(marketplaceOrders)
-      .set({
-        status: nextStatus,
-        proofOfPaymentUrl:
-          proofOfPaymentUrl !== undefined
-            ? String(proofOfPaymentUrl).slice(0, 2000000)
-            : order.proofOfPaymentUrl,
-        paymentRef: paymentRef !== undefined ? String(paymentRef) : order.paymentRef,
-        paymentMethod: paymentMethod !== undefined ? String(paymentMethod) : order.paymentMethod,
-      })
+      .set({ status: requested })
       .where(eq(marketplaceOrders.id, orderId))
       .returning();
 
     res.json({ order: updated });
   } catch (error) {
     console.error('Order status update error:', error);
-    res.status(500).json({ error: 'Failed to update order tracking status.' });
+    res.status(500).json({ error: 'Failed to update order status.' });
+  }
+});
+
+apiRouter.get('/marketplace/orders/:id/tracking', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.dbUser!.id;
+    const isAdmin = req.dbUser!.role === 'admin';
+    const orderId = Number(req.params.id);
+
+    const [order] = await db
+      .select()
+      .from(marketplaceOrders)
+      .where(eq(marketplaceOrders.id, orderId))
+      .limit(1);
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+    const [listing] = await db
+      .select()
+      .from(marketplaceListings)
+      .where(eq(marketplaceListings.id, order.listingId))
+      .limit(1);
+
+    const isSeller = (order.sellerUserId ?? listing?.sellerUserId) === userId;
+    const isBuyer = order.buyerUserId === userId;
+    if (!isSeller && !isBuyer && !isAdmin) {
+      return res.status(403).json({ error: 'Not authorized to view tracking for this order.' });
+    }
+
+    const [tracking] = await db
+      .select()
+      .from(deliveryTracking)
+      .where(eq(deliveryTracking.orderId, orderId))
+      .limit(1);
+
+    // Exact GPS coordinates & live rider tracking are strictly restricted to Vusani admin/internal riders
+    if (!isAdmin && !isBuyer) {
+      return res.json({
+        orderId,
+        status: order.status,
+        pickup: null,
+        dropoff: null,
+        tracking: null,
+      });
+    }
+
+    res.json({
+      orderId,
+      status: order.status,
+      pickup:
+        isAdmin && listing && listing.lat !== null && listing.lng !== null
+          ? { lat: listing.lat, lng: listing.lng, label: listing.businessName || listing.title }
+          : null,
+      dropoff:
+        order.buyerLat !== null && order.buyerLng !== null
+          ? { lat: order.buyerLat, lng: order.buyerLng, label: order.deliveryAddress || 'Buyer drop-off' }
+          : null,
+      tracking: isAdmin && tracking ? { lat: tracking.lat, lng: tracking.lng, updatedAt: tracking.updatedAt } : null,
+    });
+  } catch (error) {
+    console.error('Delivery tracking read error:', error);
+    res.status(500).json({ error: 'Failed to load live tracking.' });
+  }
+});
+
+apiRouter.post('/admin/orders/:id/tracking', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (req.dbUser!.role !== 'admin') {
+      return res.status(403).json({ error: 'Admin only: internal Vusani rider dispatch.' });
+    }
+    const orderId = Number(req.params.id);
+    const { lat, lng, status } = req.body ?? {};
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+      return res.status(400).json({ error: 'Valid rider lat and lng are required.' });
+    }
+
+    const [order] = await db
+      .select()
+      .from(marketplaceOrders)
+      .where(eq(marketplaceOrders.id, orderId))
+      .limit(1);
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+    const [existing] = await db
+      .select()
+      .from(deliveryTracking)
+      .where(eq(deliveryTracking.orderId, orderId))
+      .limit(1);
+
+    let tracking;
+    if (existing) {
+      [tracking] = await db
+        .update(deliveryTracking)
+        .set({ lat: Number(lat), lng: Number(lng), updatedAt: new Date() })
+        .where(eq(deliveryTracking.orderId, orderId))
+        .returning();
+    } else {
+      [tracking] = await db
+        .insert(deliveryTracking)
+        .values({ orderId, lat: Number(lat), lng: Number(lng) })
+        .returning();
+    }
+
+    if (status && ['picked_up', 'on_the_way', 'delivered'].includes(String(status))) {
+      await db
+        .update(marketplaceOrders)
+        .set({ status: String(status) })
+        .where(eq(marketplaceOrders.id, orderId));
+    }
+
+    res.json({ tracking });
+  } catch (error) {
+    console.error('Admin tracking update error:', error);
+    res.status(500).json({ error: 'Failed to update rider location.' });
   }
 });
 
@@ -2493,11 +2937,28 @@ apiRouter.get('/admin/overview', requireAuth, requireAdmin, async (_req: AuthReq
 apiRouter.patch('/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const { role, subscriptionTier, isSuspended } = req.body ?? {};
+    const allowedAdminRoles = [
+      'buyer',
+      'seller',
+      'entrepreneur',
+      'business_owner',
+      'service_provider',
+      'customer',
+      'student',
+      'admin',
+    ];
+    const nextRole =
+      role !== undefined && allowedAdminRoles.includes(String(role)) ? String(role) : undefined;
+    const allowedTiers = ['free', 'professional', 'business'];
+    const nextTier =
+      subscriptionTier !== undefined && allowedTiers.includes(String(subscriptionTier))
+        ? String(subscriptionTier)
+        : undefined;
     const [updated] = await db
       .update(users)
       .set({
-        role: role !== undefined ? String(role) : undefined,
-        subscriptionTier: subscriptionTier !== undefined ? String(subscriptionTier) : undefined,
+        role: nextRole,
+        subscriptionTier: nextTier,
         isSuspended: isSuspended !== undefined ? Boolean(isSuspended) : undefined,
       })
       .where(eq(users.id, Number(req.params.id)))
@@ -2694,8 +3155,6 @@ apiRouter.post(
   express.raw({ type: ['video/*', 'application/octet-stream'], limit: '40mb' }),
   async (req: AuthRequest, res: Response) => {
     try {
-      const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      const ext = ALLOWED_VIDEO_MIME_EXT[contentType] || '.mp4';
       const buf = req.body;
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
         return res.status(400).json({ error: 'Empty video file.' });
@@ -2704,8 +3163,16 @@ apiRouter.post(
         return res.status(400).json({ error: 'Video exceeds 40 MB limit.' });
       }
 
+      // Validate real container magic bytes — rejects PHP/EXE/SVG/HTML/XML disguised as .mp4
+      const realExt = detectRealVideoExt(buf);
+      if (!realExt) {
+        return res.status(400).json({
+          error: 'Invalid video file. Please upload a real MP4, WebM, or MOV video.',
+        });
+      }
+
       fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
-      const filename = `${crypto.randomUUID()}${ext}`;
+      const filename = `${crypto.randomUUID()}${realExt}`;
       const targetPath = path.resolve(VIDEO_UPLOAD_DIR, filename);
       if (!targetPath.startsWith(VIDEO_UPLOAD_DIR + path.sep)) {
         return res.status(400).json({ error: 'Invalid upload path.' });
@@ -2720,7 +3187,7 @@ apiRouter.post(
   }
 );
 
-apiRouter.get('/videos/media/:filename', (req: Request, res: Response) => {
+apiRouter.get('/videos/media/:filename', async (req: Request, res: Response) => {
   const rawName = String(req.params.filename || '');
   const safeName = path.basename(rawName);
   if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) {
@@ -2730,6 +3197,37 @@ apiRouter.get('/videos/media/:filename', (req: Request, res: Response) => {
   if (!targetPath.startsWith(VIDEO_UPLOAD_DIR + path.sep) || !fs.existsSync(targetPath)) {
     return res.status(404).json({ error: 'Video not found.' });
   }
+
+  // Gate paid reel videos behind server-verified ownership/purchase
+  try {
+    const mediaUrl = `/api/videos/media/${safeName}`;
+    const [vid] = await db.select().from(videos).where(eq(videos.videoUrl, mediaUrl)).limit(1);
+    if (vid && vid.forSale && Number(vid.priceUsd) > 0) {
+      const resolvedUser = await resolveOptionalAuthUser(req);
+      if (!resolvedUser) {
+        return res.status(401).json({ error: 'Sign in and unlock this reel to watch.' });
+      }
+      if (resolvedUser.role !== 'admin' && resolvedUser.id !== vid.sellerUserId) {
+        const [paid] = await db
+          .select({ id: videoSales.id })
+          .from(videoSales)
+          .where(
+            and(
+              eq(videoSales.videoId, vid.id),
+              eq(videoSales.buyerUserId, resolvedUser.id),
+              eq(videoSales.status, 'paid')
+            )
+          )
+          .limit(1);
+        if (!paid) {
+          return res.status(403).json({ error: 'Unlock this paid reel before streaming.' });
+        }
+      }
+    }
+  } catch {
+    return res.status(500).json({ error: 'Could not verify video access.' });
+  }
+
   res.sendFile(targetPath);
 });
 
@@ -2796,12 +3294,18 @@ apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
     }
 
     res.json({
-      videos: allVideos.map((v) => ({
-        ...v,
-        likesCount: likesCountByVideo[v.id] || 0,
-        likedByMe: likedVideoIds.includes(v.id),
-        comments: (commentsByVideo[v.id] || []).slice().reverse(),
-      })),
+      videos: allVideos.map((v) => {
+        const isPaid = Boolean(v.forSale && Number(v.priceUsd) > 0);
+        const isOwner = Boolean(resolvedUser && (resolvedUser.id === v.sellerUserId || resolvedUser.role === 'admin'));
+        const isUnlocked = !isPaid || isOwner || purchasedVideoIds.includes(v.id);
+        return {
+          ...v,
+          videoUrl: isUnlocked ? v.videoUrl : '', // Never expose raw paid video URL before purchase
+          likesCount: likesCountByVideo[v.id] || 0,
+          likedByMe: likedVideoIds.includes(v.id),
+          comments: (commentsByVideo[v.id] || []).slice().reverse(),
+        };
+      }),
       realBalanceUsd,
       purchasedVideoIds,
       mySales,

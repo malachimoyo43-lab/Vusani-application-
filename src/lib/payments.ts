@@ -58,9 +58,12 @@ export function simulateLocalPayment(input: {
   method: LocalPaymentMethod;
   mobileOrAccount: string;
 }): LocalPaymentReceipt {
+  const randBuf = new Uint32Array(1);
+  globalThis.crypto.getRandomValues(randBuf);
+  const code = String(100000 + (randBuf[0] % 900000));
   const receipt: LocalPaymentReceipt = {
     id: `pay-${Date.now()}`,
-    receiptCode: `VUS-${String(Math.floor(100000 + Math.random() * 900000))}`,
+    receiptCode: `VUS-${code}`,
     title: input.title,
     amountUsd: Number(input.amountUsd.toFixed(2)),
     amountZig: Math.round(input.amountUsd * APP_CONFIG.defaultZigRate),

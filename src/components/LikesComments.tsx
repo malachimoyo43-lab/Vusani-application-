@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import { Heart, MessageCircle, Send, Check } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiCall } from '../lib/api.ts';
+import { FAST_TRANSITION } from '../lib/motion.ts';
 
 export interface ReelComment {
   id: number;
@@ -108,16 +110,19 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
   return (
     <div className={minimal ? 'space-y-3' : 'pt-3 border-t border-black/8 dark:border-white/8 space-y-3'}>
       {/* Action Row */}
-      <div className={minimal ? 'flex items-center gap-7' : 'grid grid-cols-3 gap-2'}>
-        <button
+      <div className={minimal ? 'flex items-center gap-6' : 'grid grid-cols-3 gap-2'}>
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.9 }}
+          transition={FAST_TRANSITION}
           onClick={toggleLike}
           disabled={busyLike}
+          aria-label={liked ? 'Unlike reel' : 'Like reel'}
           style={minimal ? { color: liked ? c.primary : c.text } : undefined}
           className={
             minimal
-              ? 'inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1'
-              : `min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              ? 'min-h-[44px] inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1 px-1'
+              : `min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap ${
                   liked
                     ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/50'
                     : 'bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10'
@@ -125,38 +130,44 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
           }
         >
           <Heart className={`w-4 h-4 shrink-0 ${liked ? 'fill-current' : ''}`} />
-          <span className="tabular-nums">{likes}</span>
+          {(!minimal || likes > 0) && <span className="tabular-nums">{likes}</span>}
           {!minimal && <span>Likes</span>}
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.9 }}
+          transition={FAST_TRANSITION}
           onClick={() => setShowComments((v) => !v)}
+          aria-label="Toggle comments"
           style={minimal ? { color: c.text } : undefined}
           className={
             minimal
-              ? 'inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1'
-              : 'min-h-[40px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap'
+              ? 'min-h-[44px] inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1 px-1'
+              : 'min-h-[44px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap'
           }
         >
           <MessageCircle className="w-4 h-4 shrink-0" />
-          <span className="tabular-nums">{comments.length}</span>
+          {(!minimal || comments.length > 0) && <span className="tabular-nums">{comments.length}</span>}
           {!minimal && <span>Comments</span>}
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.92 }}
+          transition={FAST_TRANSITION}
           onClick={handleShare}
+          aria-label="Share reel"
           style={minimal ? { color: copied ? c.primary : c.text } : undefined}
           className={
             minimal
-              ? 'inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1'
-              : 'min-h-[40px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap'
+              ? 'min-h-[44px] inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1 px-1'
+              : 'min-h-[44px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap'
           }
         >
           {copied && <Check className="w-4 h-4 shrink-0" />}
           <span>{copied ? 'Copied' : 'Share'}</span>
-        </button>
+        </motion.button>
       </div>
 
       {errorMsg && (
