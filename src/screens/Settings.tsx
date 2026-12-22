@@ -56,12 +56,14 @@ import {
 } from '../lib/settings.ts';
 import { PickFeaturesScreen } from '../components/PickFeaturesScreen.tsx';
 import { ThemePickerStep } from '../components/ThemePickerStep.tsx';
+import { BrandSystemPreview } from '../components/BrandSystemPreview.tsx';
 import { getStreakState } from '../lib/streaks.ts';
 import { getTalkMode, setTalkMode, TalkLanguage, TalkMode } from '../lib/talkMode.ts';
 import { getDataUsageStats, saveDataUsageStats } from '../lib/videoQuality.ts';
 import { speakNaturally, stopSpeaking, VOICE_PERSONA_OPTIONS } from '../lib/voice.ts';
 import { contactSupport, shareToWhatsApp } from '../lib/whatsapp.ts';
 import { getTapOrigin } from '../lib/motion.ts';
+import { revokeAiConsent } from '../components/AIConsentModal.tsx';
 import {
   BottomSheet,
   Card,
@@ -808,6 +810,9 @@ export const SettingsScreen: React.FC = () => {
               }}
             />
           </div>
+          <div className="pt-3 border-t" style={{ borderColor: subtleBorder }}>
+            <BrandSystemPreview />
+          </div>
         </div>
 
         <div className="grid sm:grid-cols-2 gap-4 pt-3 border-t" style={{ borderColor: subtleBorder }}>
@@ -1082,6 +1087,14 @@ export const SettingsScreen: React.FC = () => {
           <PrimaryButton disabled={legalBusy} onClick={handleExportMyData}>
             <Download className="w-4 h-4" /> Export My Data (JSON)
           </PrimaryButton>
+          <GhostButton
+            onClick={() => {
+              revokeAiConsent();
+              notify('AI privacy permission reset. You will be asked again next time you use AI.', 'info');
+            }}
+          >
+            Reset AI Permission
+          </GhostButton>
           <GhostButton
             disabled={legalBusy}
             onClick={(e) => {

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" fill="none">
+  <!-- Android adaptive foreground: transparent bg, V centered inside 66% safe zone (approx 72x72 centered at 54,54) -->
+  <g transform="translate(18 18) scale(0.72)">
+    <path d="M20 26H35L53 69L46 80L20 26Z" fill="#FFFFFF"/>
+    <path d="M46 80L53 69L68 35H80L53 80H46Z" fill="#A8C61A"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M75 16.5C80.8 16.5 85.5 21.2 85.5 27C85.5 32.8 80.8 37.5 75 37.5C69.2 37.5 64.5 32.8 64.5 27C64.5 21.2 69.2 16.5 75 16.5ZM75 22.5C72.51 22.5 70.5 24.51 70.5 27C70.5 29.49 72.51 31.5 75 31.5C77.49 31.5 79.5 29.49 79.5 27C79.5 24.51 77.49 22.5 75 22.5Z" fill="#A8C61A"/>
+  </g>
+</svg>

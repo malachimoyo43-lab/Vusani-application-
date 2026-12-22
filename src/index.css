@@ -4,10 +4,10 @@
 @layer base {
   :root,
   html[data-vusani-theme="forest"] {
-    --vusani-forest: #0F5F2F;
-    --vusani-deep: #092A1A;
-    --vusani-lime: #B7F36B;
-    --vusani-lime-hover: #A6E656;
+    --vusani-forest: #0A3D2C;
+    --vusani-deep: #062E20;
+    --vusani-lime: #A8C61A;
+    --vusani-lime-hover: #98B516;
     --vusani-cream: #F7F7F0;
     --vusani-dark-bg: #0D1310;
     --vusani-dark-card: #171C19;

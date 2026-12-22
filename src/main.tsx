@@ -1,7 +1,13 @@
 import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import App from './App.tsx';
-import { applyThemeToDocument, getSettings, getThemeConfig } from './lib/settings.ts';
+import {
+  applyThemeToDocument,
+  getSettings,
+  getThemeConfig,
+  resolveEffectiveDarkMode,
+  syncStatusBarMeta,
+} from './lib/settings.ts';
 import './index.css';
 
 // Google Maps Platform runtime quota & auth-failure listener
@@ -17,12 +23,15 @@ console.error = (...args: unknown[]) => {
   }
 };
 
-applyThemeToDocument(getThemeConfig());
-if (getSettings().darkMode) {
+const bootTheme = getThemeConfig();
+const bootDark = resolveEffectiveDarkMode(getSettings());
+applyThemeToDocument(bootTheme);
+if (bootDark) {
   document.documentElement.classList.add('dark');
 } else {
   document.documentElement.classList.remove('dark');
 }
+syncStatusBarMeta(bootDark ? bootTheme.darkBgColor || '#0D1310' : '#FFFFFF', bootDark);
 
 createRoot(document.getElementById('root')!).render(
   <HashRouter>

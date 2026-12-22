@@ -18,6 +18,8 @@ import { BouncingAIBall } from './BouncingAIBall.tsx';
 import { AvatarLayout, LogoLayout } from './CleanHomeLayout.tsx';
 import { FEATURE_3D_IMAGES } from './feature3DAssets.ts';
 import { ReelCardData, ReelItem } from './ReelItem.tsx';
+import { SEED_TUTORIALS } from '../data/tutorialsSeed.ts';
+import { getProgressPercent, getTutorialProgressMap } from '../lib/tutorialProgress.ts';
 
 type FeatureFilterChip = 'all' | 'business' | 'earn' | 'community';
 
@@ -381,11 +383,11 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ onNavigate }) => {
         )}
       </section>
 
-      {/* 8A. Continue learning — real DB rows only */}
+      {/* 8A. Tutorials — Horizontal cards with thumbnail, duration, Free/Paid badge, progress bar, +XP */}
       <section className="space-y-3.5 pt-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[20px] leading-[26px] font-bold" style={{ color: c.text }}>
-            Continue learning
+            Tutorials
           </h2>
           <button
             type="button"
@@ -393,70 +395,77 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ onNavigate }) => {
             style={{ color: c.primary }}
             className="text-[13px] font-semibold hover:underline cursor-pointer"
           >
-            View all
+            View All
           </button>
         </div>
 
-        {loadingTutorials ? (
-          <div className="grid sm:grid-cols-2 gap-3">
-            {[0, 1].map((i) => (
-              <div
-                key={i}
-                className="h-24 rounded-2xl animate-pulse border"
-                style={{ backgroundColor: c.card, borderColor: c.line }}
-              />
-            ))}
-          </div>
-        ) : tutorials.length === 0 ? (
-          <div
-            className="rounded-3xl border px-5 py-6 flex flex-wrap items-center justify-between gap-3"
-            style={{ backgroundColor: c.card, borderColor: c.line }}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <BookOpen className="w-5 h-5 shrink-0" style={{ color: c.primary }} />
-              <p className="text-[14px]" style={{ color: c.grey }}>
-                No tutorials available yet.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/tutorials')}
-              style={{ backgroundColor: c.primary, color: c.onPrimary }}
-              className="h-[40px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              Open Learn
-            </button>
-          </div>
-        ) : (
-          <div className="grid sm:grid-cols-2 gap-3">
-            {tutorials.map((tut) => (
+        <div
+          className="flex gap-3 overflow-x-auto pb-1.5 no-scrollbar -mx-1 px-1"
+          style={{ maskImage: 'linear-gradient(to right, black 92%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to right, black 92%, transparent 100%)' }}
+        >
+          {SEED_TUTORIALS.slice(0, 8).map((tut) => {
+            const pMap = getTutorialProgressMap();
+            const pct = getProgressPercent(tut, pMap[tut.id]);
+            const isPaid = tut.type === 'paid' && tut.priceUsd > 0;
+            return (
               <button
                 key={tut.id}
                 type="button"
-                onClick={() => navigate('/tutorials')}
-                style={{ backgroundColor: c.card, borderColor: c.line }}
-                className="rounded-2xl border p-4 text-left flex items-start justify-between gap-3 hover:opacity-90 transition-opacity cursor-pointer min-w-0"
+                onClick={() => navigate(`/tutorials?id=${encodeURIComponent(tut.id)}`)}
+                style={{
+                  backgroundColor: c.card,
+                  borderWidth: 1,
+                  borderStyle: 'solid',
+                  borderColor: c.line,
+                }}
+                className="w-[218px] shrink-0 rounded-[18px] overflow-hidden text-left hover:opacity-95 transition-opacity cursor-pointer"
               >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-semibold truncate" style={{ color: c.text }}>
+                {/* Clean themed thumbnail */}
+                <div
+                  className="h-[88px] relative p-3 flex flex-col justify-between"
+                  style={{ backgroundColor: tut.accentHex }}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                      style={{
+                        backgroundColor: isPaid ? '#A8C61A' : 'rgba(255,255,255,0.2)',
+                        color: isPaid ? '#0A3D2C' : '#FFFFFF',
+                      }}
+                    >
+                      {isPaid ? `Exclusive · $${tut.priceUsd.toFixed(0)}` : 'Free'}
+                    </span>
+                    <span className="text-[10px] font-bold text-[#A8C61A] font-mono-num">
+                      +{tut.xpReward} XP
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-white/90">
+                    <span className="text-[11px] font-semibold">{tut.category}</span>
+                    <span className="text-[11px] font-mono-num">{tut.duration}</span>
+                  </div>
+                </div>
+
+                {/* Title + progress bar */}
+                <div className="p-3 space-y-2">
+                  <p className="text-[14px] font-semibold leading-snug line-clamp-2 min-h-[38px]" style={{ color: c.text }}>
                     {tut.title}
                   </p>
-                  <p className="text-[13px] truncate mt-0.5" style={{ color: c.grey }}>
-                    {[tut.category, tut.duration].filter(Boolean).join(' · ') || 'Tutorial'}
-                  </p>
+                  <div className="space-y-1">
+                    <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: `${c.primary}1F` }}>
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{ width: `${pct}%`, backgroundColor: c.primary }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-medium" style={{ color: pct === 100 ? c.primary : c.grey }}>
+                      {pct === 100 ? 'Done ✓' : pct > 0 ? `In progress ${pct}%` : 'Not started'}
+                    </p>
+                  </div>
                 </div>
-                <span
-                  className="text-[13px] font-semibold shrink-0 tabular-nums"
-                  style={{ color: c.primary }}
-                >
-                  {tut.type === 'paid' && Number(tut.priceUsd || 0) > 0
-                    ? `$${Number(tut.priceUsd).toFixed(0)}`
-                    : 'Free'}
-                </span>
               </button>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </section>
 
       {/* 8B. Trending reels — real DB rows only, clean ReelItem */}

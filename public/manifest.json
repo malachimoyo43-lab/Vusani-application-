@@ -6,11 +6,23 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0F5F2F",
-  "theme_color": "#0F5F2F",
+  "background_color": "#0A3D2C",
+  "theme_color": "#0A3D2C",
   "orientation": "portrait",
   "categories": ["business", "finance", "education", "productivity"],
   "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/android-adaptive-monochrome.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "monochrome"
+    },
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",

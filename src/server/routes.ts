@@ -2,8 +2,12 @@ import express, { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+
+const execFileAsync = promisify(execFile);
+import { db, isTransientDbConnectionError, withDbRetry } from '../db/index.ts';
 import {
   academyCourses,
   academyEnrollments,
@@ -3172,14 +3176,140 @@ apiRouter.post(
       }
 
       fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
-      const filename = `${crypto.randomUUID()}${realExt}`;
-      const targetPath = path.resolve(VIDEO_UPLOAD_DIR, filename);
-      if (!targetPath.startsWith(VIDEO_UPLOAD_DIR + path.sep)) {
+      const baseId = crypto.randomUUID();
+      const rawFilename = `${baseId}-raw${realExt}`;
+      const out720Name = `${baseId}.mp4`;
+      const out480Name = `${baseId}-480.mp4`;
+      const posterName = `${baseId}-poster.jpg`;
+      const rawPath = path.resolve(VIDEO_UPLOAD_DIR, rawFilename);
+      const out720Path = path.resolve(VIDEO_UPLOAD_DIR, out720Name);
+      const out480Path = path.resolve(VIDEO_UPLOAD_DIR, out480Name);
+      const posterPath = path.resolve(VIDEO_UPLOAD_DIR, posterName);
+      if (
+        !rawPath.startsWith(VIDEO_UPLOAD_DIR + path.sep) ||
+        !out720Path.startsWith(VIDEO_UPLOAD_DIR + path.sep)
+      ) {
         return res.status(400).json({ error: 'Invalid upload path.' });
       }
 
-      await fs.promises.writeFile(targetPath, buf);
-      res.status(201).json({ videoUrl: `/api/videos/media/${filename}` });
+      await fs.promises.writeFile(rawPath, buf);
+
+      let finalVideoName = rawFilename;
+      let dataSaverUrl = '';
+      let posterUrl = '';
+      let transcoded = false;
+      let encoded720Bytes = buf.length;
+      let encoded480Bytes = 0;
+
+      try {
+        // 1. Default 720p H.264 MP4, faststart for instant play, strip all metadata
+        await execFileAsync(
+          'ffmpeg',
+          [
+            '-y',
+            '-i',
+            rawPath,
+            '-vf',
+            "scale='min(720,iw)':-2",
+            '-c:v',
+            'libx264',
+            '-preset',
+            'veryfast',
+            '-crf',
+            '26',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '96k',
+            '-movflags',
+            '+faststart',
+            '-map_metadata',
+            '-1',
+            out720Path,
+          ],
+          { timeout: 60000 }
+        );
+        encoded720Bytes = (await fs.promises.stat(out720Path)).size;
+        finalVideoName = out720Name;
+        transcoded = true;
+
+        // 2. Data-saver 480p variant (best-effort)
+        try {
+          await execFileAsync(
+            'ffmpeg',
+            [
+              '-y',
+              '-i',
+              out720Path,
+              '-vf',
+              "scale='min(480,iw)':-2",
+              '-c:v',
+              'libx264',
+              '-preset',
+              'veryfast',
+              '-crf',
+              '29',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '64k',
+              '-movflags',
+              '+faststart',
+              '-map_metadata',
+              '-1',
+              out480Path,
+            ],
+            { timeout: 45000 }
+          );
+          encoded480Bytes = (await fs.promises.stat(out480Path)).size;
+          dataSaverUrl = `/api/videos/media/${out480Name}`;
+        } catch {
+          // 480p optional fallback to 720p
+        }
+
+        // 3. Poster JPEG frame (best-effort)
+        try {
+          await execFileAsync(
+            'ffmpeg',
+            [
+              '-y',
+              '-ss',
+              '0.5',
+              '-i',
+              out720Path,
+              '-frames:v',
+              '1',
+              '-vf',
+              "scale='min(480,iw)':-2",
+              '-q:v',
+              '4',
+              '-map_metadata',
+              '-1',
+              posterPath,
+            ],
+            { timeout: 15000 }
+          );
+          posterUrl = `/api/videos/media/${posterName}`;
+        } catch {
+          // poster optional
+        }
+
+        // Never retain or stream the original oversized raw upload after transcoding
+        await fs.promises.unlink(rawPath).catch(() => {});
+      } catch (ffErr) {
+        console.warn('FFmpeg transcode fallback (keeping validated upload):', (ffErr as Error)?.message);
+        finalVideoName = rawFilename;
+      }
+
+      res.status(201).json({
+        videoUrl: `/api/videos/media/${finalVideoName}`,
+        dataSaverUrl: dataSaverUrl || `/api/videos/media/${finalVideoName}`,
+        posterUrl,
+        transcoded,
+        originalBytes: buf.length,
+        encoded720Bytes,
+        encoded480Bytes,
+      });
     } catch (error) {
       console.error('Video upload error:', error);
       res.status(500).json({ error: 'Failed to store uploaded video.' });
@@ -3228,16 +3358,29 @@ apiRouter.get('/videos/media/:filename', async (req: Request, res: Response) => 
     return res.status(500).json({ error: 'Could not verify video access.' });
   }
 
-  res.sendFile(targetPath);
+  // Support Data Saver ?q=480p automatic smaller stream selection
+  let servedPath = targetPath;
+  if (req.query.q === '480p' && safeName.endsWith('.mp4') && !safeName.endsWith('-480.mp4')) {
+    const saverCandidate = path.resolve(VIDEO_UPLOAD_DIR, safeName.replace(/\.mp4$/i, '-480.mp4'));
+    if (saverCandidate.startsWith(VIDEO_UPLOAD_DIR + path.sep) && fs.existsSync(saverCandidate)) {
+      servedPath = saverCandidate;
+    }
+  }
+
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(servedPath);
 });
 
 apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
   try {
-    const allVideos = await db
-      .select()
-      .from(videos)
-      .where(ne(videos.status, 'hidden'))
-      .orderBy(desc(videos.createdAt));
+    const allVideos = await withDbRetry(() =>
+      db
+        .select()
+        .from(videos)
+        .where(ne(videos.status, 'hidden'))
+        .orderBy(desc(videos.createdAt))
+    );
 
     const [orphanSetting] = await db
       .select()
@@ -3294,18 +3437,28 @@ apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
     }
 
     res.json({
-      videos: allVideos.map((v) => {
-        const isPaid = Boolean(v.forSale && Number(v.priceUsd) > 0);
-        const isOwner = Boolean(resolvedUser && (resolvedUser.id === v.sellerUserId || resolvedUser.role === 'admin'));
-        const isUnlocked = !isPaid || isOwner || purchasedVideoIds.includes(v.id);
-        return {
-          ...v,
-          videoUrl: isUnlocked ? v.videoUrl : '', // Never expose raw paid video URL before purchase
-          likesCount: likesCountByVideo[v.id] || 0,
-          likedByMe: likedVideoIds.includes(v.id),
-          comments: (commentsByVideo[v.id] || []).slice().reverse(),
-        };
-      }),
+      videos: allVideos
+        .filter((v) => {
+          const isOwner = Boolean(
+            resolvedUser && (resolvedUser.id === v.sellerUserId || resolvedUser.role === 'admin')
+          );
+          if (v.status === 'review_pending' && !isOwner) return false;
+          return true;
+        })
+        .map((v) => {
+          const isPaid = Boolean(v.forSale && Number(v.priceUsd) > 0);
+          const isOwner = Boolean(
+            resolvedUser && (resolvedUser.id === v.sellerUserId || resolvedUser.role === 'admin')
+          );
+          const isUnlocked = !isPaid || isOwner || purchasedVideoIds.includes(v.id);
+          return {
+            ...v,
+            videoUrl: isUnlocked ? v.videoUrl : '', // Never expose raw paid video URL before purchase
+            likesCount: likesCountByVideo[v.id] || 0,
+            likedByMe: likedVideoIds.includes(v.id),
+            comments: (commentsByVideo[v.id] || []).slice().reverse(),
+          };
+        }),
       realBalanceUsd,
       purchasedVideoIds,
       mySales,
@@ -3313,6 +3466,9 @@ apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
       paynowConfigured: Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY),
     });
   } catch (error) {
+    if (isTransientDbConnectionError(error)) {
+      return res.status(503).json({ error: 'Database is starting up. Please retry in a moment.', videos: [] });
+    }
     console.error('Load videos error:', error);
     res.status(500).json({ error: 'Failed to load videos.' });
   }
@@ -3342,10 +3498,34 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
           error: 'You must tick "I agree - I want to SELL this video" before listing it for sale.',
         });
       }
-      if (!Number.isFinite(numericPrice) || numericPrice < 1) {
-        return res.status(400).json({ error: 'Set a real price — minimum $1 USD.' });
+      if (!Number.isFinite(numericPrice) || numericPrice < 1 || numericPrice > 50) {
+        return res.status(400).json({ error: 'Set a real price between $1 and $50 USD.' });
       }
     }
+
+    // Moderation checks: first 3 uploads pending, paid reels always pending before sale, keyword/flag checks
+    const priorRows = await db
+      .select({ id: videos.id })
+      .from(videos)
+      .where(eq(videos.sellerUserId, user.id));
+    const isFirstThree = priorRows.length < 3;
+
+    const flagInput = req.body?.moderationFlags ?? {};
+    const combinedText = `${cleanTitle} ${String(description || '')}`.toLowerCase();
+    const childFlag =
+      Boolean(flagInput.childHarm) || /\b(child porn|minor sex|underage|csam|exploit child)\b/i.test(combinedText);
+    const copyrightFlag =
+      Boolean(flagInput.copyrightIssue) || /\b(full movie download|pirated|leaked film|stolen clip)\b/i.test(combinedText);
+    const watermarkFlag =
+      Boolean(flagInput.hasWatermark) || /\b(tiktok watermark|capcut watermark|shutterstock|getty)\b/i.test(combinedText);
+
+    const needsReview = wantsToSell || isFirstThree || childFlag || copyrightFlag || watermarkFlag;
+    const moderationReasons: string[] = [];
+    if (wantsToSell) moderationReasons.push('Paid reels are reviewed before sale');
+    if (isFirstThree) moderationReasons.push('First 3 uploads require review');
+    if (childFlag) moderationReasons.push('Child safety flag');
+    if (copyrightFlag) moderationReasons.push('Copyright flag');
+    if (watermarkFlag) moderationReasons.push('Watermark flag');
 
     const [created] = await db
       .insert(videos)
@@ -3354,19 +3534,24 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
         creatorName: user.displayName || 'Vusani Creator',
         creatorCity: user.city || 'Harare',
         title: cleanTitle,
-        category: String(category || 'Business Tips').slice(0, 60),
+        category: String(category || 'Business').slice(0, 60),
         description: String(description || '').slice(0, 500),
         videoUrl: cleanUrl,
         priceUsd: wantsToSell ? Number(numericPrice.toFixed(2)) : 0,
         forSale: wantsToSell,
         agreedToSell: wantsToSell ? hasAgreed : false,
-        status: wantsToSell ? 'listed' : 'free',
+        status: needsReview ? 'review_pending' : 'free',
         views: 0,
         sales: 0,
       })
       .returning();
 
-    res.status(201).json({ video: created });
+    res.status(201).json({
+      video: created,
+      moderationStatus: needsReview ? 'review_pending' : 'approved',
+      moderationReasons,
+      flags: { childFlag, copyrightFlag, watermarkFlag },
+    });
   } catch (error) {
     console.error('Create video listing error:', error);
     res.status(500).json({ error: 'Failed to publish video.' });
@@ -3824,7 +4009,7 @@ async function settlePaidTutorialSale(reference: string) {
 // Vusani Tutorials (Free + Paid Paynow Unlock)
 apiRouter.get('/tutorials', async (req: AuthRequest, res: Response) => {
   try {
-    const rows = await db.select().from(tutorials).orderBy(tutorials.id);
+    const rows = await withDbRetry(() => db.select().from(tutorials).orderBy(tutorials.id));
 
     let currentUserId: number | null = null;
     let purchasedTutorialIds: number[] = [];
@@ -3855,8 +4040,128 @@ apiRouter.get('/tutorials', async (req: AuthRequest, res: Response) => {
       paynowConfigured: Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY),
     });
   } catch (error) {
+    if (isTransientDbConnectionError(error)) {
+      return res.status(503).json({ error: 'Database is starting up. Please retry in a moment.', tutorials: [] });
+    }
     console.error('Load tutorials error:', error);
     res.status(500).json({ error: 'Failed to load tutorials.' });
+  }
+});
+
+// Tutorial Requests (counted for admin via platformSettings JSON)
+apiRouter.get('/tutorials/requests', async (_req: Request, res: Response) => {
+  try {
+    const [row] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'tutorial_requests_log'))
+      .limit(1);
+    const list = Array.isArray((row?.value as any)?.items) ? (row!.value as any).items : [];
+    const counts: Record<string, number> = {};
+    for (const item of list) {
+      const k = String(item?.topic || '').trim().toLowerCase();
+      if (k) counts[k] = (counts[k] || 0) + 1;
+    }
+    res.json({ total: list.length, counts, requests: list.slice(0, 50) });
+  } catch {
+    res.json({ total: 0, counts: {}, requests: [] });
+  }
+});
+
+apiRouter.post('/tutorials/requests', async (req: AuthRequest, res: Response) => {
+  try {
+    const topic = String(req.body?.topic || '').trim().slice(0, 120);
+    const category = String(req.body?.category || 'General').trim().slice(0, 40);
+    if (topic.length < 3) {
+      return res.status(400).json({ error: 'Please write at least 3 characters for the topic.' });
+    }
+    const [row] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'tutorial_requests_log'))
+      .limit(1);
+    const prev = Array.isArray((row?.value as any)?.items) ? (row!.value as any).items : [];
+    const user = await resolveOptionalAuthUser(req);
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      topic,
+      category,
+      userId: user?.id ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    const nextItems = [entry, ...prev].slice(0, 200);
+    if (row) {
+      await db
+        .update(platformSettings)
+        .set({ value: { items: nextItems } })
+        .where(eq(platformSettings.key, 'tutorial_requests_log'));
+    } else {
+      await db.insert(platformSettings).values({
+        key: 'tutorial_requests_log',
+        value: { items: nextItems },
+      });
+    }
+    res.status(201).json({ request: entry, total: nextItems.length });
+  } catch (err) {
+    console.error('Save tutorial request error:', err);
+    res.status(500).json({ error: 'Could not save tutorial request.' });
+  }
+});
+
+// Creator Tutorial Submission (90/10 split, requires 5-8 steps/checklist, goes to Vusani review)
+apiRouter.post('/tutorials', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const title = String(req.body?.title || '').trim().slice(0, 140);
+    const summary = String(req.body?.summary || '').trim().slice(0, 500);
+    const duration = String(req.body?.duration || '5 min').trim().slice(0, 30);
+    const level = String(req.body?.level || 'Beginner').trim().slice(0, 24);
+    const type = req.body?.type === 'paid' ? 'paid' : 'free';
+    const priceUsd = type === 'paid' ? Number(req.body?.priceUsd || 0) : 0;
+    const rawSteps = Array.isArray(req.body?.steps) ? req.body.steps : [];
+    const cleanSteps = rawSteps.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 8);
+
+    if (title.length < 3) {
+      return res.status(400).json({ error: 'Enter a clear tutorial title.' });
+    }
+    if (cleanSteps.length < 5) {
+      return res.status(400).json({ error: 'Include between 5 and 8 checklist steps.' });
+    }
+    if (type === 'paid' && (!Number.isFinite(priceUsd) || priceUsd < 5 || priceUsd > 10)) {
+      return res.status(400).json({ error: 'Paid full courses must be priced between $5 and $10 USD.' });
+    }
+
+    const [created] = await db
+      .insert(tutorials)
+      .values({
+        sellerUserId: user.id,
+        title,
+        instructor: user.displayName || 'Vusani Creator',
+        type,
+        priceUsd: type === 'paid' ? Number(priceUsd.toFixed(2)) : 0,
+        duration,
+        level,
+        summary,
+        modules: [
+          {
+            title: 'Lesson 1 — Step-by-Step Guide (Review Pending)',
+            lesson: summary || title,
+            checklist: cleanSteps,
+          },
+        ],
+        sales: 0,
+      })
+      .returning();
+
+    res.status(201).json({
+      tutorial: created,
+      reviewStatus: 'review_pending',
+      creatorSplitPct: 90,
+      orphanSplitPct: 10,
+    });
+  } catch (err) {
+    console.error('Create tutorial error:', err);
+    res.status(500).json({ error: 'Could not submit tutorial.' });
   }
 });
 

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
+  AlertTriangle,
   FileText,
   MessageCircle,
   Mic,
@@ -9,37 +11,62 @@ import {
   Send,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useTheme } from '../context/ThemeContext.tsx';
 import { buildCallWelcomeLine, processCallUtterance, saveCallLog } from '../lib/callMemory.ts';
 import { DecisionAnalysis } from '../lib/decisionHelper.ts';
 import { addPlannerItem } from '../lib/planner.ts';
 import { getSettings, requestAppPermission } from '../lib/settings.ts';
-import { spendAiCredits } from '../lib/aiCredits.ts';
+import { getAiCreditsState, spendAiCredits, subscribeAiCredits } from '../lib/aiCredits.ts';
 import { shareToWhatsApp } from '../lib/whatsapp.ts';
-import { AppIcon } from '../components/AppIcon.tsx';
 import { API_BASE, buildAuthHeaders } from '../lib/api.ts';
-import { speakNaturally, stopSpeaking, VoiceEngineUsed } from '../lib/voice.ts';
+import { speakNaturally, stopSpeaking } from '../lib/voice.ts';
 import { buildPersonalizedPrompt } from '../lib/assistantMemory.ts';
 import { getTalkMode } from '../lib/talkMode.ts';
+import {
+  getLastTapOrigin,
+  MOTION,
+  registerOpenOverlay,
+  usePrefersReducedMotion,
+} from '../lib/motion.ts';
+import { Card, DangerButton, GhostButton, IconButton, Input, PrimaryButton } from '../components/DesignSystem.tsx';
+import { AIConsentModal, hasAiConsent } from '../components/AIConsentModal.tsx';
 
-export const CallVusaniScreen: React.FC = () => {
+const EXAMPLE_CHIPS = [
+  'I sold 5 chickens for $35',
+  'What is on My Day?',
+  'Should I spend $50 on stock?',
+];
+
+export interface CallVusaniProps {
+  onClose?: () => void;
+  origin?: string;
+}
+
+export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin }) => {
   const { profile, notify, refreshWorkspace } = useAuth();
+  const { theme: c, isDark } = useTheme();
   const navigate = useNavigate();
+  const reduced = usePrefersReducedMotion();
+  const resolvedOrigin = origin || getLastTapOrigin();
 
   const [callActive, setCallActive] = useState(false);
   const [status, setStatus] = useState<'idle' | 'listening' | 'thinking' | 'speaking'>('idle');
-  const [voiceEngine, setVoiceEngine] = useState<VoiceEngineUsed>('none');
   const [muted, setMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
-  const [showText, setShowText] = useState(true);
+  const [showText, setShowText] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [transcript, setTranscript] = useState<Array<{ role: 'user' | 'vusani'; text: string }>>([]);
   const [typedInput, setTypedInput] = useState('');
   const [decisionCard, setDecisionCard] = useState<DecisionAnalysis | null>(null);
   const [loggedSalesCount, setLoggedSalesCount] = useState(0);
   const [callSummary, setCallSummary] = useState<{ points: string[]; durationSec: number } | null>(null);
+  const [credits, setCredits] = useState(() => getAiCreditsState().balance);
+  const [closing, setClosing] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(() => !hasAiConsent());
 
   const recRef = useRef<any>(null);
   const timerRef = useRef<number | null>(null);
@@ -47,7 +74,11 @@ export const CallVusaniScreen: React.FC = () => {
   transcriptRef.current = transcript;
 
   useEffect(() => {
+    const release = registerOpenOverlay();
+    const unsub = subscribeAiCredits(() => setCredits(getAiCreditsState().balance));
     return () => {
+      release();
+      unsub();
       if (timerRef.current) window.clearInterval(timerRef.current);
       try {
         recRef.current?.stop?.();
@@ -57,6 +88,17 @@ export const CallVusaniScreen: React.FC = () => {
       stopSpeaking();
     };
   }, []);
+
+  const handleClose = () => {
+    if (callActive) {
+      handleEndCall();
+    }
+    setClosing(true);
+    window.setTimeout(() => {
+      if (onClose) onClose();
+      else navigate(-1);
+    }, reduced ? MOTION.reducedMs : MOTION.exitMs);
+  };
 
   const speakText = (text: string, onEnd?: () => void) => {
     const settings = getSettings();
@@ -68,8 +110,7 @@ export const CallVusaniScreen: React.FC = () => {
     speakNaturally(text, {
       mode: getTalkMode(),
       expressive: true,
-      onStart: (engine) => {
-        setVoiceEngine(engine);
+      onStart: () => {
         setStatus('speaking');
       },
       onEnd: () => {
@@ -85,6 +126,8 @@ export const CallVusaniScreen: React.FC = () => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
       setStatus('idle');
+      notify('Voice dictation works best in Safari or Chrome. You can also type below.', 'info');
+      setShowText(true);
       return;
     }
     try {
@@ -97,9 +140,7 @@ export const CallVusaniScreen: React.FC = () => {
           .map((r: any) => r[0]?.transcript || '')
           .join(' ')
           .trim();
-        if (text) {
-          handleSpokenOrTyped(text);
-        }
+        if (text) handleSpokenOrTyped(text);
       };
       rec.onerror = () => setStatus('idle');
       rec.onend = () => {
@@ -113,10 +154,15 @@ export const CallVusaniScreen: React.FC = () => {
     }
   };
 
-  const handleStartCall = async () => {
+  const handleStartCall = async (initialPrompt?: string) => {
+    if (credits < 20) {
+      notify('You need at least 20 credits to start a voice call.', 'error');
+      return;
+    }
     const perm = await requestAppPermission('microphone');
     if (perm === 'denied') {
-      notify('Microphone is off — no problem! You can still talk by typing below.', 'info');
+      notify('Microphone is off — you can still talk by typing.', 'info');
+      setShowText(true);
     }
 
     setCallActive(true);
@@ -130,9 +176,16 @@ export const CallVusaniScreen: React.FC = () => {
       setSeconds((s) => s + 1);
     }, 1000);
 
+    const spent = spendAiCredits(20, 'Call Vusani Voice Session');
+    setCredits(spent.state.balance);
+
+    if (initialPrompt) {
+      await handleSpokenOrTyped(initialPrompt);
+      return;
+    }
+
     const welcome = buildCallWelcomeLine();
     setTranscript([{ role: 'vusani', text: welcome }]);
-    spendAiCredits(20, 'Call Vusani Voice Session');
     speakText(welcome, () => {
       if (perm === 'granted' && !muted) startVoiceListen();
       else setStatus('idle');
@@ -153,7 +206,7 @@ export const CallVusaniScreen: React.FC = () => {
     let replyText = localResult.replyText;
 
     if (localResult.autoLoggedSale) {
-      setLoggedSalesCount((c) => c + 1);
+      setLoggedSalesCount((cnt) => cnt + 1);
       refreshWorkspace();
       notify(`Logged $${localResult.autoLoggedSale.amount.toFixed(2)} sale to Finance!`, 'success');
     }
@@ -161,7 +214,6 @@ export const CallVusaniScreen: React.FC = () => {
       setDecisionCard(localResult.decisionCard);
     }
 
-    // For normal conversation (when online and not forced offline), use real AI voice phrasing
     const settings = getSettings();
     const canGoOnline =
       !localResult.autoLoggedSale &&
@@ -196,7 +248,7 @@ export const CallVusaniScreen: React.FC = () => {
           if (data?.replyText) replyText = String(data.replyText);
         }
       } catch {
-        // seamlessly keep instant offline brain answer
+        // Keep instant offline answer
       }
     }
 
@@ -214,11 +266,11 @@ export const CallVusaniScreen: React.FC = () => {
     stopSpeaking();
     setCallActive(false);
     setStatus('idle');
-    setVoiceEngine('none');
 
     const mins = Math.max(1, Math.floor(seconds / 60));
     if (mins > 1) {
-      spendAiCredits((mins - 1) * 20, `Call Vusani (${mins} mins)`);
+      const spent = spendAiCredits((mins - 1) * 20, `Call Vusani (${mins} mins)`);
+      setCredits(spent.state.balance);
     }
 
     const userLines = transcript.filter((t) => t.role === 'user').map((t) => t.text);
@@ -243,114 +295,196 @@ export const CallVusaniScreen: React.FC = () => {
     setCallSummary({ points: summaryPoints, durationSec: seconds });
   };
 
+  const handleChipPress = (chip: string) => {
+    if (!callActive) {
+      handleStartCall(chip);
+    } else {
+      handleSpokenOrTyped(chip);
+    }
+  };
+
   const formatTimer = (sec: number) => {
     const m = String(Math.floor(sec / 60)).padStart(2, '0');
     const s = String(sec % 60).padStart(2, '0');
     return `${m}:${s}`;
   };
 
-  const voiceBadgeText =
-    voiceEngine === 'opensource-kokoro-tts'
-      ? '✨ Open-Source Neural Voice'
-      : voiceEngine === 'neural-studio-tts'
-        ? '✨ Natural Studio Voice'
-        : voiceEngine === 'device-natural'
-          ? '📱 Offline Device Voice'
-          : '';
+  // Real user name; never show "Guest Founder" if logged in
+  const realName =
+    profile && !profile.isGuest && profile.displayName
+      ? profile.displayName
+      : profile?.displayName && profile.displayName !== 'Guest Founder'
+        ? profile.displayName
+        : '';
+
+  const statusLabel = !callActive
+    ? 'Ready'
+    : status === 'listening'
+      ? 'Listening'
+      : status === 'thinking'
+        ? 'Thinking'
+        : status === 'speaking'
+          ? 'Speaking'
+          : 'Ready';
+
+  const lowCredits = credits < 40;
+  const pageBg = isDark ? c.bg : '#FFFFFF';
+  const borderCol = isDark ? c.line : '#E8EDE9';
 
   return (
-    <div className="max-w-2xl mx-auto rounded-3xl overflow-hidden bg-[#092A1A] text-[#F7F7F0] border border-[#0F5F2F] shadow-2xl">
-      {/* Top Status */}
-      <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-bold text-[#B7F36B]">VUSANI VOICE PARTNER</p>
-          <h1 className="font-display text-xl font-bold">
-            {callActive ? 'On Call with Vusani' : 'Call Vusani'}
-          </h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="px-3 py-1 rounded-xl bg-white/10 font-mono-num text-xs font-semibold">
-            {callActive ? formatTimer(seconds) : '20 credits / min'}
-          </span>
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="px-3 py-1 rounded-xl border border-white/15 text-xs hover:bg-white/10"
+    <motion.div
+      initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
+      animate={
+        closing
+          ? reduced
+            ? { opacity: 0 }
+            : { opacity: 0, scale: 0.9 }
+          : { opacity: 1, scale: 1 }
+      }
+      transition={{
+        duration: closing
+          ? reduced
+            ? MOTION.reduced
+            : MOTION.exit
+          : reduced
+            ? MOTION.reduced
+            : MOTION.enter,
+        ease: closing ? MOTION.exitEasing : MOTION.easing,
+      }}
+      style={{
+        transformOrigin: resolvedOrigin,
+        backgroundColor: pageBg,
+        color: c.text,
+        zIndex: 80,
+      }}
+      className="fixed inset-0 flex flex-col overflow-y-auto"
+    >
+      {/* Clean top bar: credits pill left, Close X top right */}
+      <div className="px-4 sm:px-6 pt-4 pb-2 flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="px-3 py-1.5 rounded-full text-[12px] font-semibold whitespace-nowrap border"
+            style={{
+              backgroundColor: `${c.primary}12`,
+              borderColor: `${c.primary}33`,
+              color: c.primary,
+            }}
           >
-            Close
-          </button>
+            {callActive ? formatTimer(seconds) : '20 credits/min'}
+          </span>
+          {!callActive && (
+            <span className="text-[12px] font-medium truncate" style={{ color: c.grey }}>
+              Balance: {credits.toLocaleString()} credits
+            </span>
+          )}
         </div>
+        <IconButton label="Close voice call" size={44} onClick={handleClose}>
+          <X className="w-5 h-5" />
+        </IconButton>
       </div>
 
-      {/* Animated Call Circle */}
-      <div className="px-6 py-8 flex flex-col items-center text-center">
-        <div className="relative flex items-center justify-center">
-          {callActive && (status === 'listening' || status === 'speaking') && (
-            <div className="absolute w-36 h-36 rounded-full bg-[#B7F36B]/20 animate-ping" />
-          )}
-          <div className="relative w-28 h-28 rounded-full bg-[#0F5F2F] border-4 border-[#B7F36B] flex items-center justify-center shadow-lg">
-            <AppIcon size={64} variant="dark" />
-          </div>
-        </div>
-
-        <p className="mt-4 text-sm font-semibold text-[#B7F36B]">
-          {!callActive
-            ? `Ready to talk, ${profile?.displayName || 'Founder'}`
-            : status === 'listening'
-              ? '🎤 Listening to you...'
-              : status === 'thinking'
-                ? '💭 Preparing natural voice...'
-                : status === 'speaking'
-                  ? '🔊 Vusani is speaking...'
-                  : '🟢 Connected — tap Mic or type below'}
-        </p>
-
-        {callActive && voiceBadgeText && (
-          <span className="mt-2 px-3 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white/85">
-            {voiceBadgeText}
-          </span>
+      {/* Center Stage: 96px 3D Green AI Ball + soft pulse ring ONLY while listening */}
+      <div className="flex-1 flex flex-col items-center justify-center px-6 py-6 text-center max-w-lg mx-auto w-full">
+        {realName && (
+          <p className="text-[14px] font-medium mb-6" style={{ color: c.grey }}>
+            {callActive ? `Speaking with ${realName}` : `Hi ${realName.split(' ')[0]}`}
+          </p>
         )}
 
-        {/* Call Controls */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <div className="relative flex items-center justify-center w-36 h-36">
+          {callActive && status === 'listening' && !reduced && (
+            <motion.span
+              aria-hidden="true"
+              initial={{ scale: 0.9, opacity: 0.5 }}
+              animate={{ scale: [1, 1.38, 1], opacity: [0.45, 0, 0.45] }}
+              transition={{ duration: 1.8, repeat: Infinity, ease: [0.33, 1, 0.68, 1] }}
+              className="absolute w-24 h-24 rounded-full"
+              style={{ border: `3px solid ${c.primary}` }}
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!callActive) handleStartCall();
+              else startVoiceListen();
+            }}
+            aria-label={callActive ? 'Tap to speak' : 'Start voice call'}
+            className="relative w-24 h-24 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-4 transition-transform active:scale-95"
+            style={{
+              background:
+                'radial-gradient(circle at 32% 28%, #86EFAC 0%, #22C55E 28%, #16A34A 62%, #064E3B 100%)',
+              boxShadow:
+                '0 14px 32px rgba(22, 163, 74, 0.28), inset -8px -12px 20px rgba(2, 44, 34, 0.45), inset 6px 8px 16px rgba(220, 252, 231, 0.35)',
+              ['--tw-ring-color' as any]: c.primary,
+            }}
+          >
+            <span
+              aria-hidden="true"
+              className="absolute rounded-full"
+              style={{
+                top: '15%',
+                left: '20%',
+                width: '30%',
+                height: '18%',
+                background: 'rgba(255, 255, 255, 0.55)',
+                transform: 'rotate(-24deg)',
+                filter: 'blur(1.5px)',
+              }}
+            />
+          </button>
+        </div>
+
+        <p
+          className="mt-5 font-display text-[22px] font-bold tracking-[-0.02em]"
+          style={{ color: c.text }}
+        >
+          {statusLabel}
+        </p>
+
+        {lowCredits && (
+          <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[12px] font-semibold">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Low credits ({credits.toLocaleString()} left) — watch reels to earn more
+            </span>
+          </div>
+        )}
+
+        {/* Controls */}
+        <div className="mt-8 w-full flex flex-wrap items-center justify-center gap-3">
           {!callActive ? (
-            <button
-              type="button"
-              onClick={handleStartCall}
-              className="px-7 py-3.5 rounded-2xl bg-[#B7F36B] text-[#092A1A] font-bold text-sm inline-flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-transform"
+            <PrimaryButton
+              onClick={() => handleStartCall()}
+              disabled={credits < 20}
+              disabledReason="Need at least 20 credits to start a call"
+              className="min-w-[220px]"
             >
               <Phone className="w-4 h-4" />
               Start Voice Call
-            </button>
+            </PrimaryButton>
           ) : (
             <>
-              <button
-                type="button"
+              <GhostButton
+                compact
                 onClick={() => {
                   const nextMuted = !muted;
                   setMuted(nextMuted);
                   if (!nextMuted) startVoiceListen();
                   else recRef.current?.stop?.();
                 }}
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${
-                  muted ? 'bg-red-500/20 border-red-400 text-red-200' : 'bg-white/10 border-white/20'
-                }`}
-                aria-label="Toggle mute"
+                style={
+                  muted
+                    ? { color: '#DC2626', borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }
+                    : undefined
+                }
               >
-                {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-              </button>
+                {muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <span>{muted ? 'Unmute' : 'Mute'}</span>
+              </GhostButton>
 
-              <button
-                type="button"
-                onClick={startVoiceListen}
-                className="px-4 h-12 rounded-2xl bg-[#0F5F2F] border border-[#B7F36B]/40 text-[#B7F36B] text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <Mic className="w-4 h-4" />
-                Tap to Speak
-              </button>
-
-              <button
-                type="button"
+              <GhostButton
+                compact
                 onClick={() => {
                   setSpeakerOn((prev) => {
                     const next = !prev;
@@ -358,136 +492,167 @@ export const CallVusaniScreen: React.FC = () => {
                     return next;
                   });
                 }}
-                className="w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center"
-                aria-label="Toggle speaker"
               >
-                {speakerOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-              </button>
+                {speakerOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                <span>{speakerOn ? 'Speaker' : 'Muted'}</span>
+              </GhostButton>
 
-              <button
-                type="button"
-                onClick={() => setShowText((s) => !s)}
-                className="w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center"
-                aria-label="Toggle transcript text"
-              >
-                <FileText className="w-5 h-5" />
-              </button>
+              <GhostButton compact onClick={() => setShowText((s) => !s)}>
+                <FileText className="w-4 h-4" />
+                <span>{showText ? 'Hide text' : 'Text'}</span>
+              </GhostButton>
 
-              <button
-                type="button"
-                onClick={handleEndCall}
-                className="w-12 h-12 rounded-2xl bg-red-600 text-white flex items-center justify-center shadow-md"
-                aria-label="End call"
-              >
-                <PhoneOff className="w-5 h-5" />
-              </button>
+              <DangerButton onClick={handleEndCall} height={44} className="px-5">
+                <PhoneOff className="w-4 h-4" />
+                <span>End Call</span>
+              </DangerButton>
             </>
           )}
         </div>
+
+        {/* Live Decision Card during call */}
+        {decisionCard && (
+          <Card className="mt-5 w-full text-left space-y-1.5">
+            <p className="text-[13px] font-semibold" style={{ color: c.primary }}>
+              {decisionCard.riskLabel}
+            </p>
+            <p className="text-[13px]" style={{ color: c.text }}>
+              {decisionCard.advice}
+            </p>
+            <p className="text-[12px] font-mono-num" style={{ color: c.grey }}>
+              Cost: ${decisionCard.math.costUsd} ({decisionCard.math.costZig} ZiG) · Expected Profit: $
+              {decisionCard.math.netProfitUsd.toFixed(2)}
+            </p>
+          </Card>
+        )}
+
+        {/* Collapsible Live Transcript & Type Fallback */}
+        {showText && (
+          <Card className="mt-5 w-full text-left space-y-3">
+            <div className="max-h-44 overflow-y-auto space-y-2 text-[13px]">
+              {transcript.length === 0 ? (
+                <p style={{ color: c.grey }} className="text-center py-2">
+                  Tap an example below or start speaking.
+                </p>
+              ) : (
+                transcript.map((line, i) => (
+                  <div
+                    key={i}
+                    className={`p-2.5 rounded-2xl ${line.role === 'user' ? 'ml-6' : 'mr-6'}`}
+                    style={{
+                      backgroundColor:
+                        line.role === 'user' ? `${c.primary}18` : isDark ? '#1F2622' : '#F4F6F4',
+                      color: c.text,
+                    }}
+                  >
+                    <span className="text-[11px] font-semibold block mb-0.5" style={{ color: c.grey }}>
+                      {line.role === 'user' ? 'You' : 'Vusani'}
+                    </span>
+                    {line.text}
+                  </div>
+                ))
+              )}
+            </div>
+            {callActive && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!typedInput.trim()) return;
+                  handleSpokenOrTyped(typedInput);
+                  setTypedInput('');
+                }}
+                className="flex gap-2"
+              >
+                <Input
+                  value={typedInput}
+                  onChange={(e) => setTypedInput(e.target.value)}
+                  placeholder="Type a message..."
+                  className="flex-1"
+                  style={{ height: 44 }}
+                />
+                <PrimaryButton type="submit" height={44} className="px-4">
+                  <Send className="w-4 h-4" />
+                </PrimaryButton>
+              </form>
+            )}
+          </Card>
+        )}
+
+        {/* Post-Call Summary */}
+        {callSummary && (
+          <Card className="mt-5 w-full text-left space-y-3">
+            <p className="text-[14px] font-semibold" style={{ color: c.primary }}>
+              Call Summary
+            </p>
+            <ul className="space-y-1 text-[13px]" style={{ color: c.text }}>
+              {callSummary.points.map((pt, i) => (
+                <li key={i}>• {pt}</li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <PrimaryButton
+                height={44}
+                onClick={() => {
+                  addPlannerItem({
+                    title: callSummary.points[1] || 'Follow up from Vusani Call',
+                    time: '09:00',
+                    date: new Date().toISOString().slice(0, 10),
+                    type: 'Reminder',
+                  });
+                  notify('Saved Call Summary to My Day!', 'success');
+                }}
+              >
+                Save to My Day
+              </PrimaryButton>
+              <GhostButton
+                compact
+                onClick={() =>
+                  shareToWhatsApp(
+                    `Vusani Call Summary:\n${callSummary.points.map((p) => `• ${p}`).join('\n')}`
+                  )
+                }
+              >
+                <MessageCircle className="w-4 h-4" />
+                WhatsApp
+              </GhostButton>
+            </div>
+          </Card>
+        )}
       </div>
 
-      {/* Live Decision Card during call */}
-      {decisionCard && (
-        <div className="mx-6 mb-4 rounded-2xl bg-white/10 border border-[#B7F36B]/30 p-4 text-left space-y-1.5">
-          <p className="text-xs font-bold text-[#B7F36B]">{decisionCard.riskLabel}</p>
-          <p className="text-xs text-white/90">{decisionCard.advice}</p>
-          <p className="text-[11px] font-mono-num text-white/75">
-            Cost: ${decisionCard.math.costUsd} ({decisionCard.math.costZig} ZiG) · Expected Profit: ${decisionCard.math.netProfitUsd.toFixed(2)}
-          </p>
-        </div>
-      )}
-
-      {/* Live Transcript & Fallback Chat Bar */}
-      {showText && (
-        <div className="bg-black/25 border-t border-white/10 p-5 space-y-4">
-          <div className="max-h-60 overflow-y-auto space-y-2.5 text-xs">
-            {transcript.length === 0 ? (
-              <p className="text-white/60 text-center py-4">
-                Try saying: &quot;I sold 5 chickens for 35 dollars&quot;, &quot;What is on My Day?&quot;, or &quot;Should I spend $50 on tomatoes?&quot;
-              </p>
-            ) : (
-              transcript.map((line, i) => (
-                <div
-                  key={i}
-                  className={`p-3 rounded-2xl ${
-                    line.role === 'user' ? 'bg-[#0F5F2F] ml-8 text-white' : 'bg-white/10 mr-8 text-[#F7F7F0]'
-                  }`}
-                >
-                  <span className="text-[10px] font-bold opacity-70 block mb-0.5">
-                    {line.role === 'user' ? 'You' : 'Vusani'}
-                  </span>
-                  {line.text}
-                </div>
-              ))
-            )}
-          </div>
-
-          {callActive && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!typedInput.trim()) return;
-                handleSpokenOrTyped(typedInput);
-                setTypedInput('');
-              }}
-              className="flex gap-2"
-            >
-              <input
-                value={typedInput}
-                onChange={(e) => setTypedInput(e.target.value)}
-                placeholder="Or type while on call (works offline / if quiet)..."
-                className="flex-1 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-white/50 focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold inline-flex items-center gap-1"
-              >
-                <Send className="w-3.5 h-3.5" />
-                Send
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-
-      {/* Post-Call Summary */}
-      {callSummary && (
-        <div className="p-6 bg-[#0F5F2F]/40 border-t border-white/10 space-y-3">
-          <p className="text-xs font-bold text-[#B7F36B]">CALL SUMMARY</p>
-          <ul className="space-y-1.5 text-xs">
-            {callSummary.points.map((pt, i) => (
-              <li key={i}>• {pt}</li>
-            ))}
-          </ul>
-          <div className="pt-2 flex flex-wrap gap-2">
+      {/* Bottom 3 Tappable Example Prompt Chips */}
+      <div
+        className="px-4 sm:px-6 pt-3 shrink-0 border-t"
+        style={{
+          borderColor: borderCol,
+          paddingBottom: 'max(24px, env(safe-area-inset-bottom, 24px))',
+        }}
+      >
+        <div className="max-w-lg mx-auto flex flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-2 overflow-x-auto no-scrollbar">
+          {EXAMPLE_CHIPS.map((chip) => (
             <button
+              key={chip}
               type="button"
-              onClick={() => {
-                addPlannerItem({
-                  title: callSummary.points[1] || 'Follow up from Vusani Call',
-                  time: '09:00',
-                  date: new Date().toISOString().slice(0, 10),
-                  type: 'Reminder',
-                });
-                notify('Saved Call Summary to My Day!', 'success');
+              onClick={() => handleChipPress(chip)}
+              className="px-3.5 h-[38px] rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 border cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+              style={{
+                borderColor: borderCol,
+                color: c.text,
+                backgroundColor: isDark ? c.card : '#FFFFFF',
               }}
-              className="px-4 py-2 rounded-xl bg-[#B7F36B] text-[#092A1A] text-xs font-bold"
             >
-              Save to My Day
+              {chip}
             </button>
-            <button
-              type="button"
-              onClick={() =>
-                shareToWhatsApp(`📞 Vusani Call Summary:\n${callSummary.points.map((p) => `• ${p}`).join('\n')}`)
-              }
-              className="px-4 py-2 rounded-xl bg-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              Send Summary to WhatsApp
-            </button>
-          </div>
+          ))}
         </div>
-      )}
-    </div>
+      </div>
+
+      <AIConsentModal
+        open={consentOpen}
+        featureLabel="Vusani Voice Partner"
+        onAccept={() => setConsentOpen(false)}
+        onDecline={handleClose}
+      />
+    </motion.div>
   );
 };

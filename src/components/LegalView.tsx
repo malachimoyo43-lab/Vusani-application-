@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { ENTER_TRANSITION, FAST_TRANSITION } from '../lib/motion.ts';
+import { VusaniDigitalLogo } from './VusaniLogo.tsx';
 
 export type LegalTab = 'privacy' | 'terms' | 'refunds' | 'cookies' | 'sdks' | 'business';
 
@@ -373,7 +374,10 @@ export const LegalView: React.FC<LegalViewProps> = ({ initialTab, onClose, compa
 
         {tab === 'business' && (
           <>
-            <header className="space-y-1 border-b pb-3" style={{ borderColor: c.line }}>
+            <header className="space-y-2.5 border-b pb-3.5" style={{ borderColor: c.line }}>
+              <div className="inline-flex items-center px-3 py-2 rounded-xl bg-white border border-[#E8EDE9]">
+                <VusaniDigitalLogo height={34} />
+              </div>
               <h2 className="font-display text-lg font-bold">Business Details &amp; Support Contact</h2>
               <p className="text-xs" style={{ color: c.grey }}>
                 Replace the bracketed placeholders below with your verified registered details before public launch.
@@ -382,24 +386,35 @@ export const LegalView: React.FC<LegalViewProps> = ({ initialTab, onClose, compa
 
             <dl className="grid sm:grid-cols-2 gap-4 text-sm">
               <div className="p-3.5 rounded-xl border" style={{ borderColor: c.line }}>
-                <dt className="text-xs font-semibold uppercase tracking-wide" style={{ color: c.grey }}>Registered Name</dt>
-                <dd className="font-semibold mt-1">[BUSINESS NAME]</dd>
+                <dt className="text-xs font-semibold" style={{ color: c.grey }}>Registered Name</dt>
+                <dd className="font-semibold mt-1">Vusani Youth Movement</dd>
               </div>
               <div className="p-3.5 rounded-xl border" style={{ borderColor: c.line }}>
-                <dt className="text-xs font-semibold uppercase tracking-wide" style={{ color: c.grey }}>Physical Address</dt>
-                <dd className="font-semibold mt-1">[ADDRESS]</dd>
+                <dt className="text-xs font-semibold" style={{ color: c.grey }}>Location</dt>
+                <dd className="font-semibold mt-1">Harare, Zimbabwe</dd>
               </div>
               <div className="p-3.5 rounded-xl border" style={{ borderColor: c.line }}>
-                <dt className="text-xs font-semibold uppercase tracking-wide" style={{ color: c.grey }}>Support Email</dt>
-                <dd className="font-semibold mt-1">[EMAIL]</dd>
+                <dt className="text-xs font-semibold" style={{ color: c.grey }}>Support Email</dt>
+                <dd className="font-semibold mt-1">
+                  <a href="mailto:Vusaniyouthmovement@gmail.com" className="hover:underline">
+                    Vusaniyouthmovement@gmail.com
+                  </a>
+                </dd>
               </div>
               <div className="p-3.5 rounded-xl border" style={{ borderColor: c.line }}>
-                <dt className="text-xs font-semibold uppercase tracking-wide" style={{ color: c.grey }}>Support Phone</dt>
-                <dd className="font-semibold mt-1">[PHONE]</dd>
+                <dt className="text-xs font-semibold" style={{ color: c.grey }}>Support Phone</dt>
+                <dd className="font-semibold mt-1 space-y-0.5 font-mono-num">
+                  <div>
+                    <a href="tel:+263782216626" className="hover:underline">+263 78 221 6626</a>
+                  </div>
+                  <div>
+                    <a href="tel:+263775839686" className="hover:underline">+263 77 583 9686</a>
+                  </div>
+                </dd>
               </div>
               <div className="p-3.5 rounded-xl border sm:col-span-2" style={{ borderColor: c.line }}>
-                <dt className="text-xs font-semibold uppercase tracking-wide" style={{ color: c.grey }}>Support Hours</dt>
-                <dd className="font-semibold mt-1">[SUPPORT HOURS] (e.g. Mon–Fri, 08:00–17:00 CAT)</dd>
+                <dt className="text-xs font-semibold" style={{ color: c.grey }}>Support Hours</dt>
+                <dd className="font-semibold mt-1">Mon–Fri, 08:00–17:00 CAT</dd>
               </div>
             </dl>
           </>

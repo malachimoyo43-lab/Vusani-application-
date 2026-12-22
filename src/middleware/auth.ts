@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { and, eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, isTransientDbConnectionError, withDbRetry } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 import { SafeUser, sanitizeUser, SessionPayload, verifySessionToken } from '../lib/session.ts';
 import { env } from '../server/env.ts';
@@ -200,11 +200,13 @@ export const requireAuth = async (
   }
 
   try {
-    const [found] = await db
-      .select()
-      .from(users)
-      .where(and(eq(users.id, payload.userId), eq(users.uid, payload.uid)))
-      .limit(1);
+    const [found] = await withDbRetry(() =>
+      db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, payload.userId), eq(users.uid, payload.uid)))
+        .limit(1)
+    );
 
     if (!found) {
       return res.status(401).json({ error: 'Unauthorized: Account not found' });
@@ -217,6 +219,9 @@ export const requireAuth = async (
     req.dbUser = sanitizeUser(found);
     next();
   } catch (error) {
+    if (isTransientDbConnectionError(error)) {
+      return res.status(503).json({ error: 'Database is starting up. Please retry in a moment.' });
+    }
     console.error('Error verifying Vusani session token:', error);
     return res.status(500).json({ error: 'Authentication verification failed.' });
   }

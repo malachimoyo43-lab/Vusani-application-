@@ -131,6 +131,7 @@ export const EcosystemScreen: React.FC = () => {
       <ScreenHeader
         title="Mukando & Money"
         subtitle="Group savings, safety vault, prices, loan checks, and mentors"
+        subdivision="pay"
         action={
           <GhostButton compact onClick={() => navigate('/studios')}>
             <Sparkles className="w-4 h-4" />

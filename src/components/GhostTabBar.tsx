@@ -4,7 +4,13 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Home, ShoppingBag, Users } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
-import { MOTION } from '../lib/motion.ts';
+import {
+  LAYERS,
+  MOTION,
+  useHasOpenOverlay,
+  useKeyboardState,
+  usePrefersReducedMotion,
+} from '../lib/motion.ts';
 
 interface TabItem {
   id: 'home' | 'ai' | 'marketplace' | 'mukando';
@@ -59,19 +65,35 @@ export const GhostTabBar: React.FC = () => {
   const { theme: c, isDark } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
+  const keyboard = useKeyboardState();
+  const hasOpenOverlay = useHasOpenOverlay();
+  const reduced = usePrefersReducedMotion();
 
   const [compact, setCompact] = useState(false);
   const [tapPulse, setTapPulse] = useState<Record<string, number>>({});
   const lastScrollY = useRef(0);
   const rafRef = useRef<number | null>(null);
+  const prevKeyboardOpen = useRef(false);
 
   const pathname = location.pathname || '/';
+  const isVoiceRoute = pathname.startsWith('/call');
+  const isReelsRoute = pathname.startsWith('/reels');
+  const hidden = keyboard.open || hasOpenOverlay || isVoiceRoute;
+  const effectiveCompact = isReelsRoute ? false : compact;
 
   // Always expand cleanly when navigating to a new screen
   useEffect(() => {
     setCompact(false);
     lastScrollY.current = typeof window !== 'undefined' ? window.scrollY : 0;
   }, [pathname]);
+
+  // When keyboard closes on chat/screens, return shrunk so it stays unobtrusive
+  useEffect(() => {
+    if (prevKeyboardOpen.current && !keyboard.open) {
+      setCompact(true);
+    }
+    prevKeyboardOpen.current = keyboard.open;
+  }, [keyboard.open]);
 
   // Smooth scroll-direction detection: shrink on scroll down, expand on scroll up
   useEffect(() => {
@@ -115,35 +137,48 @@ export const GhostTabBar: React.FC = () => {
   };
 
   return (
-    <div
-      className="md:hidden fixed z-[60] pointer-events-none flex justify-center left-4 right-4"
-      style={{
-        bottom: 'max(20px, env(safe-area-inset-bottom, 20px))',
-      }}
-    >
-      <motion.nav
-        aria-label="Primary Navigation"
-        initial={false}
-        animate={{
-          maxWidth: compact ? 228 : 420,
-          height: compact ? 52 : 68,
-          borderRadius: compact ? 26 : 34,
-          padding: compact ? 5 : 6,
+    <AnimatePresence>
+      {!hidden && (
+        <motion.div
+          initial={reduced ? { opacity: 0 } : { opacity: 0, y: 24 }}
+          animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          exit={reduced ? { opacity: 0 } : { opacity: 0, y: 24 }}
+          transition={{ duration: reduced ? MOTION.reduced : MOTION.exit, ease: MOTION.easing }}
+          className="md:hidden fixed pointer-events-none flex justify-center left-4 right-4"
+          style={{
+            zIndex: LAYERS.ghostTab,
+            bottom: 'max(20px, env(safe-area-inset-bottom, 20px))',
+          }}
+        >
+          <motion.nav
+            aria-label="Primary Navigation"
+            initial={false}
+            animate={{
+          maxWidth: effectiveCompact ? 228 : 420,
+          height: effectiveCompact ? 52 : 64,
+          borderRadius: effectiveCompact ? 26 : 32,
+          padding: effectiveCompact ? 5 : 6,
         }}
         transition={MOTION.spring}
         className="pointer-events-auto w-full flex flex-row items-stretch overflow-hidden"
         style={{
-          border: isDark
-            ? '1px solid rgba(255, 255, 255, 0.2)'
-            : '1px solid rgba(255, 255, 255, 0.55)',
-          backgroundColor: isDark
-            ? 'rgba(18, 22, 20, 0.56)'
-            : 'rgba(255, 255, 255, 0.62)',
+          border: isReelsRoute
+            ? '1px solid rgba(255, 255, 255, 0.22)'
+            : isDark
+              ? '1px solid rgba(255, 255, 255, 0.2)'
+              : '1px solid rgba(255, 255, 255, 0.55)',
+          backgroundColor: isReelsRoute
+            ? 'rgba(10, 15, 12, 0.52)'
+            : isDark
+              ? 'rgba(18, 22, 20, 0.56)'
+              : 'rgba(255, 255, 255, 0.62)',
           backdropFilter: 'blur(26px) saturate(190%)',
           WebkitBackdropFilter: 'blur(26px) saturate(190%)',
-          boxShadow: isDark
-            ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
-            : '0 10px 30px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.72)',
+          boxShadow: isReelsRoute
+            ? '0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+            : isDark
+              ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+              : '0 10px 30px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.72)',
         }}
       >
         {TABS.map((tab) => {
@@ -161,8 +196,14 @@ export const GhostTabBar: React.FC = () => {
               aria-label={tab.label}
               className="relative flex-1 min-w-0 min-h-[42px] flex flex-col items-center justify-center touch-manipulation select-none cursor-pointer focus:outline-none"
               style={{
-                borderRadius: compact ? 21 : 28,
-                color: active ? c.primary : c.grey,
+                borderRadius: effectiveCompact ? 21 : 26,
+                color: isReelsRoute
+                  ? active
+                    ? '#D9FF70'
+                    : 'rgba(255,255,255,0.82)'
+                  : active
+                    ? c.primary
+                    : c.grey,
               }}
             >
               {/* Liquid sliding active ghost pill */}
@@ -173,9 +214,15 @@ export const GhostTabBar: React.FC = () => {
                   aria-hidden="true"
                   className="absolute inset-0"
                   style={{
-                    borderRadius: compact ? 21 : 28,
-                    backgroundColor: `${c.primary}29`,
-                    border: `1px solid ${c.primary}38`,
+                    borderRadius: effectiveCompact ? 21 : 26,
+                    backgroundColor: isReelsRoute
+                      ? 'rgba(168, 198, 26, 0.22)'
+                      : `${c.primary}29`,
+                    borderWidth: 1,
+                    borderStyle: 'solid',
+                    borderColor: isReelsRoute
+                      ? 'rgba(168, 198, 26, 0.45)'
+                      : `${c.primary}38`,
                   }}
                 />
               )}
@@ -189,18 +236,18 @@ export const GhostTabBar: React.FC = () => {
                 className="relative z-10 flex items-center justify-center"
               >
                 {tab.isAIBall ? (
-                  <MiniAIBall active={active} compact={compact} />
+                  <MiniAIBall active={active} compact={effectiveCompact} />
                 ) : Icon ? (
                   <Icon
-                    className={compact ? 'w-[20px] h-[20px] shrink-0' : 'w-[19px] h-[19px] shrink-0'}
+                    className={effectiveCompact ? 'w-[20px] h-[20px] shrink-0' : 'w-[19px] h-[19px] shrink-0'}
                     strokeWidth={active ? 2.3 : 1.8}
                   />
                 ) : null}
               </motion.span>
 
-              {/* Labels smoothly hide when shrunk on scroll down */}
+              {/* Labels always visible on Reels, smoothly hide when shrunk on other scroll screens */}
               <AnimatePresence initial={false}>
-                {!compact && (
+                {!effectiveCompact && (
                   <motion.span
                     key="label"
                     initial={{ opacity: 0, height: 0, marginTop: 0 }}
@@ -220,8 +267,10 @@ export const GhostTabBar: React.FC = () => {
             </button>
           );
         })}
-      </motion.nav>
-    </div>
+          </motion.nav>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
   CheckCircle2,
@@ -13,9 +15,9 @@ import {
   Search as SearchIcon,
   Shirt,
   ShoppingBag,
+  ShoppingCart,
   Sparkles,
   Tag,
-  Upload,
   Utensils,
   Wallet,
 } from 'lucide-react';
@@ -23,38 +25,29 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
-import { getTapOrigin } from '../lib/motion.ts';
+import { getTapOrigin, MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
 import {
   BottomSheet,
   Card,
   EmptyState,
+  ErrorState,
   GhostButton,
   Input,
   PrimaryButton,
   ScreenHeader,
-  Select,
-  Textarea,
+  SkeletonCard,
   ToolChipItem,
   ToolChips,
   ToolPanel,
 } from './DesignSystem.tsx';
+import { ProductDetailSheet, type MarketplaceProduct } from './ProductDetailSheet.tsx';
+import { AddProductSheet } from './AddProductSheet.tsx';
+import { ShopRailView, type ShopfrontStyle } from './ShopRailView.tsx';
+import { MyShopSellerView } from './MyShopSellerView.tsx';
 
 export type MarketplaceSubTab = 'listings' | 'orders' | 'payments' | string;
 
-interface ProductRow {
-  id: number;
-  sellerUserId: number;
-  businessName: string;
-  title: string;
-  category: string;
-  city: string;
-  location: string;
-  priceUsd: number;
-  stock: number;
-  description: string;
-  imageUrl: string;
-  createdAt: string;
-}
+type ProductRow = MarketplaceProduct;
 
 interface OrderRow {
   id: number;
@@ -150,31 +143,48 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     pendingPrepareCount: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [slowNotice, setSlowNotice] = useState(false);
 
   // Buyer browse filters
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');
 
-  // Product detail / checkout sheet (Buyers only)
+  // Product detail sheet (Buyers only)
   const [selectedProduct, setSelectedProduct] = useState<ProductRow | null>(null);
   const [checkoutOrigin, setCheckoutOrigin] = useState<string>('50% 80%');
-  const [checkoutQty, setCheckoutQty] = useState(1);
-  const [deliveryAddress, setDeliveryAddress] = useState('');
-  const [ordering, setOrdering] = useState(false);
 
-  // Seller add product sheet (Sellers only)
+  // Cart & Seller Shopfront view (Buyers only)
+  const navigate = useNavigate();
+  const reduced = usePrefersReducedMotion();
+  const headerCartRef = useRef<HTMLButtonElement | null>(null);
+  const shopCartRef = useRef<HTMLButtonElement | null>(null);
+  const [cartPulse, setCartPulse] = useState(0);
+  const [flyingItem, setFlyingItem] = useState<{
+    id: number;
+    imageUrl: string;
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+  } | null>(null);
+  const [cart, setCart] = useState<
+    Array<{ product: ProductRow; qty: number; selectedSize?: string; selectedColour?: string }>
+  >([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [cartToastVisible, setCartToastVisible] = useState(false);
+  const [viewingSeller, setViewingSeller] = useState<{
+    id: number;
+    name: string;
+    city?: string;
+    shopfrontStyle: ShopfrontStyle;
+    listings: ProductRow[];
+  } | null>(null);
+
+  // Seller add/edit product sheet (Sellers only)
   const [addOpen, setAddOpen] = useState(false);
   const [addOrigin, setAddOrigin] = useState<string>('50% 80%');
-  const [newName, setNewName] = useState('');
-  const [newPrice, setNewPrice] = useState('');
-  const [newStock, setNewStock] = useState('1');
-  const [newCategory, setNewCategory] = useState('Food');
-  const [newCity, setNewCity] = useState(profile?.city || 'Harare');
-  const [newDesc, setNewDesc] = useState('');
-  const [newPhotoUrl, setNewPhotoUrl] = useState('');
-  const [confirmOwnership, setConfirmOwnership] = useState(false);
-  const [savingProduct, setSavingProduct] = useState(false);
-  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductRow | null>(null);
 
   // Admin internal rider status dispatch (Admin only)
   const [adminBusyOrderId, setAdminBusyOrderId] = useState<number | null>(null);
@@ -182,29 +192,127 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const subtleBorder = isDark ? c.line : '#E8EDE9';
 
   const loadMarketplace = useCallback(async () => {
+    setLoadError(null);
+    setSlowNotice(false);
+    const slowTimer = window.setTimeout(() => setSlowNotice(true), 8000);
     try {
-      const res = await apiFetch<{
-        listings?: ProductRow[];
-        myListings?: ProductRow[];
-        orders?: OrderRow[];
-        sellerStats?: SellerStats;
-        deliveryFeeUsd?: number;
-      }>('/api/marketplace');
-      setProducts(Array.isArray(res?.listings) ? res.listings : []);
-      setMyProducts(Array.isArray(res?.myListings) ? res.myListings : []);
+      const [res, catalogRes, myShopRes] = await Promise.all([
+        apiFetch<{
+          listings?: ProductRow[];
+          myListings?: ProductRow[];
+          orders?: OrderRow[];
+          sellerStats?: SellerStats;
+          deliveryFeeUsd?: number;
+        }>('/api/marketplace'),
+        apiFetch<{ listings?: ProductRow[] }>('/api/shop/catalog/all').catch(() => ({ listings: undefined })),
+        isSeller
+          ? apiFetch<{ listings?: ProductRow[] }>('/api/shop/my/listings').catch(() => ({ listings: undefined }))
+          : Promise.resolve({ listings: undefined }),
+      ]);
+      const nextListings = Array.isArray(catalogRes?.listings)
+        ? catalogRes!.listings!
+        : Array.isArray(res?.listings)
+          ? res.listings
+          : [];
+      setProducts(nextListings);
+      setMyProducts(
+        Array.isArray(myShopRes?.listings)
+          ? myShopRes!.listings!
+          : Array.isArray(res?.myListings)
+            ? res.myListings
+            : []
+      );
       setOrders(Array.isArray(res?.orders) ? res.orders : []);
       if (res?.sellerStats) setSellerStats(res.sellerStats);
       if (typeof res?.deliveryFeeUsd === 'number') setDeliveryFee(res.deliveryFeeUsd);
+      try {
+        window.localStorage.setItem('vusani_cache_marketplace', JSON.stringify(nextListings.slice(0, 40)));
+      } catch {
+        // ignore quota errors
+      }
     } catch (err: any) {
       if (!isBackendUnavailableError(err)) {
-        notify(err?.message || 'Could not load marketplace.', 'error');
+        setLoadError(err?.message || 'Could not load marketplace right now.');
+      } else {
+        try {
+          const cached = window.localStorage.getItem('vusani_cache_marketplace');
+          if (cached) setProducts(JSON.parse(cached));
+        } catch {
+          // ignore
+        }
       }
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlowNotice(false);
       setLoading(false);
     }
-  }, [notify]);
+  }, []);
+
+  // Auto-sync queued offline orders when connectivity returns
+  useEffect(() => {
+    const syncOfflineOrders = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const key = 'vusani_offline_order_queue';
+      let queue: any[] = [];
+      try {
+        const raw = window.localStorage.getItem(key);
+        queue = raw ? JSON.parse(raw) : [];
+      } catch {
+        return;
+      }
+      if (!Array.isArray(queue) || queue.length === 0) return;
+      const remaining: any[] = [];
+      let synced = 0;
+      for (const ord of queue) {
+        try {
+          await apiFetch('/api/marketplace/orders/atomic', {
+            method: 'POST',
+            headers: { 'X-Idempotency-Key': ord.idempotencyKey },
+            body: JSON.stringify({
+              listingId: ord.listingId,
+              quantity: ord.quantity,
+              deliveryAddress: ord.deliveryAddress,
+              selectedSize: ord.selectedSize,
+              selectedColour: ord.selectedColour,
+              idempotencyKey: ord.idempotencyKey,
+            }),
+          });
+          synced += 1;
+        } catch (err: any) {
+          const msg = String(err?.message || '');
+          if (/sold out|unavailable|not found|paused|invalid/i.test(msg)) {
+            notify(`Queued order for ${ord.productTitle || 'item'} could not complete: ${msg}`, 'error');
+          } else {
+            remaining.push(ord);
+          }
+        }
+      }
+      try {
+        window.localStorage.setItem(key, JSON.stringify(remaining));
+      } catch {
+        // ignore
+      }
+      if (synced > 0) {
+        notify(`${synced} offline ${synced === 1 ? 'order' : 'orders'} synced!`, 'success');
+        void loadMarketplace();
+      }
+    };
+
+    void syncOfflineOrders();
+    window.addEventListener('online', syncOfflineOrders);
+    return () => window.removeEventListener('online', syncOfflineOrders);
+  }, [loadMarketplace, notify]);
 
   useEffect(() => {
+    try {
+      const cached = window.localStorage.getItem('vusani_cache_marketplace');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) setProducts(parsed);
+      }
+    } catch {
+      // ignore
+    }
     void loadMarketplace();
   }, [loadMarketplace]);
 
@@ -243,87 +351,121 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     { id: 'earnings', label: 'Earnings', icon: Wallet },
   ];
 
-  const handlePhotoUpload = (file: File | null) => {
-    if (!file) return;
-    if (file.size > 1_800_000) {
-      notify('Please pick a photo smaller than 1.8 MB.', 'error');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setNewPhotoUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleAddProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const priceNum = Number(newPrice);
-    if (!newName.trim() || !Number.isFinite(priceNum) || priceNum <= 0) {
-      notify('Enter a product name and valid price.', 'error');
-      return;
-    }
-    if (!confirmOwnership) {
-      notify('Please confirm you own the rights to this product listing and photo.', 'error');
-      return;
-    }
-    setSavingProduct(true);
+  const handleOpenSellerShop = async (sellerId: number, sellerName: string) => {
+    setSelectedProduct(null);
+    const cacheKey = `vusani_cache_shop_${sellerId}`;
     try {
-      await apiFetch('/api/marketplace/listings', {
-        method: 'POST',
-        body: JSON.stringify({
-          businessName: profile?.displayName || 'Vusani Seller',
-          title: newName.trim(),
-          category: newCategory,
-          city: newCity.trim() || 'Harare',
-          priceUsd: priceNum,
-          stock: Math.max(0, Math.floor(Number(newStock || 1))),
-          description: newDesc.trim() || newName.trim(),
-          imageUrl: newPhotoUrl,
-        }),
+      const res = await apiFetch<{
+        seller?: { id: number; name: string; city?: string; shopfrontStyle?: ShopfrontStyle };
+        listings?: ProductRow[];
+      }>(`/api/shop/${sellerId}`);
+      const shopData = {
+        id: sellerId,
+        name: res?.seller?.name || sellerName,
+        city: res?.seller?.city,
+        shopfrontStyle: (res?.seller?.shopfrontStyle || 'grid') as ShopfrontStyle,
+        listings: Array.isArray(res?.listings)
+          ? res.listings
+          : products.filter((p) => p.sellerUserId === sellerId),
+      };
+      setViewingSeller(shopData);
+      try {
+        window.localStorage.setItem(cacheKey, JSON.stringify(shopData));
+      } catch {
+        // ignore quota errors
+      }
+    } catch {
+      try {
+        const cached = window.localStorage.getItem(cacheKey);
+        if (cached) {
+          setViewingSeller(JSON.parse(cached));
+          notify('Showing cached shop offline.', 'info');
+          return;
+        }
+      } catch {
+        // ignore
+      }
+      setViewingSeller({
+        id: sellerId,
+        name: sellerName,
+        shopfrontStyle: 'grid',
+        listings: products.filter((p) => p.sellerUserId === sellerId),
       });
-      triggerHaptic('success');
-      notify('Product published to Marketplace.', 'success');
-      setAddOpen(false);
-      setNewName('');
-      setNewPrice('');
-      setNewStock('1');
-      setNewDesc('');
-      setNewPhotoUrl('');
-      setConfirmOwnership(false);
-      await loadMarketplace();
-      setSellerTab('products');
-    } catch (err: any) {
-      notify(err?.message || 'Could not add product.', 'error');
-    } finally {
-      setSavingProduct(false);
     }
   };
 
-  const handlePlaceOrder = async () => {
-    if (!selectedProduct) return;
-    setOrdering(true);
-    try {
-      const res = await apiFetch<{ order: OrderRow }>('/api/marketplace/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          listingId: selectedProduct.id,
-          quantity: checkoutQty,
-          deliveryAddress: deliveryAddress.trim(),
-        }),
-      });
-      triggerHaptic('success');
-      notify(`Order #${res.order.id} placed. Check status in My Orders.`, 'success');
-      setSelectedProduct(null);
-      setCheckoutQty(1);
-      setDeliveryAddress('');
-      await loadMarketplace();
-      setBuyerTab('orders');
-    } catch (err: any) {
-      notify(err?.message || 'Could not place order.', 'error');
-    } finally {
-      setOrdering(false);
+  const handleAddToCart = (item: {
+    product: ProductRow;
+    qty: number;
+    selectedSize?: string;
+    selectedColour?: string;
+    originEl?: HTMLElement | null;
+  }) => {
+    // Clamp strictly against matching variant stock when variants exist
+    const vars = Array.isArray(item.product.variants) ? item.product.variants : [];
+    const matchedVar =
+      vars.length > 0
+        ? vars.find(
+            (v) =>
+              (!item.selectedSize || v.size === item.selectedSize) &&
+              (!item.selectedColour || v.colour === item.selectedColour)
+          )
+        : undefined;
+    const maxStock = Math.max(0, matchedVar ? Number(matchedVar.stock || 0) : Number(item.product.stock || 0));
+    if (maxStock <= 0) {
+      notify('Selected option is out of stock.', 'error');
+      return;
     }
+
+    // Launch shrink-into-cart fly animation
+    if (!reduced && item.originEl) {
+      const targetEl = viewingSeller ? shopCartRef.current || headerCartRef.current : headerCartRef.current;
+      if (targetEl) {
+        const src = item.originEl.getBoundingClientRect();
+        const dst = targetEl.getBoundingClientRect();
+        const flyId = Date.now();
+        setFlyingItem({
+          id: flyId,
+          imageUrl: item.product.imageUrl || '',
+          fromX: src.left + src.width / 2,
+          fromY: src.top + src.height / 2,
+          toX: dst.left + dst.width / 2,
+          toY: dst.top + dst.height / 2,
+        });
+        window.setTimeout(() => {
+          setFlyingItem((cur) => (cur?.id === flyId ? null : cur));
+          setCartPulse((n) => n + 1);
+        }, 360);
+      } else {
+        setCartPulse((n) => n + 1);
+      }
+    } else {
+      setCartPulse((n) => n + 1);
+    }
+
+    setCart((prev) => {
+      const key = `${item.product.id}_${item.selectedSize || ''}_${item.selectedColour || ''}`;
+      const existingIdx = prev.findIndex(
+        (c) => `${c.product.id}_${c.selectedSize || ''}_${c.selectedColour || ''}` === key
+      );
+      if (existingIdx >= 0) {
+        return prev.map((c, i) =>
+          i === existingIdx ? { ...c, qty: Math.min(maxStock, c.qty + item.qty) } : c
+        );
+      }
+      return [
+        ...prev,
+        {
+          product: item.product,
+          qty: Math.min(maxStock, item.qty),
+          selectedSize: item.selectedSize,
+          selectedColour: item.selectedColour,
+        },
+      ];
+    });
+    triggerHaptic('success');
+    setCartToastVisible(true);
+    window.setTimeout(() => setCartToastVisible(false), 3600);
   };
 
   const handleReadyForPickup = async (orderId: number) => {
@@ -356,8 +498,8 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     }
   };
 
-  const checkoutProductTotal = selectedProduct ? Number(selectedProduct.priceUsd) * checkoutQty : 0;
-  const checkoutTotal = checkoutProductTotal + deliveryFee;
+  const cartCount = cart.reduce((s, item) => s + item.qty, 0);
+  const cartSubtotal = cart.reduce((s, item) => s + item.product.priceUsd * item.qty, 0);
 
   const headerTitle = isAdmin
     ? 'Marketplace Dispatch'
@@ -376,17 +518,49 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       <ScreenHeader
         title={headerTitle}
         subtitle={headerSubtitle}
+        subdivision="market"
         action={
-          <span
-            className="h-[34px] px-3 rounded-full text-[12px] font-medium inline-flex items-center border"
-            style={{
-              backgroundColor: `${c.primary}18`,
-              color: c.primary,
-              borderColor: `${c.primary}40`,
-            }}
-          >
-            {isAdmin ? 'Admin' : isSeller ? 'Seller' : 'Buyer'}
-          </span>
+          <div className="flex items-center gap-2">
+            {!isSeller && !isAdmin && (
+              <motion.button
+                ref={headerCartRef}
+                key={cartPulse}
+                type="button"
+                onClick={() => setCartOpen(true)}
+                aria-label={`Open cart (${cartCount} items)`}
+                initial={cartPulse > 0 && !reduced ? { scale: 1.24 } : undefined}
+                animate={{ scale: 1 }}
+                transition={{ duration: 0.28, ease: MOTION.easing }}
+                className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
+                style={{
+                  borderWidth: 1,
+                  borderStyle: 'solid',
+                  borderColor: subtleBorder,
+                  color: c.text,
+                }}
+              >
+                <ShoppingCart className="w-4 h-4" />
+                {cartCount > 0 && (
+                  <span
+                    className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
+                    style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                  >
+                    {cartCount}
+                  </span>
+                )}
+              </motion.button>
+            )}
+            <span
+              className="h-[34px] px-3 rounded-full text-[12px] font-medium inline-flex items-center border"
+              style={{
+                backgroundColor: `${c.primary}18`,
+                color: c.primary,
+                borderColor: `${c.primary}40`,
+              }}
+            >
+              {isAdmin ? 'Admin' : isSeller ? 'Seller' : 'Buyer'}
+            </span>
+          </div>
         }
       />
 
@@ -395,7 +569,25 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
         <div className="space-y-4">
           <ToolChips items={buyerChips} value={buyerTab} onChange={setBuyerTab} ariaLabel="Buyer views" />
 
-          {buyerTab === 'browse' && (
+          {buyerTab === 'browse' && viewingSeller ? (
+            <ShopRailView
+              sellerName={viewingSeller.name}
+              sellerCity={viewingSeller.city}
+              products={viewingSeller.listings}
+              shopfrontStyle={viewingSeller.shopfrontStyle}
+              cartCount={cartCount}
+              cartPulse={cartPulse}
+              cartButtonRef={shopCartRef}
+              selectedProductId={selectedProduct?.id ?? null}
+              onBack={() => setViewingSeller(null)}
+              onOpenCart={() => setCartOpen(true)}
+              onOpenStudiosRemoveBg={() => navigate('/studios')}
+              onSelectProduct={(prod, orig) => {
+                setCheckoutOrigin(orig);
+                setSelectedProduct(prod);
+              }}
+            />
+          ) : buyerTab === 'browse' && (
             <ToolPanel panelKey="buyer-browse" className="space-y-3">
               <div className="relative">
                 <SearchIcon
@@ -418,12 +610,27 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 ariaLabel="Product categories"
               />
 
-              {loading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {[0, 1, 2, 3].map((i) => (
-                    <Card key={i} className="h-52 animate-pulse" />
-                  ))}
+              {loading && products.length === 0 ? (
+                <div className="space-y-3">
+                  {slowNotice && (
+                    <p className="text-[12px] text-center" style={{ color: c.grey }}>
+                      Connection is slow — still loading products...
+                    </p>
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <SkeletonCard variant="product" count={4} />
+                  </div>
                 </div>
+              ) : loadError && products.length === 0 ? (
+                <ErrorState
+                  title="Could not load products"
+                  message={loadError}
+                  code="MKT-LOAD"
+                  onRetry={() => {
+                    setLoading(true);
+                    void loadMarketplace();
+                  }}
+                />
               ) : filteredProducts.length === 0 ? (
                 <EmptyState
                   icon={ShoppingBag}
@@ -452,16 +659,23 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                       onClick={(e) => {
                         setCheckoutOrigin(getTapOrigin(e.currentTarget));
                         setSelectedProduct(p);
-                        setCheckoutQty(1);
                       }}
                       className="text-left flex flex-col cursor-pointer min-w-0 transition-transform duration-200 ease-out active:scale-[0.98]"
                     >
                       <Card padded={false} className="overflow-hidden flex flex-col w-full h-full">
-                        <div className="w-full aspect-[4/3] bg-black/5 flex items-center justify-center overflow-hidden">
+                        <div className="w-full aspect-[4/3] bg-black/5 flex items-center justify-center overflow-hidden relative">
                           {p.imageUrl ? (
-                            <img src={p.imageUrl} alt={p.title} className="w-full h-full object-cover" />
+                            <img src={p.imageUrl} alt={p.title} loading="lazy" className="w-full h-full object-cover" />
                           ) : (
                             <ShoppingBag className="w-7 h-7" style={{ color: c.grey }} />
+                          )}
+                          {p.isBundle && Number(p.bundleDiscountPct || 0) > 0 && (
+                            <span
+                              className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold"
+                              style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                            >
+                              Save {p.bundleDiscountPct}%
+                            </span>
                           )}
                         </div>
                         <div className="p-3 space-y-1 flex-1 flex flex-col justify-between min-w-0">
@@ -573,139 +787,24 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
         <div className="space-y-4">
           <ToolChips items={sellerChips} value={sellerTab} onChange={setSellerTab} ariaLabel="Seller views" />
 
-          {sellerTab === 'dashboard' && (
-            <ToolPanel panelKey="seller-dashboard" className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <Card>
-                  <p className="text-[12px]" style={{ color: c.grey }}>
-                    Today sales
-                  </p>
-                  <p className="text-[24px] font-bold tabular-nums mt-1" style={{ color: c.text }}>
-                    {money(sellerStats.todaySalesUsd)}
-                  </p>
-                </Card>
-                <Card>
-                  <p className="text-[12px]" style={{ color: c.grey }}>
-                    Delivery bonus 10%
-                  </p>
-                  <p className="text-[24px] font-bold tabular-nums mt-1" style={{ color: c.primary }}>
-                    {money(sellerStats.todayDeliveryBonusUsd)}
-                  </p>
-                </Card>
-              </div>
-
-              <PrimaryButton
-                fullWidth
-                onClick={(e) => {
-                  setAddOrigin(getTapOrigin(e.currentTarget));
+          {(sellerTab === 'dashboard' || sellerTab === 'products') && (
+            <ToolPanel panelKey="seller-my-shop">
+              <MyShopSellerView
+                myProducts={myProducts}
+                orders={sellerOrders}
+                sellerStats={sellerStats}
+                onAddProduct={(orig) => {
+                  setEditingProduct(null);
+                  setAddOrigin(orig);
                   setAddOpen(true);
                 }}
-              >
-                <Plus className="w-4 h-4" />
-                Add product
-              </PrimaryButton>
-
-              <Card className="space-y-2 text-[14px]">
-                <p className="text-[16px] font-semibold">How every sale pays you</p>
-                <div className="grid grid-cols-2 gap-y-1.5 text-[13px]">
-                  <span style={{ color: c.grey }}>Product</span>
-                  <span className="text-right font-medium tabular-nums">$10.00</span>
-                  <span style={{ color: c.grey }}>Delivery</span>
-                  <span className="text-right font-medium tabular-nums">$2.00</span>
-                  <span style={{ color: c.grey }}>Customer pays</span>
-                  <span className="text-right font-semibold tabular-nums">$12.00</span>
-                  <span style={{ color: c.primary }}>Seller gets</span>
-                  <span className="text-right font-semibold tabular-nums" style={{ color: c.primary }}>
-                    $10.00 + $0.20 bonus
-                  </span>
-                  <span style={{ color: c.grey }}>Vusani keeps delivery</span>
-                  <span className="text-right font-medium tabular-nums">$1.80</span>
-                </div>
-              </Card>
-
-              <div className="space-y-3 pt-1">
-                <div className="flex items-center justify-between">
-                  <p className="text-[16px] font-semibold" style={{ color: c.text }}>
-                    Orders to prepare ({sellerStats.pendingPrepareCount})
-                  </p>
-                  <GhostButton compact onClick={() => setSellerTab('orders')}>
-                    View all
-                  </GhostButton>
-                </div>
-                {sellerOrders.filter((o) => ['new', 'paid', 'preparing'].includes(o.status)).length === 0 ? (
-                  <Card>
-                    <p className="text-[14px]" style={{ color: c.grey }}>
-                      No orders waiting to be prepared right now.
-                    </p>
-                  </Card>
-                ) : (
-                  sellerOrders
-                    .filter((o) => ['new', 'paid', 'preparing'].includes(o.status))
-                    .slice(0, 3)
-                    .map((o) => (
-                      <Card key={o.id} className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-[14px] font-semibold" style={{ color: c.text }}>
-                            Order #{o.id} · {o.listingTitle} × {o.quantity}
-                          </p>
-                          <p className="text-[12px]" style={{ color: c.grey }}>
-                            Product {money(o.amountUsd)} + Bonus {money(o.sellerDeliveryBonusUsd)}
-                          </p>
-                        </div>
-                        <PrimaryButton onClick={() => handleReadyForPickup(o.id)}>
-                          Ready for pickup
-                        </PrimaryButton>
-                      </Card>
-                    ))
-                )}
-              </div>
-            </ToolPanel>
-          )}
-
-          {sellerTab === 'products' && (
-            <ToolPanel panelKey="seller-products" className="space-y-3">
-              <PrimaryButton
-                onClick={(e) => {
-                  setAddOrigin(getTapOrigin(e.currentTarget));
+                onEditProduct={(prod, orig) => {
+                  setEditingProduct(prod);
+                  setAddOrigin(orig);
                   setAddOpen(true);
                 }}
-              >
-                <Plus className="w-4 h-4" />
-                Add product
-              </PrimaryButton>
-
-              {myProducts.length === 0 ? (
-                <EmptyState
-                  icon={ShoppingBag}
-                  title="No products listed yet"
-                  description="Add your first product with a real photo, price, and stock count."
-                />
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {myProducts.map((p) => (
-                    <Card key={p.id} padded={false} className="overflow-hidden flex flex-col">
-                      <div className="w-full aspect-[4/3] bg-black/5 flex items-center justify-center overflow-hidden">
-                        {p.imageUrl ? (
-                          <img src={p.imageUrl} alt={p.title} className="w-full h-full object-cover" />
-                        ) : (
-                          <ShoppingBag className="w-6 h-6" style={{ color: c.grey }} />
-                        )}
-                      </div>
-                      <div className="p-3 space-y-0.5">
-                        <p className="text-[14px] font-semibold truncate" style={{ color: c.text }}>
-                          {p.title}
-                        </p>
-                        <p className="text-[14px] font-bold tabular-nums" style={{ color: c.primary }}>
-                          {money(p.priceUsd)}
-                        </p>
-                        <p className="text-[12px]" style={{ color: c.grey }}>
-                          Stock: {p.stock} · {p.city || p.location}
-                        </p>
-                      </div>
-                    </Card>
-                  ))}
-                </div>
-              )}
+                onRefresh={() => void loadMarketplace()}
+              />
             </ToolPanel>
           )}
 
@@ -841,220 +940,152 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
         </Card>
       )}
 
-      {/* ==================== CHECKOUT BOTTOM SHEET (Buyers only) ==================== */}
-      <BottomSheet
+      {/* ==================== PRODUCT DETAIL SHEET (Buyers only) ==================== */}
+      <ProductDetailSheet
+        product={selectedProduct}
         open={!isSeller && !isAdmin && Boolean(selectedProduct)}
-        onClose={() => setSelectedProduct(null)}
-        title="Checkout"
-        subtitle={
-          selectedProduct
-            ? `${selectedProduct.businessName} · ${selectedProduct.city || selectedProduct.location}`
-            : undefined
-        }
         origin={checkoutOrigin}
+        deliveryFeeUsd={deliveryFee}
+        onClose={() => setSelectedProduct(null)}
+        onOpenSellerShop={handleOpenSellerShop}
+        onAddToCart={handleAddToCart}
+        onOrderSuccess={() => {
+          void loadMarketplace();
+          setBuyerTab('orders');
+        }}
+        onBlockedSeller={(blockedId) => {
+          setProducts((prev) => prev.filter((p) => p.sellerUserId !== blockedId));
+        }}
+      />
+
+      {/* ==================== CART SHEET (Buyers only) ==================== */}
+      <BottomSheet
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        title={`Cart (${cartCount})`}
+        layer="sheet"
       >
-        {selectedProduct && (
-          <div className="space-y-4">
-            {selectedProduct.imageUrl && (
-              <img
-                src={selectedProduct.imageUrl}
-                alt={selectedProduct.title}
-                className="w-full h-48 object-cover rounded-[16px]"
-              />
-            )}
-
-            <div>
-              <h3 className="text-[18px] font-bold" style={{ color: c.text }}>
-                {selectedProduct.title}
-              </h3>
-              <p className="text-[12px]" style={{ color: c.grey }}>
-                {selectedProduct.stock} in stock
-              </p>
-              {selectedProduct.description && (
-                <p className="text-[14px] mt-1.5 leading-relaxed" style={{ color: c.text }}>
-                  {selectedProduct.description}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[14px] font-medium">Quantity</span>
-              <div className="inline-flex items-center gap-3">
-                <GhostButton
-                  compact
-                  aria-label="Decrease quantity"
-                  onClick={() => setCheckoutQty((q) => Math.max(1, q - 1))}
-                >
-                  −
-                </GhostButton>
-                <span className="font-semibold tabular-nums min-w-[20px] text-center">{checkoutQty}</span>
-                <GhostButton
-                  compact
-                  aria-label="Increase quantity"
-                  onClick={() =>
-                    setCheckoutQty((q) =>
-                      selectedProduct.stock > 0 ? Math.min(selectedProduct.stock, q + 1) : q + 1
-                    )
-                  }
-                >
-                  +
-                </GhostButton>
-              </div>
-            </div>
-
-            <Input
-              type="text"
-              maxLength={240}
-              placeholder="Delivery address / landmark"
-              value={deliveryAddress}
-              onChange={(e) => setDeliveryAddress(e.target.value)}
-            />
-
-            <Card className="space-y-1.5 text-[14px]">
-              <div className="flex justify-between">
-                <span style={{ color: c.grey }}>Product</span>
-                <span className="tabular-nums font-medium">{money(checkoutProductTotal)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span style={{ color: c.grey }}>Delivery fee</span>
-                <span className="tabular-nums font-medium">{money(deliveryFee)}</span>
-              </div>
+        {cart.length === 0 ? (
+          <EmptyState
+            icon={ShoppingCart}
+            title="Your cart is empty"
+            description="Tap + Cart on any product to collect items here."
+          />
+        ) : (
+          <div className="space-y-3">
+            {cart.map((item, idx) => (
               <div
-                className="flex justify-between pt-2 border-t font-bold text-[15px]"
+                key={`${item.product.id}-${idx}`}
+                className="p-3 rounded-[14px] border flex items-center justify-between gap-2"
                 style={{ borderColor: subtleBorder }}
               >
-                <span>Total</span>
-                <span className="tabular-nums" style={{ color: c.primary }}>
-                  {money(checkoutTotal)}
-                </span>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold truncate">{item.product.title}</p>
+                  <p className="text-[12px]" style={{ color: c.grey }}>
+                    {item.qty} × {money(item.product.priceUsd)}
+                    {item.selectedSize ? ` · ${item.selectedSize}` : ''}
+                    {item.selectedColour ? ` · ${item.selectedColour}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <GhostButton
+                    compact
+                    onClick={() => {
+                      setCartOpen(false);
+                      setSelectedProduct(item.product);
+                    }}
+                  >
+                    Buy
+                  </GhostButton>
+                  <button
+                    type="button"
+                    onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-[12px] text-red-600 font-semibold cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                </div>
               </div>
-            </Card>
-
-            <PrimaryButton
-              fullWidth
-              disabled={ordering || selectedProduct.stock <= 0}
-              onClick={handlePlaceOrder}
-            >
-              {selectedProduct.stock <= 0
-                ? 'Out of stock'
-                : ordering
-                  ? 'Placing order...'
-                  : `Place Order · ${money(checkoutTotal)}`}
-            </PrimaryButton>
+            ))}
+            <div className="pt-2 border-t flex justify-between font-bold text-[15px]" style={{ borderColor: subtleBorder }}>
+              <span>Subtotal</span>
+              <span className="font-mono-num" style={{ color: c.primary }}>
+                {money(cartSubtotal)}
+              </span>
+            </div>
           </div>
         )}
       </BottomSheet>
 
-      {/* ==================== SELLER ADD PRODUCT SHEET (Sellers only) ==================== */}
-      <BottomSheet
-        open={isSeller && !isAdmin && addOpen}
-        onClose={() => setAddOpen(false)}
-        title="Add product"
-        subtitle="Upload a real photo, set price, and publish stock"
-        origin={addOrigin}
-      >
-        <form onSubmit={handleAddProduct} className="space-y-3">
-          <input
-            ref={photoInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            className="hidden"
-            onChange={(e) => handlePhotoUpload(e.target.files?.[0] || null)}
-          />
+      {/* Flying thumbnail shrinking into Cart icon */}
+      <AnimatePresence>
+        {flyingItem && (
+          <motion.div
+            key={flyingItem.id}
+            initial={{
+              x: flyingItem.fromX - 20,
+              y: flyingItem.fromY - 20,
+              scale: 1,
+              opacity: 1,
+            }}
+            animate={{
+              x: flyingItem.toX - 20,
+              y: flyingItem.toY - 20,
+              scale: 0.22,
+              opacity: 0.35,
+            }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.35, ease: 'easeInOut' }}
+            className="fixed top-0 left-0 w-10 h-10 rounded-full overflow-hidden shadow-lg pointer-events-none"
+            style={{
+              zIndex: 140,
+              backgroundColor: c.primary,
+              borderWidth: 2,
+              borderStyle: 'solid',
+              borderColor: '#FFFFFF',
+            }}
+          >
+            {flyingItem.imageUrl ? (
+              <img src={flyingItem.imageUrl} alt="" className="w-full h-full object-cover" />
+            ) : null}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Toast prompt after adding to cart */}
+      {cartToastVisible && (
+        <div
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-full shadow-lg flex items-center gap-3 text-[13px] font-semibold"
+          style={{ backgroundColor: '#111827', color: '#FFFFFF', zIndex: 100 }}
+        >
+          <span>Added to cart</span>
           <button
             type="button"
-            onClick={() => photoInputRef.current?.click()}
-            style={{ borderColor: isDark ? c.line : '#DDE5DF' }}
-            className="w-full h-36 rounded-[14px] border border-dashed flex flex-col items-center justify-center overflow-hidden gap-1.5 cursor-pointer"
+            onClick={() => {
+              setCartToastVisible(false);
+              setCartOpen(true);
+            }}
+            className="underline cursor-pointer"
+            style={{ color: '#A8C61A' }}
           >
-            {newPhotoUrl ? (
-              <img src={newPhotoUrl} alt="Product preview" className="w-full h-full object-cover" />
-            ) : (
-              <>
-                <Upload className="w-5 h-5" style={{ color: c.primary }} />
-                <span className="text-[13px] font-medium" style={{ color: c.grey }}>
-                  Upload JPEG, PNG, or WebP photo
-                </span>
-              </>
-            )}
+            View Cart
           </button>
+        </div>
+      )}
 
-          <Input
-            type="text"
-            required
-            maxLength={120}
-            placeholder="Product name"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              type="number"
-              required
-              min="0.01"
-              step="0.01"
-              placeholder="Price ($)"
-              value={newPrice}
-              onChange={(e) => setNewPrice(e.target.value)}
-            />
-            <Input
-              type="number"
-              required
-              min="0"
-              step="1"
-              placeholder="Stock"
-              value={newStock}
-              onChange={(e) => setNewStock(e.target.value)}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              aria-label="Product category"
-              value={newCategory}
-              onChange={(e) => setNewCategory(e.target.value)}
-            >
-              {CATEGORIES.filter((k) => k !== 'All').map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </Select>
-            <Input
-              type="text"
-              maxLength={80}
-              placeholder="City"
-              value={newCity}
-              onChange={(e) => setNewCity(e.target.value)}
-            />
-          </div>
-
-          <Textarea
-            rows={2}
-            maxLength={1500}
-            placeholder="Short description (optional)"
-            value={newDesc}
-            onChange={(e) => setNewDesc(e.target.value)}
-          />
-
-          <label className="flex items-start gap-2.5 text-[12px] cursor-pointer" style={{ color: c.grey }}>
-            <input
-              type="checkbox"
-              checked={confirmOwnership}
-              onChange={(e) => setConfirmOwnership(e.target.checked)}
-              className="mt-0.5 w-4 h-4 shrink-0"
-            />
-            <span>
-              I confirm I own the rights to this product photo and description, and it follows Vusani prohibited-items rules.
-            </span>
-          </label>
-
-          <PrimaryButton type="submit" fullWidth disabled={savingProduct}>
-            {savingProduct ? 'Publishing...' : 'Publish product'}
-          </PrimaryButton>
-        </form>
-      </BottomSheet>
+      {/* ==================== SELLER ADD / EDIT PRODUCT SHEET ==================== */}
+      <AddProductSheet
+        open={isSeller && !isAdmin && addOpen}
+        origin={addOrigin}
+        editingProduct={editingProduct}
+        onClose={() => {
+          setAddOpen(false);
+          setEditingProduct(null);
+        }}
+        onSaved={() => {
+          void loadMarketplace();
+        }}
+      />
     </div>
   );
 };

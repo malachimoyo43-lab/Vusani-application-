@@ -1,4 +1,4 @@
-import React, { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
+import React, { Component, ErrorInfo, ReactNode, Suspense, lazy, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
@@ -22,14 +22,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
-import { ThemeProvider } from './context/ThemeContext.tsx';
+import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
 import { DashboardHome } from './components/DashboardHome.tsx';
-import { AIAssistantView } from './components/AIAssistantView.tsx';
-import { BusinessSubTool, BusinessToolsView } from './components/BusinessToolsView.tsx';
-import { MarketHubView } from './components/MarketHubView.tsx';
-import { MarketplaceHubView, MarketplaceSubTab } from './components/MarketplaceHubView.tsx';
-import { ProfileAndAdminView } from './components/ProfileAndAdminView.tsx';
+import type { BusinessSubTool } from './components/BusinessToolsView.tsx';
+import type { MarketplaceSubTab } from './components/MarketplaceHubView.tsx';
 import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { PreLoginSetup } from './components/PreLoginSetup.tsx';
 import {
@@ -39,17 +36,56 @@ import {
   hasCompletedInitialSetup,
   subscribeSettings,
 } from './lib/settings.ts';
-import { PlannerScreen } from './screens/Planner.tsx';
-import { CallVusaniScreen } from './screens/CallVusani.tsx';
-import { ReelsScreen } from './screens/Reels.tsx';
-import { TutorialsScreen } from './screens/Tutorials.tsx';
-import { WalletScreen } from './screens/Wallet.tsx';
-import { JobsScreen } from './screens/Jobs.tsx';
-import { PostJobScreen } from './screens/PostJob.tsx';
-import { MyApplicationsScreen } from './screens/MyApplications.tsx';
-import { EcosystemScreen } from './screens/Ecosystem.tsx';
-import { SettingsScreen } from './screens/Settings.tsx';
-import { MeScreen } from './screens/Me.tsx';
+
+// Lazy-load secondary modules so cold start to Home stays fast on 2-3GB RAM phones
+const AIAssistantView = lazy(() =>
+  import('./components/AIAssistantView.tsx').then((m) => ({ default: m.AIAssistantView }))
+);
+const BusinessToolsView = lazy(() =>
+  import('./components/BusinessToolsView.tsx').then((m) => ({ default: m.BusinessToolsView }))
+);
+const MarketHubView = lazy(() =>
+  import('./components/MarketHubView.tsx').then((m) => ({ default: m.MarketHubView }))
+);
+const MarketplaceHubView = lazy(() =>
+  import('./components/MarketplaceHubView.tsx').then((m) => ({ default: m.MarketplaceHubView }))
+);
+const ProfileAndAdminView = lazy(() =>
+  import('./components/ProfileAndAdminView.tsx').then((m) => ({ default: m.ProfileAndAdminView }))
+);
+const PlannerScreen = lazy(() =>
+  import('./screens/Planner.tsx').then((m) => ({ default: m.PlannerScreen }))
+);
+const CallVusaniScreen = lazy(() =>
+  import('./screens/CallVusani.tsx').then((m) => ({ default: m.CallVusaniScreen }))
+);
+const ReelsScreen = lazy(() =>
+  import('./screens/Reels.tsx').then((m) => ({ default: m.ReelsScreen }))
+);
+const TutorialsScreen = lazy(() =>
+  import('./screens/Tutorials.tsx').then((m) => ({ default: m.TutorialsScreen }))
+);
+const WalletScreen = lazy(() =>
+  import('./screens/Wallet.tsx').then((m) => ({ default: m.WalletScreen }))
+);
+const JobsScreen = lazy(() =>
+  import('./screens/Jobs.tsx').then((m) => ({ default: m.JobsScreen }))
+);
+const PostJobScreen = lazy(() =>
+  import('./screens/PostJob.tsx').then((m) => ({ default: m.PostJobScreen }))
+);
+const MyApplicationsScreen = lazy(() =>
+  import('./screens/MyApplications.tsx').then((m) => ({ default: m.MyApplicationsScreen }))
+);
+const EcosystemScreen = lazy(() =>
+  import('./screens/Ecosystem.tsx').then((m) => ({ default: m.EcosystemScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/Settings.tsx').then((m) => ({ default: m.SettingsScreen }))
+);
+const MeScreen = lazy(() =>
+  import('./screens/Me.tsx').then((m) => ({ default: m.MeScreen }))
+);
 import { PWAInstallButton } from './hooks/usePWA.tsx';
 import {
   DynamicIslandPill,
@@ -57,11 +93,14 @@ import {
   triggerHaptic,
 } from './hooks/useIOSExperience.tsx';
 import { AppIcon } from './components/AppIcon.tsx';
+import { VusaniLogo } from './components/VusaniLogo.tsx';
 import { GhostTabBar } from './components/GhostTabBar.tsx';
 import { IOSPanel, IOSPanelAction } from './components/IOSPanel.tsx';
 import { LegalView } from './components/LegalView.tsx';
+import { OfflineBanner } from './components/DesignSystem.tsx';
 import { SwipeBack } from './components/SwipeBack.tsx';
 import { TopBarOnScroll, useTopBar } from './components/TopBarOnScroll.tsx';
+import { LAYERS, useHasOpenOverlay } from './lib/motion.ts';
 import { useResponsive } from './hooks/useResponsive.ts';
 import { getSafeArea, scale } from './lib/responsive.ts';
 import { getUserMemory } from './lib/assistantMemory.ts';
@@ -191,6 +230,7 @@ const VusaniShell: React.FC = () => {
     toast,
     notify,
   } = useAuth();
+  const { logoTokens, isDark, theme: c } = useTheme();
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -199,6 +239,8 @@ const VusaniShell: React.FC = () => {
 
   const activeTab = pathnameToTab(location.pathname || '/');
   const isHome = activeTab === 'home';
+  const isVoiceCall = activeTab === 'call';
+  const hasOpenOverlay = useHasOpenOverlay();
   const topBar = useTopBar(isHome);
   const [subTool, setSubTool] = useState<BusinessSubTool>('planner');
   const [mktTab, setMktTab] = useState<MarketplaceSubTab>('listings');
@@ -380,13 +422,28 @@ const VusaniShell: React.FC = () => {
 
   if (loading && !profile) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-[#092A1A] text-[#F7F7F0] p-6">
-        <AppIcon size={64} variant="dark" />
+      <div
+        className="min-h-dvh flex flex-col items-center justify-center p-6 transition-colors duration-200"
+        style={{ backgroundColor: logoTokens.surface, color: c.text }}
+      >
+        <VusaniLogo size={64} />
         <div className="mt-5 flex items-center gap-2.5">
-          <div className="w-4 h-4 rounded-full border-2 border-[#B7F36B] border-t-transparent animate-spin" />
-          <p className="font-display text-2xl font-bold tracking-tight">Vusani</p>
+          <div
+            className="w-4 h-4 rounded-full border-2 border-t-transparent animate-spin"
+            style={{
+              borderTopColor: 'transparent',
+              borderRightColor: c.primary,
+              borderBottomColor: c.primary,
+              borderLeftColor: c.primary,
+            }}
+          />
+          <p className="font-display text-2xl font-bold tracking-tight" style={{ color: logoTokens.wordmark }}>
+            Vusani
+          </p>
         </div>
-        <p className="text-xs text-[#B7F36B] mt-1">Rise. Work. Build.</p>
+        <p className="text-xs mt-1 font-medium" style={{ color: c.grey }}>
+          Rise. Work. Build.
+        </p>
       </div>
     );
   }
@@ -445,13 +502,21 @@ const VusaniShell: React.FC = () => {
           </span>
         </div>
       )}
-      {/* Top Bar — unchanged colors/design; hidden on Home until scroll (80px -> 140px) */}
+      <OfflineBanner />
+      {/* Top Bar — hidden during full-screen Voice call, Reels feed, or when any sheet/modal/checkout is open */}
+      {!isVoiceCall && activeTab !== 'reels' && !hasOpenOverlay && (
       <TopBarOnScroll
         active={isHome}
         style={topBar.style}
         topInset={safe.top ? `${Math.min(18, safe.top)}px` : 'env(safe-area-inset-top, 0px)'}
       >
-      <header className="sticky top-0 z-40 h-14 border-b border-black/10 dark:border-white/10 bg-white/92 dark:bg-[#171C19]/92 backdrop-blur-xl">
+      <header
+        className="sticky top-0 z-40 h-14 border-b backdrop-blur-xl transition-colors duration-200"
+        style={{
+          backgroundColor: isDark ? `${logoTokens.statusBarBg}EB` : `${logoTokens.statusBarBg}EB`,
+          borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)',
+        }}
+      >
         <div
           className="max-w-[1440px] mx-auto h-full flex items-center justify-between gap-1.5 sm:gap-3"
           style={{
@@ -463,9 +528,10 @@ const VusaniShell: React.FC = () => {
             <Link
               to="/"
               onClick={() => triggerHaptic('light')}
-              className="flex items-center gap-2 font-display text-lg font-bold text-[#092A1A] dark:text-[#B7F36B] whitespace-nowrap shrink-0"
+              className="flex items-center gap-2 font-display text-lg font-bold whitespace-nowrap shrink-0"
+              style={{ color: logoTokens.wordmark }}
             >
-              <AppIcon size={32} variant={theme === 'dark' ? 'dark' : 'default'} />
+              <VusaniLogo size={32} />
               <span className="hidden min-[400px]:inline">Vusani</span>
             </Link>
 
@@ -523,16 +589,28 @@ const VusaniShell: React.FC = () => {
         </div>
       </header>
       </TopBarOnScroll>
+      )}
 
       {/* Main Workspace Canvas */}
       <div
-        className="flex-1 max-w-[1440px] w-full mx-auto py-4 sm:py-6 flex gap-4 lg:gap-6"
-        style={{
-          paddingLeft: isPhone ? '16px' : '24px',
-          paddingRight: isPhone ? '16px' : '24px',
-          paddingBottom: isPhone ? `calc(${Math.max(116, safe.bottom + 116)}px + env(safe-area-inset-bottom, 0px))` : '32px',
-        }}
+        className={
+          isVoiceCall
+            ? 'flex-1 w-full'
+            : activeTab === 'reels'
+              ? 'flex-1 w-full flex md:gap-4 lg:gap-6 md:px-6 md:py-0'
+              : 'flex-1 max-w-[1440px] w-full mx-auto py-4 sm:py-6 flex gap-4 lg:gap-6'
+        }
+        style={
+          isVoiceCall || activeTab === 'reels'
+            ? undefined
+            : {
+                paddingLeft: isPhone ? '16px' : '24px',
+                paddingRight: isPhone ? '16px' : '24px',
+                paddingBottom: isPhone ? `calc(${Math.max(116, safe.bottom + 116)}px + env(safe-area-inset-bottom, 0px))` : '32px',
+              }
+        }
       >
+        {!isVoiceCall && (
         <aside className="hidden md:flex flex-col w-48 lg:w-56 shrink-0 space-y-1 sticky top-[4.5rem] self-start max-h-[calc(100dvh-5.5rem)] overflow-y-auto no-scrollbar">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
@@ -554,6 +632,7 @@ const VusaniShell: React.FC = () => {
             );
           })}
         </aside>
+        )}
 
         <main className="flex-1 min-w-0 w-full max-w-full overflow-x-clip">
           <SwipeBack
@@ -561,6 +640,24 @@ const VusaniShell: React.FC = () => {
             enabled={
               !['/', '/ai', '/market', '/ecosystem'].includes(location.pathname) &&
               !location.pathname.startsWith('/reels')
+            }
+          >
+          <Suspense
+            fallback={
+              activeTab === 'reels' ? (
+                <div className="h-[100dvh] w-full bg-[#050806] flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-full border-2 border-white/20 border-t-[#D9FF70] animate-spin" />
+                </div>
+              ) : (
+                <div
+                  className="min-h-[40vh] w-full rounded-[20px] p-4 space-y-3"
+                  style={{ backgroundColor: isDark ? '#121614' : '#F4F7F4' }}
+                >
+                  <div className="h-6 w-40 rounded-lg opacity-25 animate-pulse bg-current" />
+                  <div className="h-28 w-full rounded-[16px] opacity-15 animate-pulse bg-current" />
+                  <div className="h-28 w-full rounded-[16px] opacity-15 animate-pulse bg-current" />
+                </div>
+              )
             }
           >
           <Routes>
@@ -690,6 +787,7 @@ const VusaniShell: React.FC = () => {
             <Route path="/legal" element={<LegalView />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
           </SwipeBack>
         </main>
       </div>
@@ -736,7 +834,8 @@ const ToastBanner: React.FC<{ toast: { message: string; type: 'success' | 'error
     initial={{ opacity: 0, y: 12, scale: 0.96 }}
     animate={{ opacity: 1, y: 0, scale: 1 }}
     role="status"
-    className={`fixed bottom-28 md:bottom-5 left-4 right-4 sm:left-auto sm:right-4 z-50 pointer-events-none sm:max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-xl border backdrop-blur-xl ${
+    style={{ zIndex: LAYERS.toast }}
+    className={`fixed bottom-28 md:bottom-5 left-4 right-4 sm:left-auto sm:right-4 pointer-events-none sm:max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-xl border backdrop-blur-xl ${
       toast.type === 'error'
         ? 'bg-red-950/95 text-red-100 border-red-700'
         : toast.type === 'success'
@@ -766,15 +865,23 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 
   render() {
     if (this.state.hasError) {
+      const dark =
+        typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
       return (
-        <div className="min-h-dvh flex flex-col items-center justify-center bg-[#092A1A] text-[#F7F7F0] p-6 text-center">
-          <AppIcon size={64} variant="dark" />
+        <div
+          className={`min-h-dvh flex flex-col items-center justify-center p-6 text-center ${
+            dark ? 'bg-[#0D1310] text-[#F7F7F0]' : 'bg-[#F7F9F7] text-[#171C19]'
+          }`}
+        >
+          <AppIcon size={64} variant={dark ? 'dark' : 'default'} forceBrand />
           <h1 className="font-display text-2xl font-bold mt-5">Something interrupted Vusani</h1>
-          <p className="text-xs text-[#F7F7F0]/75 mt-2 max-w-sm">{this.state.message}</p>
+          <p className={`text-xs mt-2 max-w-sm ${dark ? 'text-white/70' : 'text-[#526058]'}`}>
+            {this.state.message}
+          </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-5 px-5 py-2.5 rounded-xl bg-[#B7F36B] text-[#092A1A] text-sm font-bold"
+            className="mt-5 px-5 py-2.5 rounded-xl bg-[#0A3D2C] text-white text-sm font-bold cursor-pointer"
           >
             Reload Vusani
           </button>

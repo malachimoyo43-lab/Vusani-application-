@@ -4,7 +4,7 @@ import { Withdraw } from '../components/Withdraw.tsx';
 
 export const WalletScreen: React.FC = () => {
   return (
-    <Screen title="Wallet" sub="Balance">
+    <Screen title="Wallet" sub="Balance" subdivision="pay">
       <Withdraw />
     </Screen>
   );

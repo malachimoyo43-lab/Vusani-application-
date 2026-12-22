@@ -1,46 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Moon, Sun } from 'lucide-react';
+import { ArrowLeft, Check, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import {
-  APP_FEATURES,
-  AppFeatureId,
   applyThemeToDocument,
+  getSettings,
   getThemeSlug,
+  saveSettings,
   THEME_PRESETS,
   VusaniThemeConfig,
 } from '../lib/settings.ts';
-import { FeatureIcon } from './featureIcons.tsx';
-
-interface PresetStyleClasses {
-  previewBg: string;
-  previewAccentText: string;
-  description: string;
-}
-
-const PRESET_CLASSES: Record<'forest' | 'ocean' | 'amber' | 'purple', PresetStyleClasses> = {
-  forest: {
-    previewBg: 'bg-[#092A1A]',
-    previewAccentText: 'text-[#B7F36B]',
-    description: 'Fresh green & lime',
-  },
-  ocean: {
-    previewBg: 'bg-[#082F49]',
-    previewAccentText: 'text-[#7DD3FC]',
-    description: 'Calm sky & navy',
-  },
-  amber: {
-    previewBg: 'bg-[#451A03]',
-    previewAccentText: 'text-[#FCD34D]',
-    description: 'Warm gold & amber',
-  },
-  purple: {
-    previewBg: 'bg-[#2E1065]',
-    previewAccentText: 'text-[#C4B5FD]',
-    description: 'Deep violet & lilac',
-  },
-};
+import {
+  MATERIAL_YOU_WALLPAPER_SEEDS,
+  resolveLogoTokens,
+  type AppearanceMode,
+} from '../lib/brand.ts';
+import { VusaniLogo } from './VusaniLogo.tsx';
 
 export interface ThemePickerStepProps {
-  pickedFeatureIds: AppFeatureId[];
+  pickedFeatureIds: string[];
   initialTheme?: VusaniThemeConfig | null;
   initialDarkMode: boolean;
   requireSelection?: boolean;
@@ -52,8 +28,14 @@ export interface ThemePickerStepProps {
   embedded?: boolean;
 }
 
+const PRESET_META: Record<'forest' | 'ocean' | 'amber' | 'purple', string> = {
+  forest: 'Brand forest & lime',
+  ocean: 'Deep ocean & cyan',
+  amber: 'Dark amber & gold',
+  purple: 'Deep violet & lilac',
+};
+
 export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
-  pickedFeatureIds,
   initialTheme = null,
   initialDarkMode,
   requireSelection = false,
@@ -65,44 +47,83 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
   embedded = false,
 }) => {
   const [selectedTheme, setSelectedTheme] = useState<VusaniThemeConfig | null>(initialTheme);
-  const [darkMode, setDarkMode] = useState<boolean>(initialDarkMode);
+  const [appearanceMode, setAppearanceMode] = useState<AppearanceMode>(
+    () => getSettings().appearanceMode || 'system'
+  );
+  const [materialYouEnabled, setMaterialYouEnabled] = useState<boolean>(
+    () => Boolean(getSettings().materialYouEnabled)
+  );
+  const [seedColor, setSeedColor] = useState<string>(
+    () => getSettings().materialYouSeedColor || '#6B5344'
+  );
+  const [keepBrandTrust, setKeepBrandTrust] = useState<boolean>(
+    () => getSettings().materialYouKeepBrandTrust !== false
+  );
 
   useEffect(() => {
     setSelectedTheme(initialTheme);
   }, [initialTheme]);
 
-  useEffect(() => {
-    setDarkMode(initialDarkMode);
-  }, [initialDarkMode]);
+  const effectiveDark =
+    appearanceMode === 'dark'
+      ? true
+      : appearanceMode === 'light'
+        ? false
+        : typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+          ? true
+          : initialDarkMode;
+
+  const selectedSlug = selectedTheme ? getThemeSlug(selectedTheme) : 'forest';
+  const previewTokens = resolveLogoTokens(selectedSlug, effectiveDark, {
+    materialYouEnabled,
+    materialYouSeedColor: seedColor,
+  });
 
   const pickPreset = (preset: VusaniThemeConfig) => {
     setSelectedTheme(preset);
+    if (materialYouEnabled) {
+      setMaterialYouEnabled(false);
+      saveSettings({ materialYouEnabled: false });
+    }
     applyThemeToDocument(preset);
-    onDraftChange?.(preset, darkMode);
+    onDraftChange?.(preset, effectiveDark);
     if (embedded && onInstantChange) {
-      onInstantChange(preset, darkMode);
+      onInstantChange(preset, effectiveDark);
     }
   };
 
-  const toggleDarkMode = (nextDark: boolean) => {
-    setDarkMode(nextDark);
-    if (typeof document !== 'undefined') {
-      if (nextDark) document.documentElement.classList.add('dark');
-      else document.documentElement.classList.remove('dark');
-    }
+  const changeAppearance = (mode: AppearanceMode) => {
+    setAppearanceMode(mode);
+    const nextDark =
+      mode === 'dark'
+        ? true
+        : mode === 'light'
+          ? false
+          : Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    saveSettings({ appearanceMode: mode, darkMode: nextDark });
     onDraftChange?.(selectedTheme, nextDark);
     if (embedded && onInstantChange && selectedTheme) {
       onInstantChange(selectedTheme, nextDark);
     }
   };
 
-  const selectedSlug = selectedTheme ? getThemeSlug(selectedTheme) : null;
-  const activeStyles = selectedSlug ? PRESET_CLASSES[selectedSlug] : PRESET_CLASSES.forest;
-  const previewFeatures = APP_FEATURES.filter((f) => pickedFeatureIds.includes(f.id)).slice(0, 4);
+  const toggleMaterialYou = (enabled: boolean, nextSeed?: string, nextKeep?: boolean) => {
+    const seed = nextSeed || seedColor;
+    const keep = nextKeep !== undefined ? nextKeep : keepBrandTrust;
+    setMaterialYouEnabled(enabled);
+    setSeedColor(seed);
+    setKeepBrandTrust(keep);
+    saveSettings({
+      materialYouEnabled: enabled,
+      materialYouSeedColor: seed,
+      materialYouKeepBrandTrust: keep,
+    });
+  };
+
   const canFinish = !requireSelection || Boolean(selectedTheme);
 
   return (
-    <div className={embedded ? 'space-y-3' : 'space-y-4'}>
+    <div className={embedded ? 'space-y-3.5' : 'space-y-4'}>
       <div>
         <h3
           className={
@@ -111,97 +132,113 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
               : 'font-display text-xl sm:text-2xl font-bold text-[#171C19] dark:text-[#F7F7F0]'
           }
         >
-          Choose 1 of 4 themes
+          Theme &amp; Appearance
         </h3>
         <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-0.5">
-          Tap a theme to preview it live across the entire app. You can change this anytime in Settings.
+          Logo, buttons, and status bar adapt instantly with no restart.
         </p>
       </div>
 
-      {/* Live Preview */}
-      {!embedded && (
+      {/* REAL Live Mini App Preview: Header + Adaptive Logo + Card + Primary Button */}
+      <div
+        className="rounded-[20px] border overflow-hidden transition-colors"
+        style={{
+          backgroundColor: previewTokens.surface,
+          borderColor: effectiveDark ? 'rgba(255,255,255,0.14)' : '#E5E7EB',
+        }}
+      >
+        {/* Mini App Header */}
         <div
-          className={`rounded-2xl p-4 text-white transition-colors ${
-            selectedTheme ? activeStyles.previewBg : 'bg-[#171C19]'
-          }`}
+          className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
+          style={{
+            backgroundColor: previewTokens.statusBarBg,
+            borderColor: effectiveDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9',
+          }}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p
-                className={`text-[11px] font-bold ${
-                  selectedTheme ? activeStyles.previewAccentText : 'text-white/70'
-                }`}
-              >
-                {selectedTheme ? selectedTheme.presetName : 'Tap a theme below to apply it'}
-              </p>
-              <p className="text-sm font-bold mt-0.5">
-                {pickedFeatureIds.length} feature{pickedFeatureIds.length === 1 ? '' : 's'} will appear on your app
-              </p>
-            </div>
-            <span className="text-xs text-white/75">{darkMode ? 'Dark mode' : 'Light mode'}</span>
+          <div className="flex items-center gap-2">
+            <VusaniLogo size={26} tokens={previewTokens} />
+            <span
+              className="font-display text-[15px] font-bold tracking-tight"
+              style={{ color: previewTokens.wordmark }}
+            >
+              Vusani
+            </span>
           </div>
-          {previewFeatures.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {previewFeatures.map((f) => (
-                <div
-                  key={f.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/10 text-xs font-semibold text-white"
-                >
-                  <FeatureIcon
-                    id={f.id}
-                    className={`w-3.5 h-3.5 ${selectedTheme ? activeStyles.previewAccentText : 'text-white/80'}`}
-                  />
-                  <span>{f.title}</span>
-                </div>
-              ))}
-              {pickedFeatureIds.length > 4 && (
-                <span className="inline-flex items-center px-2 py-1.5 text-xs text-white/75">
-                  +{pickedFeatureIds.length - 4} more
-                </span>
-              )}
-            </div>
-          )}
+          <span
+            className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+            style={{
+              backgroundColor: effectiveDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)',
+              color: previewTokens.wordmark,
+            }}
+          >
+            {appearanceMode === 'system' ? 'System' : effectiveDark ? 'Dark' : 'Light'}
+          </span>
         </div>
-      )}
 
-      {/* 4 Theme Presets — swatches use literal preset colours so global overrides never alter them */}
-      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2.5 sm:gap-3">
+        {/* Mini Card + Primary Button */}
+        <div className="p-3.5 space-y-2.5">
+          <div
+            className="rounded-[14px] p-3 border flex items-center justify-between gap-3"
+            style={{
+              backgroundColor: previewTokens.surfaceCard,
+              borderColor: effectiveDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9',
+            }}
+          >
+            <div>
+              <p className="text-[11px]" style={{ color: effectiveDark ? '#A3A3A3' : '#6B7280' }}>
+                Today&apos;s balance
+              </p>
+              <p className="text-[16px] font-bold font-mono-num" style={{ color: '#15803D' }}>
+                +$42.00
+              </p>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              className="px-3.5 h-9 rounded-[12px] text-[12px] font-bold pointer-events-none"
+              style={{
+                backgroundColor: previewTokens.primaryButtonBg,
+                color: previewTokens.primaryButtonText,
+              }}
+            >
+              Add Sale
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Theme Presets */}
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2.5">
         {THEME_PRESETS.map((preset) => {
           const slug = getThemeSlug(preset);
-          const isSelected = selectedSlug === slug;
-          const classes = PRESET_CLASSES[slug];
+          const isSelected = !materialYouEnabled && selectedSlug === slug;
+          const t = resolveLogoTokens(slug, effectiveDark);
           return (
             <button
               key={preset.presetName}
               type="button"
               onClick={() => pickPreset(preset)}
               aria-pressed={isSelected}
-              className={`relative min-h-[76px] rounded-2xl border-2 p-3.5 flex items-center gap-3 text-left transition-all active:scale-[0.98] ${
-                isSelected
-                  ? 'border-[#0F5F2F] dark:border-[#B7F36B] bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/15'
-                  : 'border-black/10 dark:border-white/10 bg-white dark:bg-[#0D1310] hover:border-black/25 dark:hover:border-white/25'
-              }`}
+              className="relative min-h-[68px] rounded-[16px] border-2 p-3 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.98]"
+              style={{
+                borderColor: isSelected ? t.primaryButtonBg : effectiveDark ? 'rgba(255,255,255,0.12)' : '#E8EDE9',
+                backgroundColor: effectiveDark ? t.surfaceCard : '#FFFFFF',
+              }}
             >
-              <span className="flex -space-x-1.5 shrink-0">
-                <span
-                  className="w-7 h-7 rounded-full border-2 border-white dark:border-[#171C19]"
-                  style={{ backgroundColor: preset.primaryColor }}
-                />
-                <span
-                  className="w-7 h-7 rounded-full border-2 border-white dark:border-[#171C19]"
-                  style={{ backgroundColor: preset.accentColor }}
-                />
-              </span>
+              <VusaniLogo size={34} tokens={t} />
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-[#171C19] dark:text-[#F7F7F0] truncate">
+                <p className="text-[13px] font-bold truncate" style={{ color: effectiveDark ? '#FFFFFF' : '#171C19' }}>
                   {preset.presetName}
                 </p>
-                <p className="text-[11px] text-[#171C19]/60 dark:text-[#F7F7F0]/60 truncate">
-                  {classes.description}
+                <p className="text-[11px] truncate" style={{ color: effectiveDark ? '#A3A3A3' : '#6B7280' }}>
+                  {PRESET_META[slug]}
                 </p>
               </div>
               {isSelected && (
-                <span className="w-5 h-5 rounded-full bg-[#0F5F2F] dark:bg-[#B7F36B] text-white dark:text-[#092A1A] flex items-center justify-center shrink-0">
+                <span
+                  className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: t.primaryButtonBg, color: t.primaryButtonText }}
+                >
                   <Check className="w-3 h-3 stroke-[3]" />
                 </span>
               )}
@@ -210,32 +247,83 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
         })}
       </div>
 
-      {/* Light / Dark Appearance Toggle */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <button
-          type="button"
-          onClick={() => toggleDarkMode(false)}
-          aria-pressed={!darkMode}
-          className={`min-h-[46px] rounded-2xl border-2 px-3 py-2 flex items-center justify-center gap-2 text-xs font-bold transition-colors ${
-            !darkMode
-              ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 text-[#092A1A] dark:text-[#F7F7F0]'
-              : 'border-black/10 dark:border-white/10 bg-white dark:bg-[#0D1310] text-[#171C19]/70 dark:text-[#F7F7F0]/70'
-          }`}
-        >
-          <Sun className="w-4 h-4" /> Light mode
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleDarkMode(true)}
-          aria-pressed={darkMode}
-          className={`min-h-[46px] rounded-2xl border-2 px-3 py-2 flex items-center justify-center gap-2 text-xs font-bold transition-colors ${
-            darkMode
-              ? 'border-[#B7F36B] bg-[#092A1A] text-[#B7F36B]'
-              : 'border-black/10 dark:border-white/10 bg-white dark:bg-[#0D1310] text-[#171C19]/70 dark:text-[#F7F7F0]/70'
-          }`}
-        >
-          <Moon className="w-4 h-4" /> Dark mode
-        </button>
+      {/* Appearance Mode: System (default) / Light / Dark */}
+      <div className="grid grid-cols-3 gap-2">
+        {(
+          [
+            { id: 'system', label: 'System', icon: Monitor },
+            { id: 'light', label: 'Light', icon: Sun },
+            { id: 'dark', label: 'Dark', icon: Moon },
+          ] as const
+        ).map((opt) => {
+          const Icon = opt.icon;
+          const active = appearanceMode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => changeAppearance(opt.id)}
+              aria-pressed={active}
+              className="min-h-[44px] rounded-[14px] border-2 px-2 py-2 flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer"
+              style={{
+                borderColor: active ? previewTokens.primaryButtonBg : effectiveDark ? 'rgba(255,255,255,0.12)' : '#E8EDE9',
+                backgroundColor: active ? `${previewTokens.primaryButtonBg}1A` : effectiveDark ? '#171C19' : '#FFFFFF',
+                color: active ? (effectiveDark ? '#FFFFFF' : previewTokens.primaryButtonBg) : effectiveDark ? '#A3A3A3' : '#4B5563',
+              }}
+            >
+              <Icon className="w-3.5 h-3.5" /> {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Optional Material You Dynamic Colour Toggle (Android Wallpaper Palette) */}
+      <div
+        className="p-3.5 rounded-[16px] border space-y-2.5"
+        style={{
+          borderColor: effectiveDark ? 'rgba(255,255,255,0.12)' : '#E8EDE9',
+          backgroundColor: effectiveDark ? 'rgba(255,255,255,0.03)' : '#F8FAF8',
+        }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Palette className="w-4 h-4 shrink-0" style={{ color: previewTokens.primaryButtonBg }} />
+            <div className="min-w-0">
+              <p className="text-[13px] font-semibold" style={{ color: effectiveDark ? '#FFFFFF' : '#171C19' }}>
+                Material You Dynamic Colour
+              </p>
+              <p className="text-[11px]" style={{ color: effectiveDark ? '#A3A3A3' : '#6B7280' }}>
+                Buttons &amp; accents follow wallpaper; money green/red stays brand
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={materialYouEnabled}
+            onChange={(e) => toggleMaterialYou(e.target.checked)}
+            className="w-4 h-4 cursor-pointer"
+          />
+        </div>
+
+        {materialYouEnabled && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {MATERIAL_YOU_WALLPAPER_SEEDS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => toggleMaterialYou(true, s.hex)}
+                className="px-2.5 py-1.5 rounded-full border flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer"
+                style={{
+                  borderColor: seedColor === s.hex ? previewTokens.primaryButtonBg : 'transparent',
+                  backgroundColor: effectiveDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
+                }}
+              >
+                <span className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: s.hex }} />
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {!embedded && (
@@ -244,16 +332,20 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="min-h-[46px] px-4 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 text-[#171C19] dark:text-[#F7F7F0] hover:bg-black/5 dark:hover:bg-white/5"
+              className="min-h-[46px] px-4 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 text-[#171C19] dark:text-[#F7F7F0] cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" /> Back
             </button>
           )}
           <button
             type="button"
-            onClick={() => selectedTheme && onFinish?.(selectedTheme, darkMode)}
+            onClick={() => selectedTheme && onFinish?.(selectedTheme, effectiveDark)}
             disabled={!canFinish}
-            className="flex-1 min-h-[46px] rounded-2xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-sm font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex-1 min-h-[46px] rounded-2xl text-sm font-bold transition-colors disabled:opacity-40 cursor-pointer"
+            style={{
+              backgroundColor: previewTokens.primaryButtonBg,
+              color: previewTokens.primaryButtonText,
+            }}
           >
             {finishLabel}
           </button>

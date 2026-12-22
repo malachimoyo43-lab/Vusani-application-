@@ -3,6 +3,7 @@ import {
   Briefcase,
   Calculator,
   CheckCircle2,
+  Clapperboard,
   ClipboardCheck,
   FileText,
   GraduationCap,
@@ -13,6 +14,7 @@ import { BusinessIdeaLab, BusinessPlanGenerator } from './tools/PlanAndIdeaTools
 import { FinanceTool } from './tools/FinanceTool.tsx';
 import { CreativeStudioTool, DocumentGeneratorTool } from './tools/CreativeAndDocTools.tsx';
 import { AcademyTool } from './tools/AcademyTool.tsx';
+import { ReelFactoryTool } from './tools/ReelFactoryTool.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
@@ -33,6 +35,7 @@ export type BusinessSubTool =
   | 'finance'
   | 'registration'
   | 'creative'
+  | 'reel-factory'
   | 'documents'
   | 'academy';
 
@@ -42,6 +45,7 @@ const TOOL_TABS: Array<ToolChipItem<BusinessSubTool>> = [
   { id: 'finance', label: 'Finance', icon: Calculator },
   { id: 'registration', label: 'Registration', icon: ClipboardCheck },
   { id: 'creative', label: 'Design Studio', icon: Palette },
+  { id: 'reel-factory', label: 'Reel Factory', icon: Clapperboard },
   { id: 'documents', label: 'Documents', icon: FileText },
   { id: 'academy', label: 'Academy', icon: GraduationCap },
 ];
@@ -248,6 +252,7 @@ export const BusinessToolsView: React.FC<{ initialTool?: BusinessSubTool }> = ({
       <ScreenHeader
         title="Business Studios"
         subtitle="Plans, ideas, invoices, registration, design, and academy"
+        subdivision="studios"
       />
 
       <ToolChips
@@ -277,6 +282,7 @@ export const BusinessToolsView: React.FC<{ initialTool?: BusinessSubTool }> = ({
         {activeTool === 'finance' && <FinanceTool />}
         {activeTool === 'registration' && <BusinessRegistrationTracker />}
         {activeTool === 'creative' && <CreativeStudioTool />}
+        {activeTool === 'reel-factory' && <ReelFactoryTool />}
         {activeTool === 'documents' && <DocumentGeneratorTool />}
         {activeTool === 'academy' && <AcademyTool />}
       </ToolPanel>

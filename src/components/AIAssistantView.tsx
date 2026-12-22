@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUp,
   Bookmark,
+  Briefcase,
+  Calculator,
   Check,
   CheckCircle2,
   Copy,
@@ -14,7 +16,6 @@ import {
   MessageCircle,
   MessageSquare,
   Mic,
-  MicOff,
   PanelLeft,
   Paperclip,
   Phone,
@@ -23,10 +24,13 @@ import {
   Scale,
   ShieldAlert,
   Square,
+  TrendingUp,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { exportTextPDF } from '../lib/export.ts';
 import { enqueueSync, readJson, STORAGE_KEYS, writeJson } from '../lib/offlineStore.ts';
@@ -52,10 +56,19 @@ import {
   TalkMode,
 } from '../lib/talkMode.ts';
 import { getSettings, saveSettings } from '../lib/settings.ts';
-import { getAiCreditsState, spendAiCredits } from '../lib/aiCredits.ts';
+import { getAiCreditsState, spendAiCredits, subscribeAiCredits } from '../lib/aiCredits.ts';
 import { shareToWhatsApp } from '../lib/whatsapp.ts';
 import { speakNaturally, stopSpeaking } from '../lib/voice.ts';
 import { FormattedAiMessage } from '../lib/formatAiMessage.tsx';
+import {
+  getTapOrigin,
+  MOTION,
+  useKeyboardState,
+  usePrefersReducedMotion,
+} from '../lib/motion.ts';
+import { Card, GhostButton, Input, PrimaryButton, Textarea } from './DesignSystem.tsx';
+import { CallVusaniScreen } from '../screens/CallVusani.tsx';
+import { AIConsentModal, hasAiConsent } from './AIConsentModal.tsx';
 
 interface Conversation {
   id: number;
@@ -73,32 +86,126 @@ interface Message {
   createdAt: string;
 }
 
-const STARTER_PROMPTS = [
+const STARTER_PROMPTS: Array<{
+  title: string;
+  prompt: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}> = [
   {
     title: 'Grow my small business',
     prompt: 'Grow My Small Business — give me 3 practical steps to increase sales this week.',
+    icon: TrendingUp,
   },
   {
     title: 'USD & ZiG EcoCash pricing',
     prompt: 'How do I calculate USD & ZiG pricing so EcoCash fees do not eat my profit?',
+    icon: Calculator,
   },
   {
-    title: 'Help an orphan or youth',
-    prompt: 'Help an Orphan — how can I start or support a youth mentorship or food hustle?',
+    title: 'Start a community hustle',
+    prompt: 'How can I start a profitable mentorship or food hustle in my town?',
+    icon: Users,
   },
   {
     title: 'Register PBC & ZIMRA',
     prompt: 'How do I register a Private Business Corporation (PBC) and ZIMRA tax clearance?',
+    icon: Briefcase,
   },
 ];
 
+/** Compact 56px 3D green AI orb for the empty chat state (tapping launches Voice Partner). */
+const ChatAIBall: React.FC<{ onPress: (origin: string) => void; reduced: boolean }> = ({
+  onPress,
+  reduced,
+}) => (
+  <button
+    type="button"
+    onClick={(e) => onPress(getTapOrigin(e.currentTarget))}
+    aria-label="Start Voice Call with Vusani"
+    className="relative flex flex-col items-center justify-center bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-4 rounded-full select-none mx-auto"
+    style={{ width: 68, height: 72 }}
+  >
+    <motion.div
+      animate={
+        reduced
+          ? undefined
+          : { y: [0, -7, 0], scaleX: [1.02, 0.98, 1.02], scaleY: [0.98, 1.02, 0.98] }
+      }
+      transition={{ duration: 1.8, repeat: Infinity, ease: [0.42, 0, 0.58, 1] }}
+      whileTap={{ scale: 0.94 }}
+      style={{
+        width: 56,
+        height: 56,
+        borderRadius: '50%',
+        position: 'relative',
+        background:
+          'radial-gradient(circle at 32% 28%, #86EFAC 0%, #22C55E 28%, #16A34A 62%, #064E3B 100%)',
+        boxShadow:
+          '0 8px 20px rgba(22, 163, 74, 0.25), inset -6px -8px 14px rgba(2, 44, 34, 0.45), inset 5px 6px 12px rgba(220, 252, 231, 0.35)',
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          top: '15%',
+          left: '20%',
+          width: '30%',
+          height: '17%',
+          borderRadius: '50%',
+          background: 'rgba(255, 255, 255, 0.55)',
+          transform: 'rotate(-26deg)',
+          filter: 'blur(1px)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="flex items-center justify-center"
+        style={{ position: 'absolute', top: '44%', left: 0, right: 0, gap: 9 }}
+      >
+        {[0, 1].map((eye) => (
+          <span
+            key={eye}
+            style={{
+              width: 7,
+              height: 9,
+              borderRadius: 999,
+              backgroundColor: '#052E16',
+              position: 'relative',
+              display: 'inline-block',
+            }}
+          >
+            <span
+              style={{
+                position: 'absolute',
+                top: '18%',
+                left: '22%',
+                width: '32%',
+                height: '32%',
+                borderRadius: '50%',
+                backgroundColor: '#FFFFFF',
+              }}
+            />
+          </span>
+        ))}
+      </div>
+    </motion.div>
+  </button>
+);
+
 export const AIAssistantView: React.FC = () => {
   const { profile, activeBusiness, refreshWorkspace, notify } = useAuth();
-  const navigate = useNavigate();
+  const { theme: c, isDark } = useTheme();
+  const keyboard = useKeyboardState();
+  const reduced = usePrefersReducedMotion();
 
   const [panelTab, setPanelTab] = useState<'chat' | 'decision' | 'scam' | 'history'>('chat');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceOrigin, setVoiceOrigin] = useState<string>('50% 80%');
+  const [consentOpen, setConsentOpen] = useState(false);
+  const pendingActionRef = useRef<(() => void) | null>(null);
 
   const [talkMode, setTalkModeState] = useState<TalkMode>(() => getTalkMode());
   const [friendCheckInMode, setFriendCheckInMode] = useState(false);
@@ -114,7 +221,6 @@ export const AIAssistantView: React.FC = () => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [savedOnly, setSavedOnly] = useState(false);
-  const [listening, setListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const [autoSpeak, setAutoSpeak] = useState(() => getSettings().autoSpeakReplies);
@@ -133,7 +239,27 @@ export const AIAssistantView: React.FC = () => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const cardBg = isDark ? c.card : '#FFFFFF';
+  const cardBorder = isDark ? c.line : '#E8EDE9';
+  const inputBorder = isDark ? c.line : '#DDE5DF';
+
+  useEffect(() => {
+    const prefill = searchParams.get('q');
+    if (prefill && prefill.trim()) {
+      setPanelTab('chat');
+      setInput(prefill.trim());
+      const next = new URLSearchParams(searchParams);
+      next.delete('q');
+      setSearchParams(next, { replace: true });
+      setTimeout(() => textareaRef.current?.focus(), 120);
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    return subscribeAiCredits(() => setCredits(getAiCreditsState()));
+  }, []);
 
   const loadConversations = useCallback(async () => {
     const cached = readJson<Conversation[]>(STORAGE_KEYS.AI_CONVS, []);
@@ -158,12 +284,12 @@ export const AIAssistantView: React.FC = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, sending]);
+  }, [messages, sending, keyboard.open]);
 
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = `${Math.min(160, textareaRef.current.scrollHeight)}px`;
+      textareaRef.current.style.height = `${Math.min(128, textareaRef.current.scrollHeight)}px`;
     }
   }, [input]);
 
@@ -172,6 +298,21 @@ export const AIAssistantView: React.FC = () => {
       stopSpeaking();
     };
   }, []);
+
+  const openVoiceOverlay = (origin: string) => {
+    if (!hasAiConsent()) {
+      pendingActionRef.current = () => {
+        triggerHaptic('medium');
+        setVoiceOrigin(origin);
+        setVoiceOpen(true);
+      };
+      setConsentOpen(true);
+      return;
+    }
+    triggerHaptic('medium');
+    setVoiceOrigin(origin);
+    setVoiceOpen(true);
+  };
 
   const handleToggleSpeakMsg = (msgId: number, text: string) => {
     if (speakingMsgId === msgId) {
@@ -189,12 +330,13 @@ export const AIAssistantView: React.FC = () => {
   };
 
   const handleToggleTalkMode = (next: TalkMode) => {
+    triggerHaptic('light');
     setTalkMode(next);
     setTalkModeState(next);
     notify(
       next === 'friend'
-        ? 'Switched to Friend Mode (simple, warm, zero jargon)'
-        : 'Switched to Professional Mode (formal business English)',
+        ? 'Switched to Friend mode (simple, warm)'
+        : 'Switched to Professional mode (formal English)',
       'info'
     );
   };
@@ -207,7 +349,7 @@ export const AIAssistantView: React.FC = () => {
     setActiveConvId(null);
     setMessages([]);
     setMobileDrawerOpen(false);
-    setTimeout(() => textareaRef.current?.focus(), 50);
+    setTimeout(() => textareaRef.current?.focus(), 60);
   };
 
   const openConversation = async (id: number) => {
@@ -255,38 +397,14 @@ export const AIAssistantView: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const toggleVoiceDictation = () => {
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      notify('Voice dictation works best in Safari or Chrome.', 'info');
-      return;
-    }
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-    triggerHaptic('medium');
-    const rec = new SpeechRec();
-    rec.lang = 'en-US';
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.onresult = (evt: any) => {
-      const transcript = Array.from(evt.results)
-        .map((r: any) => r[0]?.transcript || '')
-        .join(' ');
-      setInput(transcript);
-    };
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
-    recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
-  };
-
   const sendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
     if (!text || sending) return;
+    if (!hasAiConsent()) {
+      pendingActionRef.current = () => void sendMessage(text);
+      setConsentOpen(true);
+      return;
+    }
     triggerHaptic('light');
     setPanelTab('chat');
 
@@ -358,7 +476,7 @@ export const AIAssistantView: React.FC = () => {
 
       if (res.isOffline) {
         const currConvs = readJson<Conversation[]>(STORAGE_KEYS.AI_CONVS, []);
-        if (!currConvs.some((c) => c.id === finalConvId)) {
+        if (!currConvs.some((cv) => cv.id === finalConvId)) {
           const nextConvs: Conversation[] = [
             {
               id: finalConvId,
@@ -431,7 +549,7 @@ export const AIAssistantView: React.FC = () => {
   const toggleSaveConv = async (conv: Conversation) => {
     triggerHaptic('light');
     const nextVal = !conv.isSaved;
-    const nextConvs = conversations.map((c) => (c.id === conv.id ? { ...c, isSaved: nextVal } : c));
+    const nextConvs = conversations.map((cv) => (cv.id === conv.id ? { ...cv, isSaved: nextVal } : cv));
     setConversations(nextConvs);
     writeJson(STORAGE_KEYS.AI_CONVS, nextConvs);
     if (conv.id < 0) return;
@@ -449,9 +567,6 @@ export const AIAssistantView: React.FC = () => {
     }
   };
 
-  const safeConversations = Array.isArray(conversations) ? conversations : [];
-  const safeMessages = Array.isArray(messages) ? messages : [];
-
   const exportConversation = () => {
     if (safeMessages.length === 0) return;
     triggerHaptic('medium');
@@ -466,44 +581,111 @@ export const AIAssistantView: React.FC = () => {
     );
   };
 
-  const filteredConvs = savedOnly ? safeConversations.filter((c) => c?.isSaved) : safeConversations;
+  const safeConversations = Array.isArray(conversations) ? conversations : [];
+  const safeMessages = Array.isArray(messages) ? messages : [];
+  const filteredConvs = savedOnly ? safeConversations.filter((cv) => cv?.isSaved) : safeConversations;
   const bizDisplay = mem.businessName || activeBusiness?.name || 'Your Business';
-  const typeDisplay = mem.whatTheySell || mem.businessType || activeBusiness?.industry || 'Zimbabwe SME';
+  const typeDisplay = mem.whatTheySell || mem.businessType || activeBusiness?.industry || 'Small Business';
   const locDisplay = mem.location || activeBusiness?.location || 'Harare';
-  const firstName = (mem.fullName || profile?.displayName || 'Friend').split(' ')[0];
   const snap = getLiveBusinessSnapshot();
 
   const renderSidebarBody = () => (
-    <div className="flex flex-col h-full bg-[#F7F7F0] dark:bg-[#0F1411] text-[#1A1A1A] dark:text-[#F7F7F0]">
-      <div className="p-3 flex items-center justify-between gap-2 border-b border-black/8 dark:border-white/8">
-        <button
-          type="button"
-          onClick={startNewChat}
-          className="flex-1 h-9 px-3 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap"
-        >
-          <Plus className="w-3.5 h-3.5" />
+    <div
+      className="flex flex-col h-full"
+      style={{ backgroundColor: cardBg, color: c.text }}
+    >
+      <div
+        className="p-3 flex items-center justify-between gap-2 border-b"
+        style={{ borderColor: cardBorder }}
+      >
+        <PrimaryButton onClick={startNewChat} height={40} className="flex-1 px-3 text-[13px]">
+          <Plus className="w-4 h-4" />
           New chat
-        </button>
+        </PrimaryButton>
         <button
           type="button"
           onClick={() => {
             setSidebarOpen(false);
             setMobileDrawerOpen(false);
           }}
-          aria-label="Close sidebar"
-          className="w-9 h-9 rounded-xl border border-black/10 dark:border-white/10 flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 shrink-0"
+          aria-label="Close menu"
+          className="w-10 h-10 rounded-xl border flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 shrink-0 cursor-pointer"
+          style={{ borderColor: cardBorder }}
         >
-          <PanelLeft className="w-4 h-4" />
+          <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Tools Switcher (Chat / Decision / Scam / Memory) */}
-      <div className="px-3 pt-3 pb-2 space-y-1 border-b border-black/8 dark:border-white/8">
+      {/* Chat Actions (Check-In, Auto-Speak, PDF) + Tools */}
+      <div className="px-3 pt-3 pb-2 space-y-1 border-b" style={{ borderColor: cardBorder }}>
+        <button
+          type="button"
+          onClick={() => {
+            setFriendCheckInMode((v) => !v);
+            setPanelTab('chat');
+            setMobileDrawerOpen(false);
+          }}
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+          style={friendCheckInMode ? { backgroundColor: `${c.primary}18`, color: c.primary } : undefined}
+        >
+          <Heart className="w-4 h-4 shrink-0" />
+          <span>{friendCheckInMode ? 'Daily Check-In: ON' : 'Daily Check-In'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const next = !autoSpeak;
+            setAutoSpeak(next);
+            saveSettings({ autoSpeakReplies: next });
+            if (!next) {
+              stopSpeaking();
+              setSpeakingMsgId(null);
+            }
+            notify(next ? 'Auto-Speak ON' : 'Auto-Speak muted', 'info');
+          }}
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+          style={autoSpeak ? { backgroundColor: `${c.primary}18`, color: c.primary } : undefined}
+        >
+          <Volume2 className="w-4 h-4 shrink-0" />
+          <span>{autoSpeak ? 'Read Replies Aloud: ON' : 'Read Replies Aloud'}</span>
+        </button>
+
+        {safeMessages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              exportConversation();
+              setMobileDrawerOpen(false);
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Export Chat PDF</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            setMobileDrawerOpen(false);
+            openVoiceOverlay(getTapOrigin(e.currentTarget));
+          }}
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-semibold text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+          style={{ color: c.primary }}
+        >
+          <Phone className="w-4 h-4 shrink-0" />
+          <span>Voice Partner Call</span>
+        </button>
+      </div>
+
+      {/* Assistant Tools */}
+      <div className="px-3 pt-2.5 pb-2 space-y-1 border-b" style={{ borderColor: cardBorder }}>
         {[
           { id: 'chat', label: 'AI Chat', icon: MessageSquare },
-          { id: 'decision', label: 'Should I Do This?', icon: Scale },
+          { id: 'decision', label: 'Decision Helper', icon: Scale },
           { id: 'scam', label: 'Scam Checker', icon: ShieldAlert },
-          { id: 'history', label: 'What Vusani Remembers', icon: History },
+          { id: 'history', label: 'Saved Memory', icon: History },
         ].map((item) => {
           const Icon = item.icon;
           const active = panelTab === item.id;
@@ -515,48 +697,35 @@ export const AIAssistantView: React.FC = () => {
                 setPanelTab(item.id as any);
                 setMobileDrawerOpen(false);
               }}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors text-left ${
-                active
-                  ? 'bg-black/8 dark:bg-white/10 text-[#092A1A] dark:text-[#B7F36B]'
-                  : 'text-[#1A1A1A]/75 dark:text-[#F7F7F0]/75 hover:bg-black/5 dark:hover:bg-white/5'
-              }`}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+              style={active ? { backgroundColor: `${c.primary}18`, color: c.primary } : undefined}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => navigate('/call')}
-          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B] hover:bg-black/5 dark:hover:bg-white/5 text-left"
-        >
-          <Phone className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Call Vusani Voice</span>
-        </button>
       </div>
 
-      {/* Chat History List */}
+      {/* Conversations */}
       <div className="px-3 pt-3 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-[#1A1A1A]/55 dark:text-[#F7F7F0]/55">
+        <span className="text-[12px] font-semibold" style={{ color: c.grey }}>
           Chats
         </span>
-        <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black/5 dark:bg-white/5 text-[11px]">
+        <div className="inline-flex items-center gap-1 text-[11px]">
           <button
             type="button"
             onClick={() => setSavedOnly(false)}
-            className={`px-2 py-0.5 rounded-md font-medium ${
-              !savedOnly ? 'bg-white dark:bg-[#171C19] shadow-sm' : 'opacity-65'
-            }`}
+            className="px-2 py-0.5 rounded-md font-medium cursor-pointer"
+            style={!savedOnly ? { backgroundColor: `${c.primary}18`, color: c.primary } : { color: c.grey }}
           >
             All
           </button>
           <button
             type="button"
             onClick={() => setSavedOnly(true)}
-            className={`px-2 py-0.5 rounded-md font-medium ${
-              savedOnly ? 'bg-white dark:bg-[#171C19] shadow-sm' : 'opacity-65'
-            }`}
+            className="px-2 py-0.5 rounded-md font-medium cursor-pointer"
+            style={savedOnly ? { backgroundColor: `${c.primary}18`, color: c.primary } : { color: c.grey }}
           >
             Saved
           </button>
@@ -565,49 +734,47 @@ export const AIAssistantView: React.FC = () => {
 
       <div className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
         {filteredConvs.length === 0 ? (
-          <p className="text-xs text-[#1A1A1A]/50 dark:text-[#F7F7F0]/50 px-2 py-3">
+          <p className="text-[12px] px-2 py-3" style={{ color: c.grey }}>
             No previous chats yet.
           </p>
         ) : (
-          filteredConvs.map((c) => (
+          filteredConvs.map((cv) => (
             <div
-              key={c.id}
-              className={`group flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg text-xs transition-colors ${
-                activeConvId === c.id && panelTab === 'chat'
-                  ? 'bg-black/8 dark:bg-white/10 font-semibold'
-                  : 'hover:bg-black/5 dark:hover:bg-white/5'
-              }`}
+              key={cv.id}
+              className="group flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl text-[13px]"
+              style={
+                activeConvId === cv.id && panelTab === 'chat'
+                  ? { backgroundColor: `${c.primary}14`, fontWeight: 600 }
+                  : undefined
+              }
             >
               <button
                 type="button"
-                onClick={() => openConversation(c.id)}
-                className="text-left truncate flex-1"
+                onClick={() => openConversation(cv.id)}
+                className="text-left truncate flex-1 cursor-pointer"
               >
-                {c.title}
+                {cv.title}
               </button>
               <button
                 type="button"
-                onClick={() => toggleSaveConv(c)}
+                onClick={() => toggleSaveConv(cv)}
                 aria-label="Save conversation"
-                className={`p-1 rounded transition-opacity ${
-                  c.isSaved
-                    ? 'opacity-100 text-[#0F5F2F] dark:text-[#B7F36B]'
-                    : 'opacity-40 group-hover:opacity-100'
-                }`}
+                className="p-1 rounded cursor-pointer"
+                style={{ color: cv.isSaved ? c.primary : c.grey }}
               >
-                <Bookmark className={`w-3.5 h-3.5 ${c.isSaved ? 'fill-current' : ''}`} />
+                <Bookmark className={`w-3.5 h-3.5 ${cv.isSaved ? 'fill-current' : ''}`} />
               </button>
             </div>
           ))
         )}
       </div>
 
-      {/* Business Memory Footer in Sidebar */}
-      <div className="p-3 border-t border-black/8 dark:border-white/8 text-xs">
+      {/* Business Memory Footer */}
+      <div className="p-3 border-t text-[12px]" style={{ borderColor: cardBorder }}>
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="font-semibold truncate">{bizDisplay}</p>
-            <p className="text-[11px] opacity-60 truncate">
+            <p className="truncate" style={{ color: c.grey }}>
               {typeDisplay} · {locDisplay}
             </p>
           </div>
@@ -618,9 +785,9 @@ export const AIAssistantView: React.FC = () => {
               setMobileDrawerOpen(false);
             }}
             aria-label="Edit business memory"
-            className="w-8 h-8 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center shrink-0"
+            className="w-9 h-9 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center shrink-0 cursor-pointer"
           >
-            <Edit3 className="w-3.5 h-3.5" />
+            <Edit3 className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -628,560 +795,453 @@ export const AIAssistantView: React.FC = () => {
   );
 
   return (
-    <div className="relative flex h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-7.5rem)] min-h-[460px] max-h-[960px] rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141916] overflow-hidden">
-      {/* Desktop Collapsible Sidebar */}
-      {sidebarOpen && (
-        <aside className="hidden lg:flex w-64 shrink-0 border-r border-black/8 dark:border-white/8 flex-col">
-          {renderSidebarBody()}
-        </aside>
-      )}
-
-      {/* Mobile Slide-Over History Drawer */}
-      {mobileDrawerOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-[75] bg-black/45 backdrop-blur-xs flex"
-          onClick={() => setMobileDrawerOpen(false)}
-        >
-          <div
-            className="w-72 max-w-[85vw] h-full shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+    <div className="relative flex flex-col w-full" style={{ minHeight: 'calc(100dvh - 8.5rem)' }}>
+      {/* Single clean sub-bar under App top bar: Menu/History + Friend/Pro left, full credits pill right */}
+      <div className="flex items-center justify-between gap-2 pb-3 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                setMobileDrawerOpen(true);
+              } else {
+                setSidebarOpen((v) => !v);
+              }
+            }}
+            aria-label="Open chat menu and history"
+            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+            style={{ backgroundColor: cardBg, borderColor: cardBorder, color: c.text }}
           >
-            {renderSidebarBody()}
+            <PanelLeft className="w-4 h-4" />
+          </button>
+
+          {/* Compact Friend / Professional segmented control, left-aligned */}
+          <div
+            role="tablist"
+            aria-label="Tone mode"
+            className="inline-flex items-center p-0.5 rounded-xl border text-[12px]"
+            style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+          >
+            {(['friend', 'professional'] as TalkMode[]).map((m) => {
+              const active = talkMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleToggleTalkMode(m)}
+                  className="px-2.5 h-8 rounded-lg font-semibold whitespace-nowrap cursor-pointer transition-colors duration-200"
+                  style={
+                    active
+                      ? { backgroundColor: `${c.primary}1F`, color: c.primary }
+                      : { color: c.grey }
+                  }
+                >
+                  {m === 'friend' ? 'Friend' : 'Professional'}
+                </button>
+              );
+            })}
           </div>
         </div>
-      )}
 
-      {/* Main ChatGPT Canvas */}
-      <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#141916]">
-        {/* Minimal Top Header */}
-        <header className="h-13 px-3 sm:px-5 border-b border-black/8 dark:border-white/8 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                  setMobileDrawerOpen(true);
-                } else {
-                  setSidebarOpen((v) => !v);
-                }
-              }}
-              aria-label="Toggle chat history"
-              className="w-9 h-9 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center shrink-0"
+        {/* Full credits pill right — never truncated */}
+        <span
+          className="px-3 py-1.5 rounded-full border text-[12px] font-semibold font-mono-num whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: `${c.primary}12`,
+            borderColor: `${c.primary}33`,
+            color: c.primary,
+          }}
+        >
+          {credits.balance.toLocaleString()} credits
+        </span>
+      </div>
+
+      {/* Main White Chat Surface + Optional Drawer */}
+      <div className="flex flex-1 min-w-0 gap-4">
+        {sidebarOpen && (
+          <aside
+            className="hidden lg:flex w-64 shrink-0 rounded-[20px] border overflow-hidden self-start sticky top-20"
+            style={{ borderColor: cardBorder, maxHeight: 'calc(100dvh - 10rem)' }}
+          >
+            {renderSidebarBody()}
+          </aside>
+        )}
+
+        <AnimatePresence>
+          {mobileDrawerOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduced ? MOTION.reduced : MOTION.exit }}
+              className="lg:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex"
+              onClick={() => setMobileDrawerOpen(false)}
             >
-              <PanelLeft className="w-4 h-4" />
-            </button>
-
-            {(!sidebarOpen || typeof window === 'undefined') && (
-              <button
-                type="button"
-                onClick={startNewChat}
-                aria-label="New chat"
-                className="hidden lg:flex w-9 h-9 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 items-center justify-center shrink-0"
+              <motion.div
+                initial={reduced ? { opacity: 0 } : { x: -280 }}
+                animate={reduced ? { opacity: 1 } : { x: 0 }}
+                exit={reduced ? { opacity: 0 } : { x: -280 }}
+                transition={{ duration: reduced ? MOTION.reduced : MOTION.enter, ease: MOTION.easing }}
+                className="w-72 max-w-[85vw] h-full shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
               >
-                <Plus className="w-4 h-4" />
-              </button>
-            )}
+                {renderSidebarBody()}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-            {/* ChatGPT-style Model / Tone Switcher */}
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F7F7F0] dark:bg-[#1D2420] border border-black/8 dark:border-white/10 text-xs">
-              <button
-                type="button"
-                onClick={() => handleToggleTalkMode('friend')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                  talkMode === 'friend'
-                    ? 'bg-white dark:bg-[#092A1A] text-[#092A1A] dark:text-[#B7F36B] shadow-xs'
-                    : 'opacity-65 hover:opacity-100'
-                }`}
-              >
-                Friend
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleTalkMode('professional')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                  talkMode === 'professional'
-                    ? 'bg-white dark:bg-[#092A1A] text-[#092A1A] dark:text-[#B7F36B] shadow-xs'
-                    : 'opacity-65 hover:opacity-100'
-                }`}
-              >
-                Professional
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setFriendCheckInMode((v) => !v);
-                setPanelTab('chat');
-              }}
-              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                friendCheckInMode
-                  ? 'bg-[#092A1A] text-[#B7F36B]'
-                  : 'hover:bg-black/5 dark:hover:bg-white/5 text-[#1A1A1A]/75 dark:text-[#F7F7F0]/75'
-              }`}
-            >
-              <Heart className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Check-In</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const next = !autoSpeak;
-                setAutoSpeak(next);
-                saveSettings({ autoSpeakReplies: next });
-                if (!next) {
-                  stopSpeaking();
-                  setSpeakingMsgId(null);
-                }
-                notify(
-                  next ? 'Auto-Speak ON — Vusani will read replies aloud.' : 'Auto-Speak muted.',
-                  'info'
-                );
-              }}
-              aria-label="Toggle auto-speak voice"
-              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                autoSpeak
-                  ? 'bg-[#0F5F2F] text-white'
-                  : 'hover:bg-black/5 dark:hover:bg-white/5 text-[#1A1A1A]/75 dark:text-[#F7F7F0]/75'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{autoSpeak ? 'Voice ON' : 'Voice'}</span>
-            </button>
-
-            {safeMessages.length > 0 && panelTab === 'chat' && (
-              <button
-                type="button"
-                onClick={exportConversation}
-                className="h-8 px-2.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-xs font-semibold inline-flex items-center gap-1"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">PDF</span>
-              </button>
-            )}
-
-            <span className="font-mono-num text-xs text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60 pl-1">
-              {credits.balance.toLocaleString()} cr
-            </span>
-          </div>
-        </header>
-
-        {/* Inline Business Memory Editor (only when toggled from sidebar) */}
-        {editingBiz && (
-          <div className="px-4 sm:px-6 py-4 border-b border-black/8 dark:border-white/8 bg-[#F7F7F0]/70 dark:bg-[#0F1411]">
-            <div className="max-w-3xl mx-auto space-y-3">
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Inline Business Memory Editor */}
+          {editingBiz && (
+            <Card className="mb-3 space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-bold">Edit Business Context</p>
+                <p className="text-[14px] font-semibold">Edit Business Context</p>
                 <button
                   type="button"
                   onClick={() => setEditingBiz(false)}
-                  className="text-xs opacity-65 hover:opacity-100"
+                  className="text-[12px] cursor-pointer"
+                  style={{ color: c.grey }}
                 >
                   Close
                 </button>
               </div>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-                <input
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <Input
                   value={mem.businessName}
                   onChange={(e) => setMem({ ...mem, businessName: e.target.value })}
                   placeholder="Business Name"
-                  className="rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#141916] px-3 py-2"
                 />
-                <input
+                <Input
                   value={mem.whatTheySell}
                   onChange={(e) => setMem({ ...mem, whatTheySell: e.target.value })}
                   placeholder="What you sell"
-                  className="rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#141916] px-3 py-2"
                 />
-                <input
+                <Input
                   value={mem.location}
                   onChange={(e) => setMem({ ...mem, location: e.target.value })}
                   placeholder="Town / Location"
-                  className="rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#141916] px-3 py-2"
                 />
-                <input
+                <Input
                   value={mem.biggestChallenge}
                   onChange={(e) => setMem({ ...mem, biggestChallenge: e.target.value })}
                   placeholder="Biggest struggle"
-                  className="rounded-lg border border-black/15 dark:border-white/15 bg-white dark:bg-[#141916] px-3 py-2"
                 />
               </div>
-              <button
-                type="button"
+              <PrimaryButton
+                height={44}
                 onClick={() => {
                   const saved = saveUserMemory(mem);
                   setMem(saved);
                   setEditingBiz(false);
-                  notify('Saved! Vusani will use this in every answer.', 'success');
+                  notify('Saved business context.', 'success');
                 }}
-                className="px-4 py-1.5 rounded-lg bg-[#092A1A] text-[#B7F36B] text-xs font-bold inline-flex items-center gap-1.5"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
+                <CheckCircle2 className="w-4 h-4" />
                 Save Memory
-              </button>
-            </div>
-          </div>
-        )}
+              </PrimaryButton>
+            </Card>
+          )}
 
-        {/* NON-CHAT TOOLS (Decision Helper, Scam Checker, Memory) */}
-        {panelTab !== 'chat' ? (
-          <div className="flex-1 overflow-y-auto p-5 sm:p-8">
-            <div className="max-w-3xl mx-auto space-y-6">
-              <div className="flex items-center justify-between border-b border-black/8 dark:border-white/8 pb-3">
-                <button
-                  type="button"
-                  onClick={() => setPanelTab('chat')}
-                  className="text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B] hover:underline"
-                >
-                  ← Back to AI Chat
-                </button>
-                <div className="flex items-center gap-3 text-xs text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60">
-                  <button type="button" onClick={() => setPanelTab('decision')} className="hover:underline">
-                    Decision Helper
+          {/* Non-Chat Tools */}
+          {panelTab !== 'chat' ? (
+            <div className="space-y-4 pb-36">
+              <div className="flex items-center justify-between gap-2">
+                <GhostButton compact onClick={() => setPanelTab('chat')}>
+                  Back to Chat
+                </GhostButton>
+                <div className="flex items-center gap-3 text-[12px]" style={{ color: c.grey }}>
+                  <button type="button" onClick={() => setPanelTab('decision')} className="cursor-pointer hover:underline">
+                    Decision
                   </button>
-                  <span>·</span>
-                  <button type="button" onClick={() => setPanelTab('scam')} className="hover:underline">
-                    Scam Checker
+                  <button type="button" onClick={() => setPanelTab('scam')} className="cursor-pointer hover:underline">
+                    Scam Check
                   </button>
-                  <span>·</span>
-                  <button type="button" onClick={() => setPanelTab('history')} className="hover:underline">
+                  <button type="button" onClick={() => setPanelTab('history')} className="cursor-pointer hover:underline">
                     Memory
                   </button>
                 </div>
               </div>
 
               {panelTab === 'decision' && (
-                <div className="space-y-4">
+                <Card className="space-y-4">
                   <div className="flex items-center gap-2">
-                    <Scale className="w-5 h-5 text-[#0F5F2F] dark:text-[#B7F36B]" />
-                    <h2 className="font-display text-xl font-bold">Should I Do This?</h2>
+                    <Scale className="w-5 h-5" style={{ color: c.primary }} />
+                    <h2 className="text-[16px] font-semibold">Should I Do This?</h2>
                   </div>
-                  <p className="text-xs opacity-75">
-                    Before putting cash into stock, equipment, or a new hustle, test the math and risk first.
-                  </p>
-                  <div className="grid sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-3">
-                      <label className="text-xs font-semibold opacity-75">What are you thinking of doing?</label>
-                      <input
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="sm:col-span-2">
+                      <Input
                         value={decScenario}
                         onChange={(e) => setDecScenario(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+                        placeholder="What are you thinking of doing?"
                       />
                     </div>
-                    <div>
-                      <label className="text-xs font-semibold opacity-75">Cost to Start ($ USD)</label>
-                      <input
-                        type="number"
-                        value={decCost}
-                        onChange={(e) => setDecCost(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-semibold opacity-75">Expected Sales ($ USD)</label>
-                      <input
-                        type="number"
-                        value={decExpected}
-                        onChange={(e) => setDecExpected(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm font-mono-num"
-                      />
-                    </div>
-                    <div className="flex items-end">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDecResult(
-                            analyzeBusinessDecision({
-                              scenario: decScenario,
-                              costUsd: Number(decCost),
-                              expectedSalesUsd: Number(decExpected),
-                              talkMode,
-                            })
-                          )
-                        }
-                        className="w-full py-2.5 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
-                      >
-                        Check Risk &amp; Math
-                      </button>
-                    </div>
+                    <Input
+                      type="number"
+                      value={decCost}
+                      onChange={(e) => setDecCost(e.target.value)}
+                      placeholder="Cost ($ USD)"
+                    />
+                    <Input
+                      type="number"
+                      value={decExpected}
+                      onChange={(e) => setDecExpected(e.target.value)}
+                      placeholder="Expected Sales ($ USD)"
+                    />
                   </div>
-
+                  <PrimaryButton
+                    fullWidth
+                    onClick={() =>
+                      setDecResult(
+                        analyzeBusinessDecision({
+                          scenario: decScenario,
+                          costUsd: Number(decCost),
+                          expectedSalesUsd: Number(decExpected),
+                          talkMode,
+                        })
+                      )
+                    }
+                  >
+                    Check Risk &amp; Math
+                  </PrimaryButton>
                   {decResult && (
-                    <div className="p-5 rounded-2xl bg-[#F7F7F0] dark:bg-[#0F1411] space-y-4 border border-black/10 dark:border-white/10">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-bold">{decResult.riskLabel}</span>
-                        <span className="text-xs font-mono-num font-bold text-[#0F5F2F] dark:text-[#B7F36B]">
-                          Profit: ${decResult.math.netProfitUsd.toFixed(2)} ({decResult.math.netProfitZig} ZiG)
-                        </span>
-                      </div>
-                      <p className="text-sm leading-relaxed">{decResult.advice}</p>
-                      <div className="grid sm:grid-cols-2 gap-4 text-xs">
-                        <div>
-                          <p className="font-bold text-[#0F5F2F] dark:text-[#B7F36B]">Good Outcome</p>
-                          {decResult.goodPoints.map((g, i) => (
-                            <p key={i} className="mt-1">
-                              • {g}
-                            </p>
-                          ))}
-                        </div>
-                        <div>
-                          <p className="font-bold text-amber-700 dark:text-amber-400">Risks to Watch</p>
-                          {decResult.badPoints.map((b, i) => (
-                            <p key={i} className="mt-1">
-                              • {b}
-                            </p>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="text-xs border-t border-black/10 dark:border-white/10 pt-3">
-                        <p className="font-bold">Safer Step-by-Step Plan</p>
-                        {decResult.saferPlan.map((s, i) => (
-                          <p key={i} className="mt-1">
-                            {s}
-                          </p>
-                        ))}
-                      </div>
+                    <div className="pt-2 space-y-2 border-t" style={{ borderColor: cardBorder }}>
+                      <p className="text-[14px] font-semibold">{decResult.riskLabel}</p>
+                      <p className="text-[13px]" style={{ color: c.grey }}>
+                        {decResult.advice}
+                      </p>
+                      <p className="text-[13px] font-mono-num font-semibold" style={{ color: c.primary }}>
+                        Profit: ${decResult.math.netProfitUsd.toFixed(2)} ({decResult.math.netProfitZig} ZiG)
+                      </p>
                     </div>
                   )}
-                </div>
+                </Card>
               )}
 
               {panelTab === 'scam' && (
-                <div className="space-y-4">
+                <Card className="space-y-4">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="w-5 h-5 text-amber-600" />
-                    <h2 className="font-display text-xl font-bold">Ask Vusani Before You Pay Anyone</h2>
+                    <h2 className="text-[16px] font-semibold">Check Before You Pay</h2>
                   </div>
-                  <p className="text-xs opacity-75">
-                    Paste any suspicious job advert, WhatsApp deal, registration pitch, or EcoCash request below.
-                  </p>
-                  <textarea
+                  <Textarea
                     rows={4}
                     value={scamText}
                     onChange={(e) => setScamText(e.target.value)}
-                    placeholder='e.g. "Pay $100 EcoCash today and I will register your company and get you a $1,000 NGO tender..."'
-                    className="w-full rounded-2xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] p-3 text-sm"
+                    placeholder="Paste a suspicious WhatsApp offer, job advert, or payment request..."
                   />
-                  <button
-                    type="button"
+                  <PrimaryButton
+                    fullWidth
                     onClick={() => {
                       if (!scamText.trim()) return;
                       setScamResult(analyzeScamRisk(scamText, talkMode));
                     }}
-                    className="px-5 py-2.5 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold"
                   >
-                    Scan for Scams Now
-                  </button>
-
+                    Scan for Scams
+                  </PrimaryButton>
                   {scamResult && (
-                    <div className="p-5 rounded-2xl bg-[#F7F7F0] dark:bg-[#0F1411] border border-black/10 dark:border-white/10 space-y-2 text-xs">
-                      <p className="text-sm font-bold">{scamResult.verdictLabel}</p>
+                    <div className="pt-2 space-y-2 border-t text-[13px]" style={{ borderColor: cardBorder }}>
+                      <p className="font-semibold">{scamResult.verdictLabel}</p>
                       {scamResult.redFlags.map((r, i) => (
-                        <p key={i}>• {r}</p>
+                        <p key={i} style={{ color: c.grey }}>• {r}</p>
                       ))}
-                      <p className="font-semibold pt-1">{scamResult.advice}</p>
-                      <button
-                        type="button"
-                        onClick={() => shareToWhatsApp(scamResult.whatsappReportText)}
-                        className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F5F2F] text-white font-bold"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" /> Report / Share Warning on WhatsApp
-                      </button>
+                      <p className="font-medium">{scamResult.advice}</p>
+                      <GhostButton compact onClick={() => shareToWhatsApp(scamResult.whatsappReportText)}>
+                        <MessageCircle className="w-4 h-4" />
+                        Share Warning
+                      </GhostButton>
                     </div>
                   )}
-                </div>
+                </Card>
               )}
 
               {panelTab === 'history' && (
-                <div className="space-y-4">
+                <Card className="space-y-3 text-[13px]">
                   <div className="flex items-center gap-2">
-                    <History className="w-5 h-5 text-[#0F5F2F] dark:text-[#B7F36B]" />
-                    <h2 className="font-display text-xl font-bold">Everything Vusani Remembers</h2>
+                    <History className="w-5 h-5" style={{ color: c.primary }} />
+                    <h2 className="text-[16px] font-semibold">Business Memory</h2>
                   </div>
-                  <div className="grid sm:grid-cols-3 gap-4 text-xs">
-                    <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0F1411] space-y-1">
-                      <p className="font-bold text-[#0F5F2F] dark:text-[#B7F36B]">Business Identity</p>
-                      <p>Founder: {mem.fullName}</p>
-                      <p>Business: {bizDisplay}</p>
-                      <p>Sells: {typeDisplay}</p>
-                      <p>Location: {locDisplay}</p>
-                      <p>Monthly Goal: {mem.monthlyIncomeGoal}</p>
+                  <div className="grid sm:grid-cols-2 gap-3" style={{ color: c.grey }}>
+                    <div>
+                      <p className="font-semibold" style={{ color: c.text }}>{bizDisplay}</p>
+                      <p>{typeDisplay} · {locDisplay}</p>
+                      <p>Goal: {mem.monthlyIncomeGoal}</p>
                     </div>
-                    <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0F1411] space-y-1">
-                      <p className="font-bold text-[#0F5F2F] dark:text-[#B7F36B]">Live Numbers</p>
-                      <p className="font-mono-num">Revenue: ${snap.revenue.toFixed(2)}</p>
-                      <p className="font-mono-num">Expenses: ${snap.expenses.toFixed(2)}</p>
-                      <p className="font-mono-num">Entries: {snap.txCount}</p>
-                      <p>Challenge: {mem.biggestChallenge || 'Growing daily sales'}</p>
-                    </div>
-                    <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0F1411] space-y-1">
-                      <p className="font-bold text-[#0F5F2F] dark:text-[#B7F36B]">Lessons &amp; Facts</p>
-                      <p>Ventures: {mem.venturesCreated.length}</p>
-                      <p>Lessons: {mem.lessonsTouched.length}</p>
-                      <p>Check-ins: {mem.dailyCheckIns.length}</p>
-                      {mem.rememberedFacts.slice(0, 3).map((f, i) => (
-                        <p key={i} className="opacity-80">
-                          • {f}
-                        </p>
-                      ))}
+                    <div className="font-mono-num">
+                      <p>Revenue: ${snap.revenue.toFixed(2)}</p>
+                      <p>Expenses: ${snap.expenses.toFixed(2)}</p>
+                      <p>Entries: {snap.txCount}</p>
                     </div>
                   </div>
-                </div>
+                </Card>
               )}
             </div>
-          </div>
-        ) : (
-          /* CHATGPT-STYLE CONVERSATION CANVAS + FLOATING COMPOSER */
-          <>
-            <div ref={scrollRef} className="ai-chat flex-1 overflow-y-auto">
+          ) : (
+            /* Main Chat Canvas */
+            <div
+              ref={scrollRef}
+              className="flex-1 overflow-y-auto"
+              style={{
+                paddingBottom: keyboard.open ? 120 : 185,
+              }}
+            >
               {safeMessages.length === 0 ? (
-                <div className="min-h-full flex flex-col items-center justify-center px-4 sm:px-6 py-10">
-                  <div className="w-full max-w-2xl text-center space-y-3">
-                    <div className="mx-auto w-11 h-11 rounded-full bg-[#092A1A] text-[#B7F36B] flex items-center justify-center font-display text-lg font-bold">
-                      V
-                    </div>
-                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-balance">
-                      {talkMode === 'friend'
-                        ? `Hello ${firstName}, how can I help today?`
-                        : `How can I assist ${bizDisplay} today?`}
-                    </h1>
-                    <p className="text-xs text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60">
-                      Orphans · Youth · Small Business · {locDisplay}
-                    </p>
-                  </div>
+                <div className="flex flex-col items-center justify-center pt-4 pb-6 px-1">
+                  <ChatAIBall onPress={openVoiceOverlay} reduced={reduced} />
 
-                  <div className="mt-8 w-full max-w-2xl grid sm:grid-cols-2 gap-3">
-                    {STARTER_PROMPTS.map((item) => (
-                      <button
-                        key={item.title}
-                        type="button"
-                        onClick={() => sendMessage(item.prompt)}
-                        className="p-4 rounded-2xl border border-black/10 dark:border-white/10 hover:bg-[#F7F7F0] dark:hover:bg-[#1A211D] text-left transition-colors"
-                      >
-                        <p className="text-sm font-semibold">{item.title}</p>
-                        <p className="text-xs text-[#1A1A1A]/60 dark:text-[#F7F7F0]/60 mt-1 line-clamp-2">
-                          {item.prompt}
-                        </p>
-                      </button>
-                    ))}
+                  <h1
+                    className="mt-2 font-display font-bold tracking-[-0.02em] text-center leading-tight max-w-md"
+                    style={{ fontSize: 24, color: c.text }}
+                  >
+                    How can I help your business today?
+                  </h1>
+                  <p
+                    className="mt-1.5 text-[13px] text-center"
+                    style={{ color: c.grey }}
+                  >
+                    {locDisplay} · Small Business
+                  </p>
+
+                  {/* 4 compact rows: line icon + title only */}
+                  <div className="mt-6 w-full max-w-md space-y-2.5">
+                    {STARTER_PROMPTS.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <motion.button
+                          key={item.title}
+                          type="button"
+                          whileTap={reduced ? undefined : { scale: MOTION.pressedScale }}
+                          transition={{ duration: MOTION.press, ease: MOTION.easing }}
+                          onClick={() => sendMessage(item.prompt)}
+                          className="w-full h-[52px] px-4 rounded-[16px] border flex items-center gap-3 text-left cursor-pointer transition-colors hover:bg-black/3 dark:hover:bg-white/5"
+                          style={{
+                            backgroundColor: cardBg,
+                            borderColor: cardBorder,
+                            color: c.text,
+                          }}
+                        >
+                          <span
+                            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${c.primary}14`, color: c.primary }}
+                          >
+                            <Icon className="w-4 h-4" strokeWidth={2} />
+                          </span>
+                          <span className="text-[14px] font-medium truncate">{item.title}</span>
+                        </motion.button>
+                      );
+                    })}
                   </div>
                 </div>
               ) : (
-                <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+                <div className="max-w-3xl mx-auto py-3 space-y-5">
                   {safeMessages.map((m, idx) => (
                     <motion.div
                       key={m.id}
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.16 }}
-                      className={m.role === 'user' ? 'flex justify-end' : 'flex items-start gap-3.5'}
+                      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                      animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                      transition={{ duration: MOTION.fast, ease: MOTION.easing }}
+                      className={m.role === 'user' ? 'flex justify-end' : 'flex items-start gap-3'}
                     >
                       {m.role === 'user' ? (
-                        <div className="max-w-[82%] sm:max-w-[75%] rounded-3xl px-4 py-2.5 bg-[#092A1A] text-[#F7F7F0] dark:bg-[#1F2E25]">
+                        <div
+                          className="max-w-[82%] sm:max-w-[75%] rounded-[20px] px-4 py-2.5 text-[14px] leading-relaxed"
+                          style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                        >
                           {m.attachmentName && (
-                            <p className="text-[11px] text-[#B7F36B] mb-1">
+                            <p className="text-[11px] opacity-85 mb-1">
                               Attached: {m.attachmentName}
                             </p>
                           )}
-                          <div className="ai-message whitespace-pre-wrap text-[15px] leading-[1.65]">
-                            {m.content}
-                          </div>
+                          <div className="whitespace-pre-wrap">{m.content}</div>
                         </div>
                       ) : (
                         <>
-                          <div className="w-7 h-7 rounded-full bg-[#092A1A] text-[#B7F36B] flex items-center justify-center font-display text-xs font-bold shrink-0 mt-1">
+                          <div
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5"
+                            style={{
+                              background:
+                                'radial-gradient(circle at 32% 28%, #86EFAC 0%, #22C55E 35%, #16A34A 75%, #064E3B 100%)',
+                            }}
+                          >
                             V
                           </div>
                           <div className="flex-1 min-w-0">
                             {m.content ? (
-                              <div className="text-[#1A1A1A] dark:text-[#F7F7F0]">
+                              <div style={{ color: c.text }}>
                                 <FormattedAiMessage content={m.content} />
                               </div>
                             ) : (
-                              <div className="py-1.5 flex items-center gap-1.5 text-xs text-[#1A1A1A]/55 dark:text-[#F7F7F0]/55">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#0F5F2F] dark:bg-[#B7F36B] animate-bounce" />
+                              <div className="py-1.5 flex items-center gap-1.5 text-[13px]" style={{ color: c.grey }}>
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full animate-bounce"
+                                  style={{ backgroundColor: c.primary }}
+                                />
                                 <span>Thinking...</span>
                               </div>
                             )}
 
                             {m.content && !sending && (
-                              <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs text-[#1A1A1A]/55 dark:text-[#F7F7F0]/55">
+                              <div
+                                className="mt-2 flex flex-wrap items-center gap-3 text-[12px]"
+                                style={{ color: c.grey }}
+                              >
                                 <button
                                   type="button"
                                   onClick={() => handleCopyMessage(m.id, m.content)}
-                                  className="inline-flex items-center gap-1 hover:text-[#1A1A1A] dark:hover:text-white transition-colors"
+                                  className="inline-flex items-center gap-1 cursor-pointer hover:opacity-100"
                                 >
                                   {copiedMsgId === m.id ? (
-                                    <>
-                                      <Check className="w-3.5 h-3.5 text-[#0F5F2F] dark:text-[#B7F36B]" />
-                                      <span>Copied</span>
-                                    </>
+                                    <Check className="w-3.5 h-3.5" style={{ color: c.primary }} />
                                   ) : (
-                                    <>
-                                      <Copy className="w-3.5 h-3.5" />
-                                      <span>Copy</span>
-                                    </>
+                                    <Copy className="w-3.5 h-3.5" />
                                   )}
+                                  <span>{copiedMsgId === m.id ? 'Copied' : 'Copy'}</span>
                                 </button>
-
                                 <button
                                   type="button"
                                   onClick={() => handleToggleSpeakMsg(m.id, m.content)}
-                                  className={`inline-flex items-center gap-1 transition-colors ${
-                                    speakingMsgId === m.id
-                                      ? 'text-red-600 dark:text-red-400 font-semibold'
-                                      : 'hover:text-[#1A1A1A] dark:hover:text-white'
-                                  }`}
+                                  className="inline-flex items-center gap-1 cursor-pointer"
+                                  style={speakingMsgId === m.id ? { color: '#DC2626', fontWeight: 600 } : undefined}
                                 >
                                   {speakingMsgId === m.id ? (
-                                    <>
-                                      <Square className="w-3.5 h-3.5 fill-current" />
-                                      <span>Stop</span>
-                                    </>
+                                    <Square className="w-3.5 h-3.5 fill-current" />
                                   ) : (
-                                    <>
-                                      <Volume2 className="w-3.5 h-3.5" />
-                                      <span>Listen</span>
-                                    </>
+                                    <Volume2 className="w-3.5 h-3.5" />
                                   )}
+                                  <span>{speakingMsgId === m.id ? 'Stop' : 'Listen'}</span>
                                 </button>
-
                                 <button
                                   type="button"
                                   onClick={() => handleRegenerate(idx)}
-                                  className="inline-flex items-center gap-1 hover:text-[#1A1A1A] dark:hover:text-white transition-colors"
+                                  className="inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <RotateCcw className="w-3.5 h-3.5" />
-                                  <span>Regenerate</span>
+                                  <span>Retry</span>
                                 </button>
-
                                 <button
                                   type="button"
                                   onClick={() => shareToWhatsApp(m.content)}
-                                  className="inline-flex items-center gap-1 hover:text-[#0F5F2F] dark:hover:text-[#B7F36B] transition-colors"
+                                  className="inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <MessageCircle className="w-3.5 h-3.5" />
                                   <span>WhatsApp</span>
                                 </button>
-
-                                <span aria-hidden="true">·</span>
-
                                 <button
                                   type="button"
                                   onClick={() => rewriteMessageTone(m.id, 'friend')}
-                                  className="hover:text-[#1A1A1A] dark:hover:text-white transition-colors"
+                                  className="cursor-pointer hover:underline"
                                 >
                                   Simple
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => rewriteMessageTone(m.id, 'professional')}
-                                  className="hover:text-[#1A1A1A] dark:hover:text-white transition-colors"
+                                  className="cursor-pointer hover:underline"
                                 >
-                                  Professional
+                                  Formal
                                 </button>
                               </div>
                             )}
@@ -1193,108 +1253,132 @@ export const AIAssistantView: React.FC = () => {
                 </div>
               )}
             </div>
-
-            {/* Centered ChatGPT Composer */}
-            <div className="px-3 sm:px-6 pb-3 pt-2 shrink-0 bg-white dark:bg-[#141916]">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendMessage();
-                }}
-                className="max-w-3xl mx-auto rounded-3xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#1B221E] px-3.5 py-2.5 shadow-xs focus-within:border-[#0F5F2F] dark:focus-within:border-[#B7F36B] transition-colors"
-              >
-                {attachment && (
-                  <div className="mb-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 text-xs font-medium">
-                    <span className="truncate max-w-[220px]">{attachment.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => setAttachment(null)}
-                      aria-label="Remove attachment"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*,application/pdf,text/plain,.csv"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      sendMessage();
-                    }
-                  }}
-                  placeholder={
-                    friendCheckInMode
-                      ? 'Message your Vusani friend...'
-                      : 'Message Vusani...'
-                  }
-                  className="w-full resize-none bg-transparent text-[15px] leading-relaxed placeholder:text-[#1A1A1A]/45 dark:placeholder:text-[#F7F7F0]/45 focus:outline-none max-h-40 py-1 px-1"
-                />
-
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => fileRef.current?.click()}
-                      aria-label="Attach file or image"
-                      className="w-8 h-8 rounded-full hover:bg-black/8 dark:hover:bg-white/10 flex items-center justify-center text-[#1A1A1A]/70 dark:text-[#F7F7F0]/70 transition-colors"
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleVoiceDictation}
-                      aria-label="Voice dictation"
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
-                        listening
-                          ? 'bg-[#092A1A] text-[#B7F36B]'
-                          : 'hover:bg-black/8 dark:hover:bg-white/10 text-[#1A1A1A]/70 dark:text-[#F7F7F0]/70'
-                      }`}
-                    >
-                      {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={sending || !input.trim()}
-                    aria-label="Send message"
-                    className="w-8 h-8 rounded-full bg-[#092A1A] dark:bg-[#B7F36B] text-[#B7F36B] dark:text-[#092A1A] flex items-center justify-center disabled:opacity-30 transition-opacity"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                </div>
-              </form>
-
-              <p className="mt-2 text-center text-[11px] text-[#1A1A1A]/50 dark:text-[#F7F7F0]/50">
-                <a href="mailto:Vusaniyouthmovement@gmail.com" className="hover:underline">
-                  Vusaniyouthmovement@gmail.com
-                </a>
-                {' · '}
-                <a href="tel:+263782216626" className="font-mono-num hover:underline">
-                  +263 78 221 6626
-                </a>
-                {' · '}
-                <a href="tel:+263775839686" className="font-mono-num hover:underline">
-                  +263 77 583 9686
-                </a>
-              </p>
-            </div>
-          </>
-        )}
+          )}
+        </div>
       </div>
+
+      {/* Fixed Composer above GhostTabBar (lifts automatically with keyboard, hides tab when keyboard open) */}
+      {panelTab === 'chat' && !voiceOpen && (
+        <div
+          className="fixed left-0 right-0 z-[40] px-4 md:left-56 lg:left-64 pointer-events-none transition-[bottom] duration-200 ease-out"
+          style={{
+            bottom: keyboard.open
+              ? `${keyboard.offset + 12}px`
+              : 'max(96px, calc(env(safe-area-inset-bottom, 16px) + 84px))',
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              sendMessage();
+            }}
+            className="pointer-events-auto max-w-2xl mx-auto rounded-[24px] border px-3 py-2 shadow-sm"
+            style={{
+              backgroundColor: cardBg,
+              borderColor: inputBorder,
+            }}
+          >
+            {attachment && (
+              <div
+                className="mb-1.5 inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[12px] font-medium"
+                style={{ backgroundColor: `${c.primary}14`, color: c.primary }}
+              >
+                <span className="truncate max-w-[200px]">{attachment.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachment(null)}
+                  aria-label="Remove attachment"
+                  className="cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,application/pdf,text/plain,.csv"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
+            <div className="flex items-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                aria-label="Attach file"
+                className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center shrink-0 cursor-pointer"
+                style={{ color: c.grey }}
+              >
+                <Paperclip className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => openVoiceOverlay(getTapOrigin(e.currentTarget))}
+                aria-label="Open Voice Partner"
+                className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center shrink-0 cursor-pointer"
+                style={{ color: c.grey }}
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                  }
+                }}
+                placeholder="Message Vusani"
+                className="flex-1 resize-none bg-transparent text-[14px] leading-relaxed placeholder:opacity-55 focus:outline-none max-h-32 py-1.5 px-1"
+                style={{ color: c.text }}
+              />
+
+              <button
+                type="submit"
+                disabled={sending || !input.trim()}
+                aria-label="Send message"
+                className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                style={{
+                  backgroundColor: sending || !input.trim() ? '#CBD5E1' : c.primary,
+                  color: sending || !input.trim() ? '#FFFFFF' : c.onPrimary,
+                }}
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Full-Screen Voice Partner Overlay growing from tapped mic / AI ball */}
+      {voiceOpen && (
+        <CallVusaniScreen
+          origin={voiceOrigin}
+          onClose={() => setVoiceOpen(false)}
+        />
+      )}
+
+      {/* First-use AI privacy consent dialog */}
+      <AIConsentModal
+        open={consentOpen}
+        onAccept={() => {
+          setConsentOpen(false);
+          const fn = pendingActionRef.current;
+          pendingActionRef.current = null;
+          fn?.();
+        }}
+        onDecline={() => {
+          setConsentOpen(false);
+          pendingActionRef.current = null;
+        }}
+      />
     </div>
   );
 };

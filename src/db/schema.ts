@@ -48,6 +48,8 @@ export const users = pgTable('users', {
     bank: false,
   }),
   wishlistListingIds: jsonb('wishlist_listing_ids').$type<number[]>().default([]),
+  shopfrontStyle: text('shopfront_style').notNull().default('grid'),
+  aiCredits: integer('ai_credits').notNull().default(1500),
   isSuspended: boolean('is_suspended').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -290,6 +292,15 @@ export const marketplaceListings = pgTable('marketplace_listings', {
   lng: real('lng'),
   description: text('description').notNull(),
   imageUrl: text('image_url').default(''),
+  backImageUrl: text('back_image_url').default(''),
+  variantsJson: jsonb('variants_json').$type<Array<{ size?: string; colour?: string; colorHex?: string; stock: number }>>().default([]),
+  costUsd: real('cost_usd').default(0),
+  views: integer('views').notNull().default(0),
+  isPaused: boolean('is_paused').notNull().default(false),
+  isBundle: boolean('is_bundle').notNull().default(false),
+  bundleItemsJson: jsonb('bundle_items_json').$type<Array<{ listingId: number; qty: number; title?: string; imageUrl?: string; unitPrice?: number }>>().default([]),
+  bundleDiscountPct: real('bundle_discount_pct').default(0),
+  backgroundClean: boolean('background_clean').notNull().default(false),
   sellerWhatsapp: text('seller_whatsapp').default(''),
   sellerEcocash: text('seller_ecocash').default(''),
   isBoosted: boolean('is_boosted').notNull().default(false),
@@ -324,6 +335,9 @@ export const marketplaceOrders = pgTable('marketplace_orders', {
   paymentMethod: text('payment_method').default(''),
   paymentRef: text('payment_ref').default(''),
   proofOfPaymentUrl: text('proof_of_payment_url').default(''),
+  idempotencyKey: text('idempotency_key'),
+  selectedSize: text('selected_size').default(''),
+  selectedColour: text('selected_colour').default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -615,6 +629,106 @@ export const tutorialSales = pgTable('tutorial_sales', {
   orphanShareUsd: real('orphan_share_usd').notNull(),
   pollUrl: text('poll_url').default(''),
   status: text('status').notNull().default('pending'), // pending | paid | failed
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const creditEvents = pgTable('credit_events', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  eventKey: text('event_key').notNull().unique(),
+  delta: integer('delta').notNull(),
+  reason: text('reason').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const idempotencyKeys = pgTable('idempotency_keys', {
+  key: text('key').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  action: text('action').notNull(),
+  responseJson: jsonb('response_json').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const mukandoContributions = pgTable(
+  'mukando_contributions',
+  {
+    id: serial('id').primaryKey(),
+    groupId: text('group_id').notNull(),
+    cycleNumber: integer('cycle_number').notNull(),
+    memberUserId: integer('member_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    amountUsd: real('amount_usd').notNull(),
+    idempotencyKey: text('idempotency_key').unique(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('mukando_contrib_unique_idx').on(t.groupId, t.cycleNumber, t.memberUserId)]
+);
+
+export const mukandoPayouts = pgTable(
+  'mukando_payouts',
+  {
+    id: serial('id').primaryKey(),
+    groupId: text('group_id').notNull(),
+    cycleNumber: integer('cycle_number').notNull(),
+    recipientUserId: integer('recipient_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    amountUsd: real('amount_usd').notNull(),
+    status: text('status').notNull().default('completed'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('mukando_payout_unique_idx').on(t.groupId, t.cycleNumber)]
+);
+
+export const blockedUsers = pgTable(
+  'blocked_users',
+  {
+    id: serial('id').primaryKey(),
+    blockerUserId: integer('blocker_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    blockedUserId: integer('blocked_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('blocked_users_pair_idx').on(t.blockerUserId, t.blockedUserId)]
+);
+
+export const productAlerts = pgTable(
+  'product_alerts',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    listingId: integer('listing_id')
+      .references(() => marketplaceListings.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('product_alerts_pair_idx').on(t.userId, t.listingId)]
+);
+
+export const reelFactoryProjects = pgTable('reel_factory_projects', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  listingId: integer('listing_id').references(() => marketplaceListings.id, { onDelete: 'set null' }),
+  question: text('question').notNull().default(''),
+  scriptLines: jsonb('script_lines').notNull().default([]),
+  styleTemplate: text('style_template').notNull().default('market_hype'),
+  status: text('status').notNull().default('draft'),
+  creditsCharged: integer('credits_charged').notNull().default(0),
+  views: integer('views').notNull().default(0),
+  clicks: integer('clicks').notNull().default(0),
+  ordersCount: integer('orders_count').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

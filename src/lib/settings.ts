@@ -72,6 +72,10 @@ export interface VusaniSettings {
   businessTipsEnabled: boolean;
   alwaysOfflineMode: boolean;
   darkMode: boolean;
+  appearanceMode: 'system' | 'light' | 'dark';
+  materialYouEnabled: boolean;
+  materialYouSeedColor: string;
+  materialYouKeepBrandTrust: boolean;
   photoDataUrl?: string;
 }
 
@@ -120,16 +124,20 @@ export const DEFAULT_SETTINGS: VusaniSettings = {
   businessTipsEnabled: true,
   alwaysOfflineMode: false,
   darkMode: false,
+  appearanceMode: 'system',
+  materialYouEnabled: false,
+  materialYouSeedColor: '#6B5344',
+  materialYouKeepBrandTrust: true,
 };
 
 export const DEFAULT_THEME: VusaniThemeConfig = {
-  primaryColor: '#0F5F2F',
-  accentColor: '#B7F36B',
-  deepColor: '#092A1A',
+  primaryColor: '#0A3D2C',
+  accentColor: '#A8C61A',
+  deepColor: '#062E20',
   creamColor: '#F7F7F0',
   darkBgColor: '#0D1310',
   darkCardColor: '#171C19',
-  accentHoverColor: '#A6E656',
+  accentHoverColor: '#98B516',
   presetName: 'Forest Green',
 };
 
@@ -227,11 +235,38 @@ export function getSettings(): VusaniSettings {
   return { ...DEFAULT_SETTINGS, ...readJson<Partial<VusaniSettings>>(SETTINGS_KEY, {}) };
 }
 
+export function resolveEffectiveDarkMode(settings?: Partial<VusaniSettings>): boolean {
+  const s = settings || getSettings();
+  const mode = s.appearanceMode || 'system';
+  if (mode === 'dark') return true;
+  if (mode === 'light') return false;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  return Boolean(s.darkMode);
+}
+
+export function syncStatusBarMeta(statusBarColor: string, isDark: boolean) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+  const metas = document.querySelectorAll('meta[name="theme-color"]');
+  metas.forEach((m) => {
+    if (!m.getAttribute('media')) {
+      m.setAttribute('content', statusBarColor);
+    }
+  });
+  const appleMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (appleMeta) {
+    appleMeta.setAttribute('content', isDark ? 'black-translucent' : 'default');
+  }
+}
+
 export function saveSettings(patch: Partial<VusaniSettings>): VusaniSettings {
   const next = { ...getSettings(), ...patch };
   writeJson(SETTINGS_KEY, next);
-  if (typeof document !== 'undefined' && patch.darkMode !== undefined) {
-    if (patch.darkMode) document.documentElement.classList.add('dark');
+  if (typeof document !== 'undefined' && (patch.darkMode !== undefined || patch.appearanceMode !== undefined)) {
+    const effDark = resolveEffectiveDarkMode(next);
+    if (effDark) document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
   }
   notifySettingsChanged();

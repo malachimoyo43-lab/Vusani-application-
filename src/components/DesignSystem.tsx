@@ -1,8 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { X } from 'lucide-react';
+import { AlertCircle, Check, Lock, RefreshCw, WifiOff, X } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
-import { MOTION } from '../lib/motion.ts';
+import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
+import {
+  getLastTapOrigin,
+  MOTION,
+  registerOpenOverlay,
+  useOnlineStatus,
+  usePrefersReducedMotion,
+} from '../lib/motion.ts';
+import type { SubdivisionId } from '../lib/brand.ts';
+import { VusaniLogo } from './VusaniLogo.tsx';
 
 function surfaceColors(isDark: boolean, cardColor: string, lineColor: string) {
   return {
@@ -18,28 +27,32 @@ export const ScreenHeader: React.FC<{
   title: string;
   subtitle?: string;
   action?: React.ReactNode;
-}> = ({ title, subtitle, action }) => {
+  subdivision?: SubdivisionId;
+}> = ({ title, subtitle, action, subdivision }) => {
   const { theme: c } = useTheme();
   return (
     <header
       className="flex items-center justify-between gap-3 py-1"
       style={{ maxHeight: 90 }}
     >
-      <div className="min-w-0 flex-1">
-        <h1
-          className="font-display font-bold tracking-[-0.02em] leading-[26px] truncate"
-          style={{ fontSize: 22, color: c.text }}
-        >
-          {title}
-        </h1>
-        {subtitle && (
-          <p
-            className="leading-[18px] mt-0.5 line-clamp-2"
-            style={{ fontSize: 13, color: c.grey }}
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        {subdivision && <VusaniLogo size={30} subdivision={subdivision} />}
+        <div className="min-w-0 flex-1">
+          <h1
+            className="font-display font-bold tracking-[-0.02em] leading-[26px] truncate"
+            style={{ fontSize: 22, color: c.text }}
           >
-            {subtitle}
-          </p>
-        )}
+            {title}
+          </h1>
+          {subtitle && (
+            <p
+              className="leading-[18px] mt-0.5 line-clamp-2"
+              style={{ fontSize: 13, color: c.grey }}
+            >
+              {subtitle}
+            </p>
+          )}
+        </div>
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </header>
@@ -65,6 +78,7 @@ export function ToolChips<T extends string>({
   ariaLabel?: string;
 }) {
   const { theme: c, isDark } = useTheme();
+  const reduced = usePrefersReducedMotion();
   const s = surfaceColors(isDark, c.card, c.line);
 
   return (
@@ -82,17 +96,23 @@ export function ToolChips<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
-            whileTap={{ scale: 0.96 }}
-            transition={{ duration: MOTION.fast, ease: MOTION.easing }}
-            onClick={() => onChange(item.id)}
-            className="inline-flex items-center gap-1.5 px-3.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ease-out"
+            whileTap={reduced ? undefined : { scale: MOTION.pressedScale }}
+            transition={{ duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
+            onClick={() => {
+              triggerHaptic('light');
+              onChange(item.id);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2"
             style={{
               height: 38,
               fontSize: 13,
               fontWeight: active ? 600 : 500,
               backgroundColor: active ? `${c.primary}1F` : s.cardBg,
               color: active ? c.primary : c.text,
-              border: `1px solid ${active ? `${c.primary}55` : s.cardBorder}`,
+              borderWidth: 1,
+              borderStyle: 'solid',
+              borderColor: active ? `${c.primary}55` : s.cardBorder,
+              ['--tw-ring-color' as any]: c.primary,
             }}
           >
             <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2.2 : 1.8} />
@@ -109,17 +129,20 @@ export const ToolPanel: React.FC<{
   panelKey: string;
   children: React.ReactNode;
   className?: string;
-}> = ({ panelKey, children, className = '' }) => (
-  <motion.div
-    key={panelKey}
-    initial={{ opacity: 0, y: 8 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: MOTION.enter, ease: MOTION.easing }}
-    className={className}
-  >
-    {children}
-  </motion.div>
-);
+}> = ({ panelKey, children, className = '' }) => {
+  const reduced = usePrefersReducedMotion();
+  return (
+    <motion.div
+      key={panelKey}
+      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+      animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
+      transition={{ duration: reduced ? MOTION.reduced : MOTION.enter, ease: MOTION.easing }}
+      className={className}
+    >
+      {children}
+    </motion.div>
+  );
+};
 
 /** 3. Card: white, radius 20, padding 16, border 1px #E8EDE9, no heavy shadow. */
 export const Card: React.FC<
@@ -157,13 +180,16 @@ export const Input = React.forwardRef<
   return (
     <input
       ref={ref}
-      className={`w-full px-3.5 text-[14px] outline-none transition-colors duration-200 ease-out placeholder:opacity-55 ${className}`}
+      className={`w-full px-3.5 text-[14px] outline-none transition-colors duration-200 ease-out placeholder:opacity-55 focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
       style={{
         height: 52,
         borderRadius: 14,
         backgroundColor: s.inputBg,
-        border: `1px solid ${s.inputBorder}`,
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: s.inputBorder,
         color: c.text,
+        ['--tw-ring-color' as any]: c.primary,
         ...style,
       }}
       {...rest}
@@ -183,13 +209,16 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = (
   const s = surfaceColors(isDark, c.card, c.line);
   return (
     <select
-      className={`w-full px-3.5 text-[14px] outline-none transition-colors duration-200 ease-out ${className}`}
+      className={`w-full px-3.5 text-[14px] outline-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
       style={{
         height: 52,
         borderRadius: 14,
         backgroundColor: s.inputBg,
-        border: `1px solid ${s.inputBorder}`,
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: s.inputBorder,
         color: c.text,
+        ['--tw-ring-color' as any]: c.primary,
         ...style,
       }}
       {...rest}
@@ -209,12 +238,15 @@ export const Textarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement
   const s = surfaceColors(isDark, c.card, c.line);
   return (
     <textarea
-      className={`w-full px-3.5 py-3 text-[14px] outline-none transition-colors duration-200 ease-out placeholder:opacity-55 ${className}`}
+      className={`w-full px-3.5 py-3 text-[14px] outline-none transition-colors duration-200 ease-out placeholder:opacity-55 focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
       style={{
         borderRadius: 14,
         backgroundColor: s.inputBg,
-        border: `1px solid ${s.inputBorder}`,
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: s.inputBorder,
         color: c.text,
+        ['--tw-ring-color' as any]: c.primary,
         ...style,
       }}
       {...rest}
@@ -222,69 +254,344 @@ export const Textarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement
   );
 };
 
-/** 5. PrimaryButton: c.primary, height 52, radius 16, white text. */
-export const PrimaryButton: React.FC<
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { fullWidth?: boolean }
-> = ({ className = '', style, fullWidth = false, type = 'button', children, ...rest }) => {
+/** Visible helper explaining why a button is disabled. */
+export const DisabledReason: React.FC<{ reason?: string; className?: string }> = ({
+  reason,
+  className = '',
+}) => {
   const { theme: c } = useTheme();
+  if (!reason) return null;
   return (
-    <button
-      type={type}
-      className={`inline-flex items-center justify-center gap-2 px-5 font-semibold text-[14px] cursor-pointer transition-opacity duration-200 ease-out hover:opacity-92 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed ${
-        fullWidth ? 'w-full' : ''
-      } ${className}`}
-      style={{
-        height: 52,
-        borderRadius: 16,
-        backgroundColor: c.primary,
-        color: c.onPrimary,
-        ...style,
-      }}
-      {...rest}
+    <p
+      className={`inline-flex items-center gap-1.5 text-[12px] leading-snug mt-1.5 ${className}`}
+      style={{ color: c.grey }}
     >
-      {children}
-    </button>
+      <Lock className="w-3.5 h-3.5 shrink-0" />
+      <span>{reason}</span>
+    </p>
   );
 };
 
-/** 6. GhostButton: clean secondary button with border #DDE5DF and no heavy fill. */
+export interface SmartButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  fullWidth?: boolean;
+  loading?: boolean;
+  loadingLabel?: string;
+  success?: boolean;
+  successLabel?: string;
+  errorText?: string | null;
+  disabledReason?: string;
+  height?: number;
+}
+
+const ButtonSpinner: React.FC = () => (
+  <span
+    aria-hidden="true"
+    className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin shrink-0"
+  />
+);
+
+/** 5. PrimaryButton — full 7-state button (default, hover, pressed, focus, loading, disabled, success/error). */
+export const PrimaryButton: React.FC<SmartButtonProps> = ({
+  className = '',
+  style,
+  fullWidth = false,
+  type = 'button',
+  loading = false,
+  loadingLabel,
+  success = false,
+  successLabel,
+  errorText,
+  disabledReason,
+  disabled = false,
+  height = 52,
+  onClick,
+  children,
+  ...rest
+}) => {
+  const { theme: c } = useTheme();
+  const reduced = usePrefersReducedMotion();
+  const [showDisabledTip, setShowDisabledTip] = useState(false);
+
+  const isDisabled = disabled || loading;
+  const bg = success ? '#15803D' : isDisabled && disabled ? '#94A3B8' : c.primary;
+  const fg = success ? '#FFFFFF' : isDisabled && disabled ? '#FFFFFF' : c.onPrimary;
+
+  const content = loading ? (
+    <>
+      <ButtonSpinner />
+      <span>{loadingLabel || children}</span>
+    </>
+  ) : success ? (
+    <>
+      <Check className="w-4 h-4 shrink-0" strokeWidth={2.6} />
+      <span>{successLabel || 'Done'}</span>
+    </>
+  ) : disabled && disabledReason ? (
+    <>
+      <Lock className="w-4 h-4 shrink-0 opacity-90" />
+      <span>{children}</span>
+    </>
+  ) : (
+    children
+  );
+
+  const btn = (
+    <motion.button
+      type={type}
+      disabled={loading}
+      aria-disabled={isDisabled}
+      whileHover={!isDisabled && !reduced ? { y: -2 } : undefined}
+      whileTap={!isDisabled && !reduced ? { scale: MOTION.pressedScale } : undefined}
+      animate={errorText && !reduced ? { x: [0, -6, 6, -4, 4, 0] } : { x: 0 }}
+      transition={{
+        duration: errorText ? 0.28 : reduced ? MOTION.reduced : MOTION.press,
+        ease: MOTION.easing,
+      }}
+      onClick={(e) => {
+        if (disabled) {
+          e.preventDefault();
+          if (disabledReason) setShowDisabledTip(true);
+          return;
+        }
+        if (loading) {
+          e.preventDefault();
+          return;
+        }
+        setShowDisabledTip(false);
+        triggerHaptic('light');
+        onClick?.(e);
+      }}
+      className={`inline-flex items-center justify-center gap-2 px-5 font-semibold text-[14px] min-h-[48px] transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${
+        isDisabled ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
+      } ${fullWidth ? 'w-full' : ''} ${className}`}
+      style={{
+        height,
+        borderRadius: 16,
+        backgroundColor: bg,
+        color: fg,
+        ['--tw-ring-color' as any]: c.primary,
+        ...style,
+      }}
+      {...(rest as any)}
+    >
+      {content}
+    </motion.button>
+  );
+
+  if (!errorText && !(disabled && disabledReason && showDisabledTip)) return btn;
+
+  return (
+    <div className={fullWidth ? 'w-full' : 'inline-flex flex-col items-start'}>
+      {btn}
+      {errorText && (
+        <p role="alert" className="inline-flex items-center gap-1.5 text-[12px] text-red-600 dark:text-red-400 mt-1.5">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>{errorText}</span>
+        </p>
+      )}
+      {disabled && disabledReason && showDisabledTip && (
+        <DisabledReason reason={disabledReason} />
+      )}
+    </div>
+  );
+};
+
+/** 6. GhostButton — 7-state secondary button with clean border #DDE5DF. */
 export const GhostButton: React.FC<
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { fullWidth?: boolean; compact?: boolean }
-> = ({ className = '', style, fullWidth = false, compact = false, type = 'button', children, ...rest }) => {
+  SmartButtonProps & { compact?: boolean }
+> = ({
+  className = '',
+  style,
+  fullWidth = false,
+  compact = false,
+  type = 'button',
+  loading = false,
+  loadingLabel,
+  success = false,
+  successLabel,
+  errorText,
+  disabledReason,
+  disabled = false,
+  onClick,
+  children,
+  ...rest
+}) => {
   const { theme: c, isDark } = useTheme();
+  const reduced = usePrefersReducedMotion();
+  const s = surfaceColors(isDark, c.card, c.line);
+  const isDisabled = disabled || loading;
+
+  return (
+    <div className={fullWidth ? 'w-full' : 'inline-flex flex-col items-start'}>
+      <motion.button
+        type={type}
+        disabled={isDisabled}
+        whileHover={!isDisabled && !reduced ? { y: -1 } : undefined}
+        whileTap={!isDisabled && !reduced ? { scale: MOTION.pressedScale } : undefined}
+        transition={{ duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
+        onClick={(e) => {
+          triggerHaptic('light');
+          onClick?.(e);
+        }}
+        className={`inline-flex items-center justify-center gap-2 px-4 font-semibold text-[14px] cursor-pointer transition-colors duration-200 ease-out hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${
+          fullWidth ? 'w-full' : ''
+        } ${className}`}
+        style={{
+          height: compact ? 40 : 52,
+          minHeight: compact ? 40 : 48,
+          borderRadius: compact ? 12 : 16,
+          backgroundColor: 'transparent',
+          color: success ? '#15803D' : c.primary,
+          borderWidth: 1,
+          borderStyle: 'solid',
+          borderColor: success ? '#15803D55' : s.inputBorder,
+          ['--tw-ring-color' as any]: c.primary,
+          ...style,
+        }}
+        {...(rest as any)}
+      >
+        {loading ? (
+          <>
+            <ButtonSpinner />
+            <span>{loadingLabel || children}</span>
+          </>
+        ) : success ? (
+          <>
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{successLabel || 'Done'}</span>
+          </>
+        ) : (
+          children
+        )}
+      </motion.button>
+      {errorText && (
+        <p role="alert" className="text-[12px] text-red-600 dark:text-red-400 mt-1">
+          {errorText}
+        </p>
+      )}
+      {disabled && disabledReason && <DisabledReason reason={disabledReason} />}
+    </div>
+  );
+};
+
+/** DangerButton — destructive action button (red, 7-state). */
+export const DangerButton: React.FC<SmartButtonProps> = ({
+  className = '',
+  style,
+  fullWidth = false,
+  type = 'button',
+  loading = false,
+  loadingLabel,
+  disabled = false,
+  height = 52,
+  onClick,
+  children,
+  ...rest
+}) => {
+  const reduced = usePrefersReducedMotion();
+  const isDisabled = disabled || loading;
+  return (
+    <motion.button
+      type={type}
+      disabled={isDisabled}
+      whileHover={!isDisabled && !reduced ? { y: -2 } : undefined}
+      whileTap={!isDisabled && !reduced ? { scale: MOTION.pressedScale } : undefined}
+      transition={{ duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
+      onClick={(e) => {
+        triggerHaptic('medium');
+        onClick?.(e);
+      }}
+      className={`inline-flex items-center justify-center gap-2 px-5 font-semibold text-[14px] min-h-[48px] bg-red-600 hover:bg-red-700 text-white cursor-pointer transition-colors duration-200 ease-out disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-red-500 focus-visible:ring-offset-2 ${
+        fullWidth ? 'w-full' : ''
+      } ${className}`}
+      style={{
+        height,
+        borderRadius: 16,
+        ...style,
+      }}
+      {...(rest as any)}
+    >
+      {loading ? (
+        <>
+          <ButtonSpinner />
+          <span>{loadingLabel || children}</span>
+        </>
+      ) : (
+        children
+      )}
+    </motion.button>
+  );
+};
+
+/** IconButton — minimum 48x48 accessible touch target. */
+export const IconButton: React.FC<
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; size?: number }
+> = ({ label, size = 48, className = '', style, onClick, children, ...rest }) => {
+  const { theme: c, isDark } = useTheme();
+  const reduced = usePrefersReducedMotion();
   const s = surfaceColors(isDark, c.card, c.line);
   return (
-    <button
-      type={type}
-      className={`inline-flex items-center justify-center gap-2 px-4 font-semibold text-[14px] cursor-pointer transition-colors duration-200 ease-out hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed ${
-        fullWidth ? 'w-full' : ''
-      } ${className}`}
+    <motion.button
+      type="button"
+      aria-label={label}
+      whileTap={reduced ? undefined : { scale: MOTION.pressedScale }}
+      transition={{ duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
+      onClick={(e) => {
+        triggerHaptic('light');
+        onClick?.(e);
+      }}
+      className={`inline-flex items-center justify-center rounded-xl border hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer shrink-0 transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${className}`}
       style={{
-        height: compact ? 40 : 52,
-        borderRadius: compact ? 12 : 16,
-        backgroundColor: 'transparent',
-        color: c.primary,
-        border: `1px solid ${s.inputBorder}`,
+        width: size,
+        height: size,
+        minWidth: 44,
+        minHeight: 44,
+        borderColor: s.cardBorder,
+        color: c.text,
+        ['--tw-ring-color' as any]: c.primary,
         ...style,
       }}
-      {...rest}
+      {...(rest as any)}
     >
       {children}
-    </button>
+    </motion.button>
   );
 };
 
-/** 7. BottomSheet: grows from tapped origin (250ms ease-out) and shrinks back (150ms ease-out). */
+/** 7. BottomSheet: grows from tapped origin (250-300ms ease-out / spring), hides GhostTabBar & top header while open. */
 export const BottomSheet: React.FC<{
   open: boolean;
   onClose: () => void;
   title: string;
   subtitle?: string;
   origin?: string;
+  fullHeight?: boolean;
+  hideHeader?: boolean;
+  stickyFooter?: React.ReactNode;
+  layer?: 'sheet' | 'modal';
   children: React.ReactNode;
-}> = ({ open, onClose, title, subtitle, origin = '50% 80%', children }) => {
+}> = ({
+  open,
+  onClose,
+  title,
+  subtitle,
+  origin,
+  fullHeight = false,
+  hideHeader = false,
+  stickyFooter,
+  layer = 'sheet',
+  children,
+}) => {
   const { theme: c, isDark } = useTheme();
+  const reduced = usePrefersReducedMotion();
   const s = surfaceColors(isDark, c.card, c.line);
+  const resolvedOrigin = origin || getLastTapOrigin();
+  const zIndex = layer === 'modal' ? 80 : 60;
+
+  useEffect(() => {
+    if (!open) return;
+    return registerOpenOverlay();
+  }, [open]);
 
   return (
     <AnimatePresence>
@@ -293,44 +600,72 @@ export const BottomSheet: React.FC<{
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: MOTION.exit, ease: MOTION.easing }}
-          className="fixed inset-0 z-[85] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm p-0 sm:p-4"
+          transition={{
+            duration: reduced ? MOTION.reduced : MOTION.exit,
+            ease: MOTION.easing,
+          }}
+          className={`fixed inset-0 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs ${
+            fullHeight ? 'p-0' : 'p-0 sm:p-4'
+          }`}
+          style={{ zIndex }}
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.9, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.9, y: 12, transition: { duration: MOTION.exit, ease: MOTION.easing } }}
-            transition={{ duration: MOTION.enter, ease: MOTION.easing }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 20 }}
+            animate={reduced ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
+            exit={
+              reduced
+                ? { opacity: 0, transition: { duration: MOTION.reduced } }
+                : { opacity: 0, scale: 0.94, y: 16, transition: { duration: MOTION.exit, ease: MOTION.exitEasing } }
+            }
+            transition={reduced ? { duration: MOTION.reduced } : MOTION.sheetSpring}
             style={{
-              transformOrigin: origin,
+              transformOrigin: resolvedOrigin,
               backgroundColor: s.cardBg,
               borderColor: s.cardBorder,
               color: c.text,
             }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[88dvh] overflow-y-auto rounded-t-[24px] sm:rounded-[24px] border p-4 sm:p-5 space-y-4"
+            className={
+              fullHeight
+                ? 'w-full h-[100dvh] sm:h-[94dvh] sm:max-w-xl flex flex-col sm:rounded-[24px] border overflow-hidden'
+                : 'w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] border overflow-hidden'
+            }
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-display text-[18px] font-bold leading-snug">{title}</h2>
-                {subtitle && (
-                  <p className="text-[13px] mt-0.5" style={{ color: c.grey }}>
-                    {subtitle}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close sheet"
-                className="min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 shrink-0 cursor-pointer"
-                style={{ borderColor: s.cardBorder, color: c.text }}
+            {!hideHeader && (
+              <div
+                className="flex items-start justify-between gap-3 px-4 sm:px-5 pt-4 pb-3 border-b shrink-0"
+                style={{ borderColor: s.cardBorder }}
               >
-                <X className="w-4 h-4" />
-              </button>
+                <div className="min-w-0">
+                  <h2 className="font-display text-[18px] font-bold leading-snug">{title}</h2>
+                  {subtitle && (
+                    <p className="text-[13px] mt-0.5" style={{ color: c.grey }}>
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
+                <IconButton label="Close sheet" size={44} onClick={onClose}>
+                  <X className="w-4 h-4" />
+                </IconButton>
+              </div>
+            )}
+            <div className={`flex-1 overflow-y-auto ${hideHeader ? '' : 'px-4 sm:px-5 py-4 space-y-4'} ${stickyFooter ? 'pb-28' : 'pb-6'}`}>
+              {children}
             </div>
-            {children}
+            {stickyFooter && (
+              <div
+                className="shrink-0 px-4 sm:px-5 pt-3 border-t"
+                style={{
+                  zIndex: 70,
+                  backgroundColor: s.cardBg,
+                  borderColor: s.cardBorder,
+                  paddingBottom: 'max(14px, env(safe-area-inset-bottom, 14px))',
+                }}
+              >
+                {stickyFooter}
+              </div>
+            )}
           </motion.div>
         </motion.div>
       )}
@@ -353,7 +688,9 @@ export const EmptyState: React.FC<{
         className="w-12 h-12 rounded-2xl flex items-center justify-center"
         style={{
           backgroundColor: `${c.primary}14`,
-          border: `1px solid ${s.cardBorder}`,
+          borderWidth: 1,
+          borderStyle: 'solid',
+          borderColor: s.cardBorder,
           color: c.primary,
         }}
       >
@@ -369,5 +706,217 @@ export const EmptyState: React.FC<{
       </div>
       {action && <div className="pt-1">{action}</div>}
     </Card>
+  );
+};
+
+/** 9. ErrorState: explains what went wrong, why, and how to recover with Retry + small code. */
+export const ErrorState: React.FC<{
+  title?: string;
+  message: string;
+  code?: string;
+  onRetry?: () => void;
+  retryLabel?: string;
+}> = ({
+  title = 'Could not load this right now',
+  message,
+  code,
+  onRetry,
+  retryLabel = 'Try Again',
+}) => {
+  const { theme: c } = useTheme();
+  return (
+    <Card className="py-8 px-5 flex flex-col items-center text-center gap-3">
+      <span className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center">
+        <AlertCircle className="w-6 h-6" strokeWidth={1.9} />
+      </span>
+      <div className="space-y-1 max-w-sm">
+        <p className="text-[16px] font-semibold" style={{ color: c.text }}>
+          {title}
+        </p>
+        <p className="text-[13px] leading-relaxed" style={{ color: c.grey }}>
+          {message}
+        </p>
+        {code && (
+          <p className="text-[11px] font-mono-num opacity-60 pt-0.5" style={{ color: c.grey }}>
+            Ref: {code}
+          </p>
+        )}
+      </div>
+      {onRetry && (
+        <PrimaryButton onClick={onRetry} height={44}>
+          <RefreshCw className="w-4 h-4" />
+          {retryLabel}
+        </PrimaryButton>
+      )}
+    </Card>
+  );
+};
+
+/** 10. SuccessSheet: celebratory check confirmation with reference ID and next action. */
+export const SuccessSheet: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  referenceId?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}> = ({
+  open,
+  onClose,
+  title,
+  description,
+  referenceId,
+  actionLabel = 'Done',
+  onAction,
+}) => {
+  const { theme: c } = useTheme();
+  const reduced = usePrefersReducedMotion();
+  return (
+    <BottomSheet open={open} onClose={onClose} title={title}>
+      <div className="py-4 flex flex-col items-center text-center gap-3">
+        <motion.div
+          initial={reduced ? { opacity: 0 } : { scale: 0.6, opacity: 0 }}
+          animate={reduced ? { opacity: 1 } : { scale: 1, opacity: 1 }}
+          transition={reduced ? { duration: MOTION.reduced } : MOTION.sheetSpring}
+          className="w-16 h-16 rounded-full flex items-center justify-center"
+          style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
+        >
+          <Check className="w-8 h-8" strokeWidth={2.8} />
+        </motion.div>
+        {description && (
+          <p className="text-[14px] max-w-xs leading-relaxed" style={{ color: c.grey }}>
+            {description}
+          </p>
+        )}
+        {referenceId && (
+          <span
+            className="px-3 py-1 rounded-full text-[12px] font-mono-num font-semibold"
+            style={{ backgroundColor: `${c.primary}12`, color: c.primary }}
+          >
+            Ref: {referenceId}
+          </span>
+        )}
+        <PrimaryButton
+          fullWidth
+          onClick={() => {
+            onAction?.();
+            onClose();
+          }}
+        >
+          {actionLabel}
+        </PrimaryButton>
+      </div>
+    </BottomSheet>
+  );
+};
+
+/** 11. OfflineBanner: compact top bar shown whenever the device loses network connectivity. */
+export const OfflineBanner: React.FC = () => {
+  const online = useOnlineStatus();
+  const reduced = usePrefersReducedMotion();
+  return (
+    <AnimatePresence>
+      {!online && (
+        <motion.div
+          initial={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
+          animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
+          transition={{ duration: MOTION.fast, ease: MOTION.easing }}
+          role="status"
+          className="bg-amber-600 text-white px-4 py-2 text-[12px] font-semibold flex items-center justify-center gap-2 sticky top-0 z-[75]"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>You&apos;re offline, showing saved items</span>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+/** Subtle cache-refresh indicator pill ("Updating"). */
+export const UpdatingPill: React.FC<{ visible: boolean }> = ({ visible }) => {
+  const { theme: c } = useTheme();
+  if (!visible) return null;
+  return (
+    <span
+      role="status"
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold"
+      style={{ backgroundColor: `${c.primary}14`, color: c.primary }}
+    >
+      <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: c.primary }} />
+      Updating
+    </span>
+  );
+};
+
+/** 12. SkeletonCard: exact-shape shimmer placeholders for lists & chat (no full-screen spinners). */
+export const SkeletonCard: React.FC<{
+  variant?: 'product' | 'job' | 'reel' | 'order' | 'mukando' | 'chat';
+  count?: number;
+}> = ({ variant = 'product', count = 1 }) => {
+  const { isDark } = useTheme();
+  const block = isDark ? 'bg-white/10' : 'bg-black/8';
+  const pulse = 'animate-pulse rounded-lg';
+
+  const items = Array.from({ length: count });
+
+  if (variant === 'product') {
+    return (
+      <>
+        {items.map((_, i) => (
+          <Card key={i} className="space-y-3">
+            <div className={`w-full h-36 rounded-2xl ${block} animate-pulse`} />
+            <div className={`h-4 w-3/4 ${block} ${pulse}`} />
+            <div className={`h-3 w-1/2 ${block} ${pulse}`} />
+            <div className="flex justify-between items-center pt-1">
+              <div className={`h-5 w-16 ${block} ${pulse}`} />
+              <div className={`h-9 w-24 rounded-xl ${block} animate-pulse`} />
+            </div>
+          </Card>
+        ))}
+      </>
+    );
+  }
+
+  if (variant === 'reel') {
+    return (
+      <>
+        {items.map((_, i) => (
+          <Card key={i} className="p-0 overflow-hidden">
+            <div className={`w-full h-72 ${block} animate-pulse`} />
+            <div className="p-4 space-y-2">
+              <div className={`h-4 w-2/3 ${block} ${pulse}`} />
+              <div className={`h-3 w-1/3 ${block} ${pulse}`} />
+            </div>
+          </Card>
+        ))}
+      </>
+    );
+  }
+
+  if (variant === 'chat') {
+    return (
+      <div className="space-y-3 py-2">
+        {items.map((_, i) => (
+          <div key={i} className={`h-14 rounded-2xl ${block} animate-pulse`} />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {items.map((_, i) => (
+        <Card key={i} className="space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className={`h-4 w-1/2 ${block} ${pulse}`} />
+            <div className={`h-6 w-16 rounded-full ${block} animate-pulse`} />
+          </div>
+          <div className={`h-3 w-4/5 ${block} ${pulse}`} />
+          <div className={`h-3 w-2/5 ${block} ${pulse}`} />
+        </Card>
+      ))}
+    </>
   );
 };

@@ -1,5 +1,7 @@
 import React from 'react';
 import { useTheme } from '../context/ThemeContext.tsx';
+import type { SubdivisionId } from '../lib/brand.ts';
+import { VusaniLogo } from './VusaniLogo.tsx';
 
 export const S = {
   pad: 20,
@@ -11,29 +13,34 @@ export function Screen({
   title,
   sub,
   action,
+  subdivision,
   children,
 }: {
   title: string;
   sub?: string;
   action?: React.ReactNode;
+  subdivision?: SubdivisionId;
   children: React.ReactNode;
 }) {
   const { theme: c } = useTheme();
   return (
     <div className="w-full max-w-4xl mx-auto px-1 sm:px-2 pt-1 sm:pt-3 pb-4 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h1
-            className="text-[28px] leading-[34px] sm:text-[32px] sm:leading-[38px] font-bold tracking-[-0.5px] whitespace-pre-line break-words"
-            style={{ color: c.text }}
-          >
-            {title}
-          </h1>
-          {!!sub && (
-            <p className="text-[14px] leading-[20px] mt-1" style={{ color: c.grey }}>
-              {sub}
-            </p>
-          )}
+        <div className="flex items-center gap-2.5 min-w-0">
+          {subdivision && <VusaniLogo size={32} subdivision={subdivision} />}
+          <div className="min-w-0">
+            <h1
+              className="text-[28px] leading-[34px] sm:text-[32px] sm:leading-[38px] font-bold tracking-[-0.5px] whitespace-pre-line break-words"
+              style={{ color: c.text }}
+            >
+              {title}
+            </h1>
+            {!!sub && (
+              <p className="text-[14px] leading-[20px] mt-1" style={{ color: c.grey }}>
+                {sub}
+              </p>
+            )}
+          </div>
         </div>
         {action && <div className="shrink-0 max-w-full">{action}</div>}
       </div>

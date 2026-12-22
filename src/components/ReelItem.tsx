@@ -1,6 +1,7 @@
-import React from 'react';
-import { CheckCircle2, Download, Lock, Play } from 'lucide-react';
+import React, { useState } from 'react';
+import { Ban, CheckCircle2, Download, Flag, Lock, Play } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
+import { apiFetch } from '../lib/api.ts';
 import { LikesComments, ReelComment } from './LikesComments.tsx';
 import reelBakingScones from '../assets/images/reel_baking_scones_1797790754664.jpg';
 import reelMarketBusiness from '../assets/images/reel_market_business_1797790752317.jpg';
@@ -68,9 +69,34 @@ export const ReelItem: React.FC<{
   onRequireLoginNotify,
 }) => {
   const { theme: c } = useTheme();
+  const [safetyMsg, setSafetyMsg] = useState<string | null>(null);
   const paid = reel.forSale && reel.priceUsd > 0 && !isOwned;
   const thumb = pickThumbnail(reel);
   const priceLabel = formatPrice(reel.priceUsd);
+
+  const handleReportReel = async () => {
+    try {
+      await apiFetch('/api/moderation/reports', {
+        method: 'POST',
+        body: JSON.stringify({ targetType: 'video', targetId: reel.id, reason: 'Inappropriate or misleading reel' }),
+      });
+      setSafetyMsg('Reported for review.');
+    } catch {
+      onRequireLoginNotify?.('Sign in to report this reel.');
+    }
+  };
+
+  const handleBlockCreator = async () => {
+    try {
+      await apiFetch('/api/safety/block', {
+        method: 'POST',
+        body: JSON.stringify({ blockedUserId: reel.sellerUserId }),
+      });
+      setSafetyMsg('Creator blocked.');
+    } catch {
+      onRequireLoginNotify?.('Sign in to block this creator.');
+    }
+  };
 
   return (
     <article className="pb-7 flex flex-col">
@@ -189,6 +215,26 @@ export const ReelItem: React.FC<{
           minimal
         />
       </div>
+
+      {!isMine && (
+        <div className="mt-2 flex items-center gap-4 text-[11px]" style={{ color: c.grey }}>
+          <button
+            type="button"
+            onClick={handleReportReel}
+            className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+          >
+            <Flag className="w-3 h-3" /> Report
+          </button>
+          <button
+            type="button"
+            onClick={handleBlockCreator}
+            className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+          >
+            <Ban className="w-3 h-3" /> Block creator
+          </button>
+          {safetyMsg && <span style={{ color: c.primary }}>{safetyMsg}</span>}
+        </div>
+      )}
     </article>
   );
 };

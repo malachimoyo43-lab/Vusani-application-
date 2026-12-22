@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { apiRouter } from './src/server/routes.ts';
+import { shopRouter } from './src/server/shopRoutes.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
 import {
   blockPrototypePollution,
@@ -36,7 +37,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Idempotency-Key');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     }
     if (req.method === 'OPTIONS') {
@@ -85,6 +86,7 @@ async function startServer() {
   app.use('/api/videos/upload', uploadLimiter);
   app.use('/api', generalApiLimiter);
 
+  app.use('/api', shopRouter);
   app.use('/api', apiRouter);
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
