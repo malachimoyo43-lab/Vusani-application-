@@ -4,6 +4,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { apiRouter } from './src/server/routes.ts';
 import { shopRouter } from './src/server/shopRoutes.ts';
+import { mukandoRouter } from './src/server/mukandoRoutes.ts';
+import { mukandoMoneyRouter } from './src/server/mukandoMoneyRoutes.ts';
+import { jobsRouter } from './src/server/jobsRoutes.ts';
+import { apiGate } from './src/server/apiGate.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
 import {
   blockPrototypePollution,
@@ -83,9 +87,14 @@ async function startServer() {
   app.use('/api/marketplace/orders', moneyLimiter);
   app.use('/api/payments', moneyLimiter);
   app.use('/api/paynow', moneyLimiter);
+  app.use('/api/contributions/pay', moneyLimiter);
   app.use('/api/videos/upload', uploadLimiter);
   app.use('/api', generalApiLimiter);
+  app.use('/api', apiGate);
 
+  app.use('/api/mukando', mukandoRouter);
+  app.use('/api', mukandoMoneyRouter);
+  app.use('/api', jobsRouter);
   app.use('/api', shopRouter);
   app.use('/api', apiRouter);
   app.use('/api', (_req, res) => {

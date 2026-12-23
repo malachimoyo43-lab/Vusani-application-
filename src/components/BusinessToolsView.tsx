@@ -240,11 +240,27 @@ const BusinessRegistrationTracker: React.FC = () => {
 export const BusinessToolsView: React.FC<{ initialTool?: BusinessSubTool }> = ({
   initialTool = 'planner',
 }) => {
-  const [activeTool, setActiveTool] = useState<BusinessSubTool>(initialTool);
+  const resolveTool = (): BusinessSubTool => {
+    if (typeof window === 'undefined') return initialTool;
+    const t = new URLSearchParams(window.location.search).get('tool');
+    const valid: BusinessSubTool[] = [
+      'planner',
+      'ideas',
+      'finance',
+      'registration',
+      'creative',
+      'reel-factory',
+      'documents',
+      'academy',
+    ];
+    if (t && valid.includes(t as BusinessSubTool)) return t as BusinessSubTool;
+    return initialTool;
+  };
+  const [activeTool, setActiveTool] = useState<BusinessSubTool>(() => resolveTool());
   const [planPrefill, setPlanPrefill] = useState<any>(undefined);
 
   useEffect(() => {
-    setActiveTool(initialTool);
+    setActiveTool(resolveTool());
   }, [initialTool]);
 
   return (

@@ -1,6 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode, Suspense, lazy, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { MotionConfig, motion } from 'motion/react';
 import {
   BookOpen,
   Briefcase,
@@ -28,14 +28,8 @@ import { DashboardHome } from './components/DashboardHome.tsx';
 import type { BusinessSubTool } from './components/BusinessToolsView.tsx';
 import type { MarketplaceSubTab } from './components/MarketplaceHubView.tsx';
 import { OnboardingModal } from './components/OnboardingModal.tsx';
-import { PreLoginSetup } from './components/PreLoginSetup.tsx';
-import {
-  AppFeatureId,
-  DEFAULT_BOTTOM_TAB_FEATURES,
-  getPickedFeatures,
-  hasCompletedInitialSetup,
-  subscribeSettings,
-} from './lib/settings.ts';
+import { useAppMode } from './lib/appMode.ts';
+import { FEATURE_FLAGS } from './lib/featureFlags.ts';
 
 // Lazy-load secondary modules so cold start to Home stays fast on 2-3GB RAM phones
 const AIAssistantView = lazy(() =>
@@ -160,63 +154,29 @@ function pathnameToTab(pathname: string): MainTab {
   return 'home';
 }
 
-const NAV_ITEMS: Array<{
+const BUYER_SIDEBAR_ITEMS: Array<{
   id: MainTab;
   path: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  featureId?: AppFeatureId;
 }> = [
-  { id: 'home', path: '/', label: 'Home', icon: Home },
-  { id: 'assistant', path: '/ai', label: 'AI Partner', icon: MessageSquare, featureId: 'ai-partner' },
-  { id: 'call', path: '/call', label: 'Call Vusani', icon: Phone, featureId: 'call-vusani' },
-  { id: 'marketplace', path: '/market', label: 'Marketplace', icon: ShoppingBag, featureId: 'marketplace' },
-  { id: 'reels', path: '/reels', label: 'Reels', icon: Video, featureId: 'reels' },
-  { id: 'tutorials', path: '/tutorials', label: 'Tutorials', icon: BookOpen, featureId: 'tutorials' },
-  { id: 'wallet', path: '/wallet', label: 'Wallet', icon: Wallet, featureId: 'wallet' },
-  { id: 'planner', path: '/planner', label: 'My Day', icon: Calendar, featureId: 'planner' },
-  { id: 'tools', path: '/studios', label: 'Studios', icon: Briefcase, featureId: 'studios' },
-  { id: 'jobs', path: '/jobs', label: 'Jobs Board', icon: BriefcaseBusiness, featureId: 'jobs' },
-  { id: 'ecosystem', path: '/ecosystem', label: 'Safe Mukando', icon: Users, featureId: 'mukando' },
-  { id: 'market', path: '/markets', label: 'Markets', icon: TrendingUp, featureId: 'markets' },
-  { id: 'profile', path: '/profile', label: 'Profile', icon: User },
-  { id: 'settings', path: '/settings', label: 'Settings', icon: Settings },
+  { id: 'home', path: '/', label: 'Marketplace', icon: ShoppingBag },
+  { id: 'reels', path: '/reels', label: 'Reels', icon: Video },
+  { id: 'ecosystem', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'me', path: '/me', label: 'Me', icon: User },
 ];
 
-const FeatureGate: React.FC<{
-  enabled: boolean;
+const SELLER_SIDEBAR_ITEMS: Array<{
+  id: MainTab;
+  path: string;
   label: string;
-  children: React.ReactNode;
-}> = ({ enabled, label, children }) => {
-  const navigate = useNavigate();
-  if (enabled) return <>{children}</>;
-  return (
-    <div className="max-w-md mx-auto my-12 rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 sm:p-8 text-center space-y-4">
-      <h2 className="font-display text-xl font-bold text-[#171C19] dark:text-[#F7F7F0]">
-        {label} is turned off
-      </h2>
-      <p className="text-xs text-[#171C19]/70 dark:text-[#F7F7F0]/70 leading-relaxed">
-        You did not select this feature during setup. You can turn it on anytime in Settings.
-      </p>
-      <div className="flex items-center justify-center gap-2 pt-1">
-        <button
-          type="button"
-          onClick={() => navigate('/settings')}
-          className="px-4 py-2.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold"
-        >
-          Open Settings
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="px-4 py-2.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold"
-        >
-          Back to Home
-        </button>
-      </div>
-    </div>
-  );
-};
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'home', path: '/', label: 'Home AI', icon: Home },
+  { id: 'marketplace', path: '/market', label: 'My Shop', icon: ShoppingBag },
+  { id: 'ecosystem', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'me', path: '/me', label: 'Me', icon: User },
+];
 
 const VusaniShell: React.FC = () => {
   const {
@@ -246,9 +206,8 @@ const VusaniShell: React.FC = () => {
   const [mktTab, setMktTab] = useState<MarketplaceSubTab>('listings');
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [quickPanelOpen, setQuickPanelOpen] = useState(false);
+  const [appMode] = useAppMode();
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
-  const [setupDone, setSetupDone] = useState(() => hasCompletedInitialSetup());
-  const [pickedFeatures, setPickedFeatures] = useState<AppFeatureId[]>(() => getPickedFeatures());
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
@@ -257,21 +216,8 @@ const VusaniShell: React.FC = () => {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
   }, []);
 
-  useEffect(() => {
-    return subscribeSettings(() => {
-      setSetupDone(hasCompletedInitialSetup());
-      setPickedFeatures(getPickedFeatures());
-    });
-  }, []);
-
-  const hasFeature = (id: AppFeatureId) =>
-    pickedFeatures.includes(id) ||
-    (pickedFeatures.length <= 1 && DEFAULT_BOTTOM_TAB_FEATURES.includes(id));
-  const visibleNavItems = NAV_ITEMS.filter((item) => {
-    if (!item.featureId) return true;
-    if (item.id === 'tools') return hasFeature('studios') || hasFeature('finance');
-    return hasFeature(item.featureId);
-  });
+  const visibleNavItems = appMode === 'selling' ? SELLER_SIDEBAR_ITEMS : BUYER_SIDEBAR_ITEMS;
+  const isSellerAccount = appMode === 'selling';
 
   const safeBusinesses = Array.isArray(businesses) ? businesses : [];
 
@@ -310,63 +256,52 @@ const VusaniShell: React.FC = () => {
 
   const aiCreditsRemaining = getAiCreditsState().balance;
 
-  const quickActions: IOSPanelAction[] = [];
-  if (hasFeature('call-vusani')) {
-    quickActions.push({
-      id: 'call-vusani',
-      label: 'Call Vusani',
-      icon: 'call',
-      value: 'Voice',
-      isActive: activeTab === 'call',
-    });
-  }
-  if (hasFeature('ai-partner')) {
-    quickActions.push({
+  const quickActions: IOSPanelAction[] = [
+    {
       id: 'ask-ai',
       label: 'Ask AI Partner',
       icon: 'ai',
       value: `${aiCreditsRemaining} cr`,
       isActive: activeTab === 'assistant',
-    });
-  }
-  if (hasFeature('finance')) {
-    quickActions.push({
-      id: 'new-invoice',
-      label: 'New PDF Invoice',
-      icon: 'invoice',
-      value: 'ZIMRA',
-      isActive: activeTab === 'tools' && subTool === 'finance',
-    });
-  }
-  if (hasFeature('finance') || hasFeature('studios')) {
-    quickActions.push({
-      id: 'price-calc',
-      label: 'USD / ZiG Pricing',
-      icon: 'calculator',
-      value: 'Margin',
-    });
-  }
-  const isSellerAccount =
-    profile?.role === 'seller' ||
-    profile?.role === 'business_owner' ||
-    profile?.role === 'service_provider';
-  if (hasFeature('marketplace')) {
-    quickActions.push({
+    },
+    {
       id: 'nav-marketplace',
-      label: isSellerAccount ? 'Seller Dashboard' : 'Vusani Marketplace',
+      label: isSellerAccount ? 'My Shop' : 'Marketplace',
       icon: 'shop',
       value: isSellerAccount ? 'Products' : 'Shop',
       isActive: activeTab === 'marketplace',
-    });
-  }
-  if (hasFeature('markets')) {
-    quickActions.push({
-      id: 'trade-gold',
-      label: 'Paper Trading',
+    },
+    {
+      id: 'nav-mukando',
+      label: 'Mukando & Wallet',
       icon: 'gold',
-      value: `$${Math.round(profile?.virtualBalance ?? 10000).toLocaleString()}`,
-      isActive: activeTab === 'market',
-    });
+      value: 'Save',
+      isActive: activeTab === 'ecosystem',
+    },
+  ];
+  if (isSellerAccount) {
+    quickActions.push(
+      {
+        id: 'call-vusani',
+        label: 'Call Vusani',
+        icon: 'call',
+        value: 'Voice',
+        isActive: activeTab === 'call',
+      },
+      {
+        id: 'new-invoice',
+        label: 'Invoice Maker',
+        icon: 'invoice',
+        value: 'PDF',
+        isActive: activeTab === 'tools' && subTool === 'finance',
+      },
+      {
+        id: 'price-calc',
+        label: 'Price Calculator',
+        icon: 'calculator',
+        value: 'Margin',
+      }
+    );
   }
 
   const handleQuickAction = (actionId: string) => {
@@ -448,20 +383,6 @@ const VusaniShell: React.FC = () => {
     );
   }
 
-  if (!setupDone) {
-    return (
-      <>
-        <PreLoginSetup
-          onComplete={() => {
-            setSetupDone(true);
-            setPickedFeatures(getPickedFeatures());
-          }}
-        />
-        {toast && <ToastBanner toast={toast} />}
-      </>
-    );
-  }
-
   if (!profile) {
     if (location.pathname.startsWith('/legal')) {
       return (
@@ -503,8 +424,8 @@ const VusaniShell: React.FC = () => {
         </div>
       )}
       <OfflineBanner />
-      {/* Top Bar — hidden during full-screen Voice call, Reels feed, or when any sheet/modal/checkout is open */}
-      {!isVoiceCall && activeTab !== 'reels' && !hasOpenOverlay && (
+      {/* Top Bar — hidden on Home (which has its own [Buying|Selling] top row), Reels, Voice, and overlays */}
+      {!isHome && !isVoiceCall && activeTab !== 'reels' && !hasOpenOverlay && (
       <TopBarOnScroll
         active={isHome}
         style={topBar.style}
@@ -614,10 +535,13 @@ const VusaniShell: React.FC = () => {
         <aside className="hidden md:flex flex-col w-48 lg:w-56 shrink-0 space-y-1 sticky top-[4.5rem] self-start max-h-[calc(100dvh-5.5rem)] overflow-y-auto no-scrollbar">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active =
+              item.path === '/'
+                ? activeTab === 'home'
+                : activeTab === item.id;
             return (
               <Link
-                key={item.id}
+                key={`${appMode}-${item.id}`}
                 to={item.path}
                 onClick={() => triggerHaptic('light')}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold transition-colors active:scale-[0.98] whitespace-nowrap ${
@@ -627,7 +551,7 @@ const VusaniShell: React.FC = () => {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.id === 'marketplace' && isSellerAccount ? 'Seller Dashboard' : item.label}</span>
+                <span>{item.label}</span>
               </Link>
             );
           })}
@@ -670,110 +594,22 @@ const VusaniShell: React.FC = () => {
                 />
               }
             />
-            <Route
-              path="/ai"
-              element={
-                <FeatureGate enabled={hasFeature('ai-partner')} label="AI Partner">
-                  <AIAssistantView />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/call"
-              element={
-                <FeatureGate enabled={hasFeature('call-vusani')} label="Call Vusani">
-                  <CallVusaniScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/planner"
-              element={
-                <FeatureGate enabled={hasFeature('planner')} label="My Day">
-                  <PlannerScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/studios"
-              element={
-                <FeatureGate enabled={hasFeature('studios') || hasFeature('finance')} label="Business Studios">
-                  <BusinessToolsView initialTool={hasFeature('studios') ? subTool : 'finance'} />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/reels"
-              element={
-                <FeatureGate enabled={hasFeature('reels')} label="Reels">
-                  <ReelsScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/tutorials"
-              element={
-                <FeatureGate enabled={hasFeature('tutorials')} label="Tutorials">
-                  <TutorialsScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/wallet"
-              element={
-                <FeatureGate enabled={hasFeature('wallet')} label="Wallet">
-                  <WalletScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/jobs"
-              element={
-                <FeatureGate enabled={hasFeature('jobs')} label="Jobs Board">
-                  <JobsScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/jobs/post"
-              element={
-                <FeatureGate enabled={hasFeature('jobs')} label="Jobs Board">
-                  <PostJobScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/jobs/applications"
-              element={
-                <FeatureGate enabled={hasFeature('jobs')} label="Jobs Board">
-                  <MyApplicationsScreen />
-                </FeatureGate>
-              }
-            />
-            <Route
-              path="/ecosystem"
-              element={
-                <FeatureGate enabled={hasFeature('mukando')} label="Safe Mukando">
-                  <EcosystemScreen />
-                </FeatureGate>
-              }
-            />
+            <Route path="/ai" element={<AIAssistantView />} />
+            <Route path="/call" element={<CallVusaniScreen />} />
+            <Route path="/planner" element={<PlannerScreen />} />
+            <Route path="/studios" element={<BusinessToolsView initialTool={subTool} />} />
+            <Route path="/reels" element={<ReelsScreen />} />
+            <Route path="/tutorials" element={<TutorialsScreen />} />
+            <Route path="/wallet" element={<WalletScreen />} />
+            <Route path="/jobs" element={<JobsScreen />} />
+            <Route path="/jobs/post" element={<PostJobScreen />} />
+            <Route path="/jobs/applications" element={<MyApplicationsScreen />} />
+            <Route path="/ecosystem" element={<EcosystemScreen />} />
             <Route
               path="/markets"
-              element={
-                <FeatureGate enabled={hasFeature('markets')} label="Markets">
-                  <MarketHubView />
-                </FeatureGate>
-              }
+              element={FEATURE_FLAGS.MARKETS_ENABLED ? <MarketHubView /> : <Navigate to="/" replace />}
             />
-            <Route
-              path="/market"
-              element={
-                <FeatureGate enabled={hasFeature('marketplace')} label="Marketplace">
-                  <MarketplaceHubView initialTab={mktTab} />
-                </FeatureGate>
-              }
-            />
+            <Route path="/market" element={<MarketplaceHubView initialTab={mktTab} />} />
             <Route
               path="/profile"
               element={
@@ -894,12 +730,14 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 
 export default function App() {
   return (
-    <AppErrorBoundary>
-      <ThemeProvider>
-        <AuthProvider>
-          <VusaniShell />
-        </AuthProvider>
-      </ThemeProvider>
-    </AppErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <AppErrorBoundary>
+        <ThemeProvider>
+          <AuthProvider>
+            <VusaniShell />
+          </AuthProvider>
+        </ThemeProvider>
+      </AppErrorBoundary>
+    </MotionConfig>
   );
 }

@@ -1,16 +1,32 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Check, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
-import { MOTION, useKeyboardState, usePrefersReducedMotion } from '../lib/motion.ts';
+import { MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
-import { DuetWaveHeader } from './DuetWaveHeader.tsx';
+import { setAppMode } from '../lib/appMode.ts';
+import { VusaniLogo } from './VusaniLogo.tsx';
 import { LegalTab, LegalView } from './LegalView.tsx';
 import { GhostButton, Input, PrimaryButton } from './DesignSystem.tsx';
 
-const LAST_AUTH_KEY = 'vusani_last_auth_method';
+const COLOUR_OPTIONS = [
+  { id: 'green', label: 'Green', hex: '#0A3D2C', preset: 'Forest Green', dark: false },
+  { id: 'purple', label: 'Purple', hex: '#6D28D9', preset: 'Royal Purple', dark: false },
+  { id: 'blue', label: 'Blue', hex: '#0369A1', preset: 'Ocean Blue', dark: false },
+  { id: 'amber', label: 'Amber', hex: '#B45309', preset: 'Sunset Amber', dark: false },
+  { id: 'black', label: 'Black', hex: '#111613', preset: 'Dark', dark: true },
+] as const;
+
+/** Normalize phone numbers like "0771234567" into a valid email identifier for auth API compatibility. */
+function normalizeIdentityToEmail(raw: string): string {
+  const cleaned = raw.trim();
+  if (cleaned.includes('@')) return cleaned;
+  const digits = cleaned.replace(/[^\d+]/g, '');
+  if (digits.length >= 7) return `${digits.replace(/\+/g, '')}@phone.vusani.app`;
+  return cleaned;
+}
 
 export const LandingPage: React.FC = () => {
   const {
@@ -19,453 +35,378 @@ export const LandingPage: React.FC = () => {
     continueAsGuest,
     requestPasswordReset,
   } = useAuth();
-  const { theme: c, isDark } = useTheme();
+  const { theme: c, isDark, setName, setDarkMode } = useTheme();
   const navigate = useNavigate();
-  const keyboard = useKeyboardState();
   const reduced = usePrefersReducedMotion();
 
-  const [view, setView] = useState<'welcome' | 'signin' | 'register' | 'reset'>('welcome');
-  const [email, setEmail] = useState('');
+  const [splashDone, setSplashDone] = useState(false);
+  const [view, setView] = useState<'welcome' | 'register' | 'login' | 'reset'>('welcome');
+
+  const [fullName, setFullName] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [accountRole, setAccountRole] = useState<'buyer' | 'seller'>('buyer');
-  const [referralCode, setReferralCode] = useState('');
+  const [selectedColour, setSelectedColour] = useState<string>('green');
+  const [skippedColour, setSkippedColour] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [ageConfirmed, setAgeConfirmed] = useState(false);
-  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
-  const [lastUsed, setLastUsed] = useState<string | null>(null);
 
+  // Screen 1: Vusani 3D logo splash for 1.5 seconds, then reveal Screen 2
   useEffect(() => {
-    try {
-      const ref = new URLSearchParams(window.location.search).get('ref');
-      if (ref) setReferralCode(ref.trim().toUpperCase());
-      const savedMethod = window.localStorage.getItem(LAST_AUTH_KEY);
-      if (savedMethod) setLastUsed(savedMethod);
-    } catch {
-      // ignore
-    }
-  }, []);
+    const timer = window.setTimeout(() => setSplashDone(true), reduced ? 450 : 1500);
+    return () => window.clearTimeout(timer);
+  }, [reduced]);
 
-  const isReturning = Boolean(lastUsed);
+  const applyColourChoice = (colourId: string) => {
+    const opt = COLOUR_OPTIONS.find((x) => x.id === colourId);
+    if (!opt) return;
+    setSelectedColour(colourId);
+    setSkippedColour(false);
+    if (opt.dark) {
+      setDarkMode(true);
+    } else {
+      setDarkMode(false);
+      setName(opt.preset);
+    }
+  };
 
   const handleGuestAccess = () => {
     triggerHaptic('light');
-    setAuthError(null);
-    try {
-      window.localStorage.setItem(LAST_AUTH_KEY, 'guest');
-    } catch {
-      // ignore
-    }
+    setAppMode('buying');
     continueAsGuest();
     navigate('/');
   };
 
-  const handleVusaniAuth = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthBusy(true);
     setAuthError(null);
+    const resolvedEmail = normalizeIdentityToEmail(identifier);
+
     try {
       if (view === 'reset') {
-        await requestPasswordReset(email);
-        setView('signin');
+        await requestPasswordReset(resolvedEmail);
+        setView('login');
       } else if (view === 'register') {
-        if (!acceptedTerms) {
-          setAuthError('Please agree to the Terms of Service and Privacy Policy.');
+        if (!fullName.trim()) {
+          setAuthError('Enter your name.');
           setAuthBusy(false);
           return;
         }
-        if (!ageConfirmed) {
-          setAuthError('Please confirm the age requirement to continue.');
+        if (!resolvedEmail || (!identifier.includes('@') && identifier.replace(/\D/g, '').length < 7)) {
+          setAuthError('Enter a valid phone number or email.');
+          setAuthBusy(false);
+          return;
+        }
+        if (password.length < 6) {
+          setAuthError('Password must be at least 6 characters.');
           setAuthBusy(false);
           return;
         }
         await registerVusani({
-          displayName: fullName,
-          email,
+          displayName: fullName.trim(),
+          email: resolvedEmail,
           password,
-          role: accountRole,
-          referralCode: referralCode.trim() || undefined,
-          acceptedTerms,
-          ageConfirmed,
-          marketingOptIn,
+          role: 'buyer',
+          acceptedTerms: true,
+          ageConfirmed: true,
         });
-        try {
-          window.localStorage.setItem(LAST_AUTH_KEY, 'email');
-        } catch {
-          // ignore
-        }
+        setAppMode('buying');
         navigate('/');
       } else {
-        await loginVusani(email, password, accountRole);
-        try {
-          window.localStorage.setItem(LAST_AUTH_KEY, 'email');
-        } catch {
-          // ignore
-        }
+        await loginVusani(resolvedEmail, password);
+        setAppMode('buying');
         navigate('/');
       }
     } catch (err: any) {
-      setAuthError(err?.message || 'Sign in failed. Please check your details.');
+      setAuthError(err?.message || 'Could not sign in. Please check your details.');
     } finally {
       setAuthBusy(false);
     }
   };
 
-  const sheetBg = isDark ? '#141916' : '#FFFFFF';
-  const sheetText = isDark ? '#F7F7F0' : '#171C19';
-  const mutedText = isDark ? 'rgba(247,247,240,0.68)' : '#64748B';
-  const borderCol = isDark ? c.line : '#E8EDE9';
+  const surfaceBg = isDark ? '#0D1310' : '#FFFFFF';
+  const textColor = isDark ? '#F7F7F0' : '#111815';
+  const mutedColor = isDark ? 'rgba(247,247,240,0.68)' : '#5B6760';
+  const lineColor = isDark ? 'rgba(255,255,255,0.12)' : '#E4EAE5';
 
-  const headerTitle =
-    view === 'signin'
-      ? 'Welcome Back'
-      : view === 'register'
-        ? 'Create Account'
-        : view === 'reset'
-          ? 'Reset Password'
-          : isReturning
-            ? 'Welcome Back'
-            : 'Welcome to Vusani';
+  // Screen 1: 3D Vusani Logo motion (1.5 sec)
+  if (!splashDone) {
+    return (
+      <div
+        className="min-h-dvh w-full flex flex-col items-center justify-center overflow-hidden select-none"
+        style={{
+          backgroundColor: '#0A3D2C',
+          perspective: '1000px',
+        }}
+      >
+        <motion.div
+          initial={reduced ? { opacity: 0.4, scale: 0.96 } : { opacity: 0, scale: 0.72, rotateY: -55, rotateX: 16 }}
+          animate={
+            reduced
+              ? { opacity: 1, scale: 1 }
+              : { opacity: 1, scale: [0.72, 1.06, 1], rotateY: [-55, 12, 0], rotateX: [16, -4, 0] }
+          }
+          transition={{ duration: reduced ? 0.3 : 1.05, ease: [0.16, 1, 0.3, 1] }}
+          className="flex flex-col items-center gap-5"
+          style={{ transformStyle: 'preserve-3d' }}
+        >
+          <div
+            className="rounded-[28px] p-1 shadow-[0_28px_70px_rgba(0,0,0,0.45)]"
+            style={{ transform: 'translateZ(24px)' }}
+          >
+            <VusaniLogo size={96} variant="forest" cornerRadius={24} />
+          </div>
+          <motion.p
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: reduced ? 0.05 : 0.42, duration: 0.45 }}
+            className="font-display text-[36px] font-bold tracking-tight text-white"
+          >
+            Vusani
+          </motion.p>
+        </motion.div>
+      </div>
+    );
+  }
 
-  const headerSubtitle =
-    view === 'signin'
-      ? 'Pick up right where you left off.'
-      : view === 'register'
-        ? 'Start buying, selling, or saving with your community.'
-        : view === 'reset'
-          ? 'Enter your email and we will help you get back in.'
-          : isReturning
-            ? 'Pick up right where you left off.'
-            : 'Your business friend for selling, saving and growing in Zimbabwe.';
-
+  // Screen 2: Welcome + Create Account + Login (no choose tools, no theme exam)
   return (
     <div
-      className="min-h-dvh flex flex-col overflow-x-clip"
-      style={{ backgroundColor: sheetBg, color: sheetText }}
+      className="min-h-dvh w-full flex flex-col justify-between px-5 py-8 sm:py-12"
+      style={{ backgroundColor: surfaceBg, color: textColor }}
     >
-      <DuetWaveHeader
-        totalSteps={view === 'welcome' ? 0 : 1}
-        activeStep={0}
-        compact={view !== 'welcome' || keyboard.open}
-        title={headerTitle}
-        subtitle={headerSubtitle}
-      />
-
-      {/* Overlapping Bottom White Sheet (radius top 32px, overlaps wave 24px, slides up 300ms ease-out) */}
-      <motion.div
-        key={view}
-        initial={reduced ? { opacity: 0 } : { opacity: 0, y: 28 }}
-        animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
-        transition={{
-          duration: reduced ? MOTION.reduced : MOTION.sheetEnter,
-          ease: MOTION.easing,
-        }}
-        className="relative z-20 flex-1 -mt-6 rounded-t-[32px] p-6 overflow-y-auto"
-        style={{ backgroundColor: sheetBg }}
-      >
-        <div className="max-w-md mx-auto">
+      <div className="max-w-md w-full mx-auto flex-1 flex flex-col justify-center">
+        <AnimatePresence mode="wait">
           {view === 'welcome' ? (
-            <div className="space-y-4">
-              {/* 1. Continue as Guest (Primary c.primary pill 56px + subtext) */}
-              <div className="space-y-1.5 text-center">
+            <motion.div
+              key="welcome"
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, y: -12 }}
+              transition={{ duration: 0.25, ease: MOTION.easing }}
+              className="space-y-8"
+            >
+              <div className="flex flex-col items-center text-center space-y-4">
+                <VusaniLogo size={68} />
+                <div className="space-y-2">
+                  <h1
+                    className="font-display text-[32px] leading-[36px] sm:text-[38px] sm:leading-[42px] font-bold tracking-tight"
+                    style={{ textWrap: 'balance', color: textColor }}
+                  >
+                    Sell. Buy. Save with Mukando.
+                  </h1>
+                  <p className="text-[15px]" style={{ color: mutedColor }}>
+                    One account for shopping, your shop, and group savings.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
                 <PrimaryButton
                   fullWidth
                   height={56}
                   onClick={handleGuestAccess}
-                  className="rounded-full"
+                  className="rounded-full text-[16px]"
                 >
                   Continue as Guest
                 </PrimaryButton>
-                <p className="text-[12px]" style={{ color: mutedText }}>
-                  Browse first, sign up when you buy or sell
-                </p>
-              </div>
-
-              {/* 2. Create Account (ghost pill 54px) */}
-              <GhostButton
-                fullWidth
-                onClick={() => {
-                  setAuthError(null);
-                  setView('register');
-                }}
-                style={{ height: 54, borderRadius: 9999 }}
-              >
-                Create Account
-              </GhostButton>
-
-              {/* 3. Divider "or" */}
-              <div className="flex items-center gap-3 text-[12px] py-1" style={{ color: mutedText }}>
-                <div className="h-px flex-1" style={{ backgroundColor: borderCol }} />
-                <span>or</span>
-                <div className="h-px flex-1" style={{ backgroundColor: borderCol }} />
-              </div>
-
-              {/* 4. Last-used badge for returning users only (never show email on welcome) */}
-              {isReturning && (
-                <div className="flex justify-center">
-                  <span
-                    className="px-3 py-1 rounded-full text-[11px] font-semibold border"
-                    style={{
-                      backgroundColor: `${c.primary}12`,
-                      borderColor: `${c.primary}33`,
-                      color: c.primary,
-                    }}
-                  >
-                    Last used: {lastUsed === 'guest' ? 'Guest' : 'Email account'}
-                  </span>
-                </div>
-              )}
-
-              {/* 5. "I already have an account" link */}
-              <div className="text-center pt-1">
+                <GhostButton
+                  fullWidth
+                  onClick={() => {
+                    setAuthError(null);
+                    setView('register');
+                  }}
+                  style={{ height: 54, borderRadius: 9999 }}
+                >
+                  Create Account
+                </GhostButton>
                 <button
                   type="button"
                   onClick={() => {
                     setAuthError(null);
-                    setView('signin');
+                    setView('login');
                   }}
-                  className="text-[14px] font-semibold cursor-pointer hover:underline min-h-[44px] px-4"
+                  className="w-full h-12 rounded-full text-[15px] font-semibold cursor-pointer hover:underline"
                   style={{ color: c.primary }}
                 >
-                  I already have an account
+                  Login
                 </button>
               </div>
-
-              {/* 6. Privacy Policy & Terms links opening in-app LegalView sheet */}
-              <p className="text-center text-[11px] pt-2 leading-relaxed" style={{ color: mutedText }}>
-                By continuing, you agree to our{' '}
-                <button
-                  type="button"
-                  onClick={() => setLegalModalTab('privacy')}
-                  className="underline font-medium cursor-pointer"
-                  style={{ color: sheetText }}
-                >
-                  Privacy Policy
-                </button>{' '}
-                and{' '}
-                <button
-                  type="button"
-                  onClick={() => setLegalModalTab('terms')}
-                  className="underline font-medium cursor-pointer"
-                  style={{ color: sheetText }}
-                >
-                  Terms
-                </button>
-                .
-              </p>
-            </div>
+            </motion.div>
           ) : (
-            <form onSubmit={handleVusaniAuth} className="space-y-3.5">
-              {/* Role selector on Sign In / Create Account */}
-              {view !== 'reset' && (
-                <div className="grid grid-cols-2 gap-2">
-                  {(['buyer', 'seller'] as const).map((r) => {
-                    const active = accountRole === r;
-                    return (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setAccountRole(r)}
-                        className="h-11 rounded-xl border text-[13px] font-semibold cursor-pointer transition-colors"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: `${c.primary}1F`,
-                                borderColor: `${c.primary}55`,
-                                color: c.primary,
-                              }
-                            : {
-                                borderColor: borderCol,
-                                color: mutedText,
-                                backgroundColor: sheetBg,
-                              }
-                        }
-                      >
-                        {r === 'buyer' ? 'Buyer' : 'Seller'}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {view === 'register' && (
+            <motion.form
+              key={view}
+              onSubmit={handleSubmit}
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, y: -12 }}
+              transition={{ duration: 0.22, ease: MOTION.easing }}
+              className="space-y-5"
+            >
+              <div className="flex items-center gap-3">
+                <VusaniLogo size={42} />
                 <div>
-                  <label className="text-[12px] font-medium block mb-1" style={{ color: mutedText }}>
-                    Full name
+                  <h1 className="font-display text-[26px] leading-tight font-bold">
+                    {view === 'register'
+                      ? 'Create Account'
+                      : view === 'reset'
+                        ? 'Reset Password'
+                        : 'Login'}
+                  </h1>
+                  <p className="text-[13px]" style={{ color: mutedColor }}>
+                    {view === 'register'
+                      ? 'Default mode is Buying. Switch anytime.'
+                      : view === 'reset'
+                        ? 'Enter your phone or email to reset.'
+                        : 'Welcome back to Vusani.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3.5">
+                {view === 'register' && (
+                  <div>
+                    <label className="text-[12px] font-semibold block mb-1" style={{ color: mutedColor }}>
+                      Name
+                    </label>
+                    <Input
+                      required
+                      value={fullName}
+                      onChange={(e) => {
+                        setFullName(e.target.value);
+                        if (authError) setAuthError(null);
+                      }}
+                      placeholder="Your name"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-[12px] font-semibold block mb-1" style={{ color: mutedColor }}>
+                    Phone / Email
                   </label>
                   <Input
                     required
-                    value={fullName}
+                    value={identifier}
                     onChange={(e) => {
-                      setFullName(e.target.value);
+                      setIdentifier(e.target.value);
                       if (authError) setAuthError(null);
                     }}
-                    placeholder="e.g. Tatenda Moyo"
+                    placeholder="077 123 4567 or you@email.com"
                   />
                 </div>
-              )}
 
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: mutedText }}>
-                  Email address
-                </label>
-                <Input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (authError) setAuthError(null);
-                  }}
-                  placeholder="you@example.com"
-                />
-              </div>
-
-              {view !== 'reset' && (
-                <div>
-                  <label className="text-[12px] font-medium block mb-1" style={{ color: mutedText }}>
-                    Password
-                  </label>
-                  <div className="relative">
-                    <Input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                        if (authError) setAuthError(null);
-                      }}
-                      placeholder="Min. 6 characters"
-                      className="pr-12"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('light');
-                        setShowPassword((s) => !s);
-                      }}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer"
-                      style={{ color: mutedText }}
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {view === 'register' && (
-                <div className="space-y-2 pt-1 text-[12px]">
-                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={acceptedTerms}
-                      onChange={(e) => {
-                        setAcceptedTerms(e.target.checked);
-                        if (authError) setAuthError(null);
-                      }}
-                      className="mt-0.5 w-4 h-4 shrink-0"
-                      style={{ accentColor: c.primary }}
-                    />
-                    <span style={{ color: mutedText }}>
-                      I agree to the{' '}
+                {view !== 'reset' && (
+                  <div>
+                    <label className="text-[12px] font-semibold block mb-1" style={{ color: mutedColor }}>
+                      Password
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (authError) setAuthError(null);
+                        }}
+                        placeholder="Min. 6 characters"
+                        className="pr-12"
+                      />
                       <button
                         type="button"
-                        onClick={() => setLegalModalTab('terms')}
-                        className="underline font-semibold cursor-pointer"
-                        style={{ color: c.primary }}
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer"
+                        style={{ color: mutedColor }}
                       >
-                        Terms of Service
-                      </button>{' '}
-                      and{' '}
-                      <button
-                        type="button"
-                        onClick={() => setLegalModalTab('privacy')}
-                        className="underline font-semibold cursor-pointer"
-                        style={{ color: c.primary }}
-                      >
-                        Privacy Policy
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
-                    </span>
-                  </label>
+                    </div>
+                  </div>
+                )}
 
-                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={ageConfirmed}
-                      onChange={(e) => {
-                        setAgeConfirmed(e.target.checked);
-                        if (authError) setAuthError(null);
-                      }}
-                      className="mt-0.5 w-4 h-4 shrink-0"
-                      style={{ accentColor: c.primary }}
-                    />
-                    <span style={{ color: mutedText }}>
-                      I confirm I am 18+ (or have parent/guardian consent)
-                    </span>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={marketingOptIn}
-                      onChange={(e) => setMarketingOptIn(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 shrink-0"
-                      style={{ accentColor: c.primary }}
-                    />
-                    <span style={{ color: mutedText }}>
-                      Optional: send me Vusani tips and updates
-                    </span>
-                  </label>
-                </div>
-              )}
+                {view === 'register' && (
+                  <div className="pt-1 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-semibold" style={{ color: mutedColor }}>
+                        Pick colour (optional)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSkippedColour(true);
+                          setSelectedColour('green');
+                          setDarkMode(false);
+                          setName('Forest Green');
+                        }}
+                        className="text-[12px] font-semibold cursor-pointer hover:underline"
+                        style={{ color: c.primary }}
+                      >
+                        {skippedColour ? 'Skipped' : 'Skip'}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {COLOUR_OPTIONS.map((opt) => {
+                        const active = !skippedColour && selectedColour === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-label={`Pick ${opt.label} theme`}
+                            aria-pressed={active}
+                            onClick={() => applyColourChoice(opt.id)}
+                            className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                            style={{
+                              backgroundColor: opt.hex,
+                              borderWidth: active ? 3 : 1,
+                              borderStyle: 'solid',
+                              borderColor: active ? c.primary : lineColor,
+                              boxShadow: active ? '0 0 0 2px #FFFFFF inset' : undefined,
+                            }}
+                          >
+                            {active && <Check className="w-4 h-4 text-white" strokeWidth={3} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <PrimaryButton
                 type="submit"
                 fullWidth
                 height={56}
                 loading={authBusy}
-                loadingLabel={
-                  view === 'register'
-                    ? 'Creating account...'
-                    : view === 'reset'
-                      ? 'Sending link...'
-                      : 'Logging in...'
-                }
+                loadingLabel={view === 'register' ? 'Creating...' : view === 'reset' ? 'Sending...' : 'Logging in...'}
                 errorText={authError}
-                className="rounded-full"
+                className="rounded-full text-[16px]"
               >
-                {view === 'register'
-                  ? 'Create Account'
-                  : view === 'reset'
-                    ? 'Send Reset Link'
-                    : 'Log in'}
+                {view === 'register' ? 'Create' : view === 'reset' ? 'Send Reset Link' : 'Login'}
               </PrimaryButton>
 
-              <div className="flex items-center justify-between pt-1 text-[13px]">
+              <div className="flex items-center justify-between text-[13px] pt-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setView('welcome');
                     setAuthError(null);
+                    setView('welcome');
                   }}
                   className="cursor-pointer hover:underline min-h-[44px]"
-                  style={{ color: mutedText }}
+                  style={{ color: mutedColor }}
                 >
                   Back
                 </button>
-
-                {view === 'signin' ? (
+                {view === 'login' ? (
                   <button
                     type="button"
                     onClick={() => {
-                      setView('reset');
                       setAuthError(null);
+                      setView('reset');
                     }}
                     className="cursor-pointer hover:underline min-h-[44px] font-medium"
                     style={{ color: c.primary }}
@@ -476,22 +417,44 @@ export const LandingPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setView('signin');
                       setAuthError(null);
+                      setView('login');
                     }}
                     className="cursor-pointer hover:underline min-h-[44px] font-medium"
                     style={{ color: c.primary }}
                   >
-                    Log in
+                    Login instead
                   </button>
                 )}
               </div>
-            </form>
+            </motion.form>
           )}
-        </div>
-      </motion.div>
+        </AnimatePresence>
+      </div>
 
-      {/* In-app Legal Sheet */}
+      {/* Quiet Legal footer */}
+      <p className="text-center text-[11px] pt-6" style={{ color: mutedColor }}>
+        By continuing, you agree to our{' '}
+        <button
+          type="button"
+          onClick={() => setLegalModalTab('privacy')}
+          className="underline font-medium cursor-pointer"
+          style={{ color: textColor }}
+        >
+          Privacy Policy
+        </button>{' '}
+        and{' '}
+        <button
+          type="button"
+          onClick={() => setLegalModalTab('terms')}
+          className="underline font-medium cursor-pointer"
+          style={{ color: textColor }}
+        >
+          Terms
+        </button>
+        .
+      </p>
+
       <AnimatePresence>
         {legalModalTab && (
           <motion.div
@@ -509,7 +472,7 @@ export const LandingPage: React.FC = () => {
               transition={reduced ? { duration: MOTION.reduced } : MOTION.sheetSpring}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-3xl max-h-[86dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-4 sm:p-6 border"
-              style={{ backgroundColor: sheetBg, borderColor: borderCol }}
+              style={{ backgroundColor: surfaceBg, borderColor: lineColor }}
             >
               <LegalView initialTab={legalModalTab} onClose={() => setLegalModalTab(null)} compact />
             </motion.div>

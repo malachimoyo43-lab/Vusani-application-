@@ -375,6 +375,17 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
               See all ({myProducts.length})
             </button>
           )}
+          <button
+            type="button"
+            onClick={() =>
+              shareToWhatsApp(
+                `Check out ${profile?.displayName || 'my'} Vusani Shop (${myProducts.length} items): ${window.location.origin}/market`
+              )
+            }
+            className="px-3.5 h-9 rounded-full bg-white/20 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" /> Share Shop
+          </button>
         </div>
       </div>
 

@@ -38,27 +38,9 @@ export interface EmergencyFundState {
   deposits: Array<{ id: string; amountUsd: number; note: string; date: string }>;
 }
 
-const SEED_GROUPS: MukandoGroup[] = [
-  {
-    id: 'muk-1',
-    name: 'Mbare Market Sisters Mukando',
-    members: ['You', 'Rudo M.', 'Tsitsi K.', 'Nyasha B.', 'Tariro P.'],
-    contributionUsd: 20,
-    cycle: 'weekly',
-    currentRound: 1,
-    payoutIndex: 0,
-    poolHeldUsd: 80,
-    paidThisRound: ['Rudo M.', 'Tsitsi K.', 'Nyasha B.', 'Tariro P.'],
-    payoutHistory: [],
-    createdAt: new Date().toISOString(),
-  },
-];
-
 export function getMukandoGroups(): MukandoGroup[] {
   const saved = readJson<MukandoGroup[] | null>(MUKANDO_GROUPS_KEY, null);
-  if (Array.isArray(saved) && saved.length > 0) return saved;
-  writeJson(MUKANDO_GROUPS_KEY, SEED_GROUPS);
-  return SEED_GROUPS;
+  return Array.isArray(saved) ? saved : [];
 }
 
 export function getMukandoPayments(): MukandoPaymentRecord[] {

@@ -73,24 +73,6 @@ export const GuestGateSheet: React.FC<GuestGateSheetProps> = ({
       subtitle={`Sign in to ${actionLabel}. You will return right where you left off.`}
     >
       <form onSubmit={handleSubmit} className="space-y-3">
-        <div className="grid grid-cols-2 gap-2">
-          {(['buyer', 'seller'] as const).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRole(r)}
-              className="h-10 rounded-xl border text-[13px] font-semibold cursor-pointer"
-              style={
-                role === r
-                  ? { backgroundColor: `${c.primary}1F`, borderColor: `${c.primary}55`, color: c.primary }
-                  : { borderColor: '#DDE5DF', color: c.grey }
-              }
-            >
-              {r === 'buyer' ? 'Buyer' : 'Seller'}
-            </button>
-          ))}
-        </div>
-
         {mode === 'register' && (
           <div>
             <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>

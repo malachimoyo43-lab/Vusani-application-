@@ -1,0 +1,928 @@
+import crypto from 'crypto';
+import express, { Router, type Request, type Response } from 'express';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  mukandoContributions,
+  mukandoGroupMembers,
+  mukandoGroups,
+  mukandoPayouts,
+  walletLedger,
+} from '../db/schema.ts';
+import {
+  requireAdmin,
+  requireAuth,
+  requireVerifiedAccount,
+  type AuthRequest,
+} from '../middleware/auth.ts';
+import { env } from './env.ts';
+import {
+  normalizeZimPhone,
+  parsePaynowFormResponse,
+  parseSafePaynowPollUrl,
+  roundMoneyUsd,
+  signPaynowFields,
+  verifyPaynowSignature,
+} from './paynow.ts';
+
+export const MUKANDO_PAYOUT_FEE_USD = 0.02;
+
+const ALLOWED_PAY_METHODS = new Set(['ecocash', 'onemoney', 'innbucks', 'paynow']);
+
+function toCents(amount: number): number {
+  return Math.round(amount * 100);
+}
+
+/**
+ * Verifies the user belongs to the numeric Mukando group (as owner or member).
+ */
+async function loadGroupForMember(groupIdNum: number, userId: number) {
+  const [group] = await db
+    .select()
+    .from(mukandoGroups)
+    .where(eq(mukandoGroups.id, groupIdNum))
+    .limit(1);
+
+  if (!group) return null;
+
+  const members = await db
+    .select()
+    .from(mukandoGroupMembers)
+    .where(eq(mukandoGroupMembers.groupId, group.id))
+    .orderBy(mukandoGroupMembers.id);
+
+  const isMember =
+    group.ownerUserId === userId ||
+    members.some((m) => m.memberUserId === userId);
+
+  if (!isMember) return { group, members, isMember: false as const };
+  return { group, members, isMember: true as const };
+}
+
+/**
+ * Computes round completeness strictly from PAID contributions & group members.
+ */
+async function computeRoundStatus(groupIdStr: string, cycleNumber: number, tx: typeof db = db) {
+  const groupIdNum = Number(groupIdStr);
+  const [group] = Number.isInteger(groupIdNum) && groupIdNum > 0
+    ? await tx.select().from(mukandoGroups).where(eq(mukandoGroups.id, groupIdNum)).limit(1)
+    : [];
+
+  const members = group
+    ? await tx
+        .select()
+        .from(mukandoGroupMembers)
+        .where(eq(mukandoGroupMembers.groupId, group.id))
+        .orderBy(mukandoGroupMembers.id)
+    : [];
+
+  const paidRows = await tx
+    .select({
+      memberUserId: mukandoContributions.memberUserId,
+      amountUsd: mukandoContributions.amountUsd,
+    })
+    .from(mukandoContributions)
+    .where(
+      and(
+        eq(mukandoContributions.groupId, groupIdStr),
+        eq(mukandoContributions.cycleNumber, cycleNumber),
+        eq(mukandoContributions.status, 'PAID')
+      )
+    );
+
+  const expectedMembers = members.length;
+  const paidCount = paidRows.length;
+  const poolTotalUsd = roundMoneyUsd(
+    paidRows.reduce((sum, r) => sum + Number(r.amountUsd || 0), 0)
+  );
+  const roundComplete = Boolean(
+    group && expectedMembers >= 2 && paidCount >= expectedMembers && poolTotalUsd > MUKANDO_PAYOUT_FEE_USD
+  );
+
+  let nextRecipientUserId: number | null = null;
+  if (group && members.length > 0) {
+    const pick = members[(cycleNumber - 1) % members.length];
+    nextRecipientUserId = pick?.memberUserId || group.ownerUserId;
+  }
+
+  return {
+    group,
+    members,
+    expectedMembers,
+    paidCount,
+    poolTotalUsd,
+    roundComplete,
+    nextRecipientUserId,
+  };
+}
+
+/**
+ * Atomically settles a PAID Paynow Mukando contribution into wallet_ledger (idempotent).
+ * Automatically queues 1 payout row once every member in the group round has paid.
+ */
+export async function settleMukandoContribution(params: {
+  reference: string;
+  paidAmountUsd?: number;
+  providerStatus: string;
+  rawPayload?: Record<string, unknown>;
+}): Promise<{
+  outcome: 'not_found' | 'duplicate' | 'amount_mismatch' | 'failed' | 'paid' | 'ignored';
+  payoutQueued?: boolean;
+}> {
+  const reference = params.reference.trim();
+  const normalizedStatus = params.providerStatus.trim().toLowerCase();
+
+  const [existing] = await db
+    .select()
+    .from(mukandoContributions)
+    .where(eq(mukandoContributions.reference, reference))
+    .limit(1);
+
+  if (!existing) {
+    return { outcome: 'not_found' };
+  }
+
+  if (existing.status === 'PAID') {
+    return { outcome: 'duplicate' };
+  }
+
+  if (normalizedStatus === 'cancelled' || normalizedStatus === 'failed') {
+    await db
+      .update(mukandoContributions)
+      .set({ status: 'FAILED' })
+      .where(
+        and(
+          eq(mukandoContributions.id, existing.id),
+          eq(mukandoContributions.status, 'PENDING')
+        )
+      );
+    return { outcome: 'failed' };
+  }
+
+  if (normalizedStatus !== 'paid' && normalizedStatus !== 'awaiting delivery') {
+    return { outcome: 'ignored' };
+  }
+
+  if (
+    typeof params.paidAmountUsd !== 'number' ||
+    !Number.isFinite(params.paidAmountUsd) ||
+    toCents(params.paidAmountUsd) !== toCents(existing.amountUsd)
+  ) {
+    return { outcome: 'amount_mismatch' };
+  }
+
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(mukandoContributions)
+      .set({
+        status: 'PAID',
+        paidAt: new Date(),
+      })
+      .where(
+        and(
+          eq(mukandoContributions.id, existing.id),
+          eq(mukandoContributions.status, 'PENDING')
+        )
+      )
+      .returning();
+
+    if (!updated) {
+      return { outcome: 'duplicate' as const };
+    }
+
+    await tx
+      .insert(walletLedger)
+      .values({
+        userId: updated.memberUserId,
+        groupId: updated.groupId,
+        cycleNumber: updated.cycleNumber,
+        type: 'CONTRIBUTION',
+        direction: 'CREDIT',
+        amountUsd: roundMoneyUsd(updated.amountUsd),
+        reference: updated.reference || reference,
+        metadataJson: {
+          source: 'paynow_webhook',
+          method: updated.method,
+          providerStatus: normalizedStatus,
+        },
+      })
+      .onConflictDoNothing();
+
+    // Check whether all group members have paid this cycle; if so, queue one payout atomically.
+    const round = await computeRoundStatus(
+      updated.groupId,
+      updated.cycleNumber,
+      tx as unknown as typeof db
+    );
+
+    let payoutQueued = false;
+    if (round.roundComplete && round.nextRecipientUserId) {
+      const feeUsd = MUKANDO_PAYOUT_FEE_USD;
+      const netAmountUsd = roundMoneyUsd(round.poolTotalUsd - feeUsd);
+      if (netAmountUsd > 0) {
+        const payoutRef = `VUSPAY-${updated.groupId}-${updated.cycleNumber}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const [queued] = await tx
+          .insert(mukandoPayouts)
+          .values({
+            groupId: updated.groupId,
+            cycleNumber: updated.cycleNumber,
+            recipientUserId: round.nextRecipientUserId,
+            amountUsd: netAmountUsd,
+            grossAmountUsd: round.poolTotalUsd,
+            feeUsd,
+            reference: payoutRef,
+            status: 'QUEUED',
+          })
+          .onConflictDoNothing()
+          .returning();
+        payoutQueued = Boolean(queued);
+      }
+    }
+
+    return { outcome: 'paid' as const, payoutQueued };
+  });
+}
+
+const router = Router();
+
+/**
+ * POST /api/contributions/pay
+ * Creates a PENDING Mukando contribution owned strictly by the authenticated member
+ * and triggers a Paynow EcoCash/OneMoney/card prompt when merchant keys are configured.
+ * Frontend can NEVER mark a contribution PAID.
+ */
+router.post(
+  '/contributions/pay',
+  requireAuth,
+  requireVerifiedAccount,
+  async (req: AuthRequest, res: Response) => {
+    const user = req.dbUser!;
+    const groupIdNum = Number(req.body?.groupId);
+    const cycleNumber = Math.floor(Number(req.body?.cycleNumber || 1));
+    const payMethod = ALLOWED_PAY_METHODS.has(String(req.body?.method || 'ecocash').toLowerCase())
+      ? String(req.body?.method || 'ecocash').toLowerCase()
+      : 'ecocash';
+    const cleanPhone = normalizeZimPhone(req.body?.phone);
+
+    if (!Number.isInteger(groupIdNum) || groupIdNum <= 0 || !Number.isInteger(cycleNumber) || cycleNumber <= 0) {
+      return res.status(400).json({ error: 'Valid groupId and cycleNumber are required.' });
+    }
+    if (payMethod !== 'paynow' && cleanPhone.length < 9) {
+      return res.status(400).json({
+        error: 'Enter a valid Zimbabwe mobile number (e.g. 0771234567) for EcoCash/OneMoney prompt.',
+      });
+    }
+
+    try {
+      const access = await loadGroupForMember(groupIdNum, user.id);
+      if (!access) {
+        return res.status(404).json({ error: 'Mukando group not found.' });
+      }
+      if (!access.isMember) {
+        return res.status(403).json({
+          error: 'Only group members can contribute to this Mukando group.',
+        });
+      }
+
+      const groupIdStr = String(access.group.id);
+      // Authoritative contribution amount comes from the DB group, never from client input.
+      const amountUsd = roundMoneyUsd(access.group.contributionUsd);
+
+      const [existing] = await db
+        .select()
+        .from(mukandoContributions)
+        .where(
+          and(
+            eq(mukandoContributions.groupId, groupIdStr),
+            eq(mukandoContributions.cycleNumber, cycleNumber),
+            eq(mukandoContributions.memberUserId, user.id)
+          )
+        )
+        .limit(1);
+
+      if (existing && existing.status === 'PAID') {
+        return res.status(409).json({
+          error: 'You have already paid for this Mukando round.',
+          reference: existing.reference,
+          status: 'PAID',
+        });
+      }
+
+      const reference = `VUSANI-${Date.now()}-${user.id}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+      let pollUrl = '';
+      let browserUrl: string | null = null;
+      let instructions = 'Waiting for Paynow merchant keys on the server. Contribution saved as PENDING; no money moved.';
+      let gatewayConfigured = false;
+
+      if (env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY) {
+        gatewayConfigured = true;
+        const baseAppUrl = env.APP_URL || `${req.protocol}://${req.get('host')}`;
+        const returnUrl = env.PAYNOW_RETURN_URL || `${baseAppUrl}/#/ecosystem`;
+        const resultUrl = `${baseAppUrl}/api/paynow/webhook`;
+
+        const isMobileExpress = payMethod !== 'paynow';
+        const endpoint = isMobileExpress
+          ? 'https://www.paynow.co.zw/interface/remotetransaction'
+          : 'https://www.paynow.co.zw/interface/initiatetransaction';
+
+        const payloadFields: Record<string, string> = {
+          id: env.PAYNOW_INTEGRATION_ID,
+          reference,
+          amount: amountUsd.toFixed(2),
+          additionalinfo: `Vusani Mukando: ${access.group.name.slice(0, 60)} Round ${cycleNumber}`,
+          returnurl: returnUrl,
+          resulturl: resultUrl,
+          authemail: user.email.includes('@') ? user.email : 'member@vusani.local',
+          status: 'Message',
+          ...(isMobileExpress ? { phone: cleanPhone, method: payMethod } : {}),
+        };
+
+        const hash = signPaynowFields(payloadFields, env.PAYNOW_INTEGRATION_KEY);
+        const bodyParams = new URLSearchParams({ ...payloadFields, hash });
+
+        const pnRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: bodyParams.toString(),
+        });
+        const rawText = await pnRes.text();
+        const parsed = parsePaynowFormResponse(rawText);
+
+        if ((parsed.status || '').toLowerCase() !== 'ok') {
+          return res.status(400).json({
+            error: parsed.error || 'Paynow rejected the EcoCash prompt. No money moved.',
+          });
+        }
+
+        pollUrl = parsed.pollurl || '';
+        browserUrl = parsed.browserurl || null;
+        instructions =
+          parsed.instructions ||
+          `Approve the $${amountUsd.toFixed(2)} EcoCash prompt on ${cleanPhone}. Payment updates automatically once Paynow confirms.`;
+      }
+
+      if (existing) {
+        await db
+          .update(mukandoContributions)
+          .set({
+            reference,
+            amountUsd,
+            status: 'PENDING',
+            method: payMethod,
+            phone: cleanPhone,
+            pollUrl,
+          })
+          .where(eq(mukandoContributions.id, existing.id));
+      } else {
+        await db.insert(mukandoContributions).values({
+          groupId: groupIdStr,
+          cycleNumber,
+          memberUserId: user.id,
+          amountUsd,
+          reference,
+          status: 'PENDING',
+          method: payMethod,
+          phone: cleanPhone,
+          pollUrl,
+        });
+      }
+
+      return res.status(gatewayConfigured ? 201 : 202).json({
+        reference,
+        status: 'PENDING',
+        amount: amountUsd,
+        cycleNumber,
+        gatewayConfigured,
+        pollUrl: pollUrl || null,
+        browserUrl,
+        instructions,
+      });
+    } catch (err) {
+      console.error('Mukando contribution pay error:', err);
+      return res.status(500).json({ error: 'Could not start contribution payment.' });
+    }
+  }
+);
+
+/**
+ * POST /api/contributions/poll
+ * Server checks Paynow's verified pollUrl (SSRF-guarded) for the signed-in member's own contribution.
+ * Frontend can never mark a contribution PAID.
+ */
+router.post(
+  '/contributions/poll',
+  requireAuth,
+  requireVerifiedAccount,
+  async (req: AuthRequest, res: Response) => {
+    const user = req.dbUser!;
+    const reference = String(req.body?.reference || '').trim();
+    if (!reference) {
+      return res.status(400).json({ paid: false, error: 'Payment reference is required.' });
+    }
+
+    try {
+      const [contrib] = await db
+        .select()
+        .from(mukandoContributions)
+        .where(
+          and(
+            eq(mukandoContributions.reference, reference),
+            eq(mukandoContributions.memberUserId, user.id)
+          )
+        )
+        .limit(1);
+
+      if (!contrib) {
+        return res.status(404).json({ paid: false, error: 'Contribution record not found.' });
+      }
+      if (contrib.status === 'PAID') {
+        return res.json({ paid: true, status: 'PAID', reference: contrib.reference });
+      }
+      if (!contrib.pollUrl) {
+        return res.json({
+          paid: false,
+          status: contrib.status,
+          reference: contrib.reference,
+          message: 'Waiting for Paynow merchant keys on the server. No EcoCash confirmation received yet.',
+        });
+      }
+
+      const parsedPoll = parseSafePaynowPollUrl(contrib.pollUrl);
+      if (!parsedPoll) {
+        return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
+      }
+
+      const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
+      const rawPoll = await pollRes.text();
+      const fields = parsePaynowFormResponse(rawPoll);
+      const pnStatus = (fields.status || '').toLowerCase();
+      const paidAmountUsd = fields.amount !== undefined ? Number(fields.amount) : undefined;
+
+      const settled = await settleMukandoContribution({
+        reference,
+        paidAmountUsd,
+        providerStatus: pnStatus,
+        rawPayload: fields,
+      });
+
+      if (settled.outcome === 'paid' || settled.outcome === 'duplicate') {
+        return res.json({
+          paid: true,
+          status: 'PAID',
+          payoutQueued: Boolean(settled.payoutQueued),
+          reference,
+        });
+      }
+      if (settled.outcome === 'amount_mismatch') {
+        return res.status(400).json({ paid: false, status: 'PENDING', error: 'Reported payment amount did not match.' });
+      }
+      if (settled.outcome === 'failed') {
+        return res.json({ paid: false, status: 'FAILED', error: 'Payment was cancelled or failed. No money moved.' });
+      }
+
+      return res.json({ paid: false, status: 'PENDING', reference });
+    } catch (err) {
+      console.error('Mukando poll error:', err);
+      return res.status(500).json({ paid: false, error: 'Could not check payment status right now.' });
+    }
+  }
+);
+
+/**
+ * POST /api/paynow/webhook
+ * Called ONLY by Paynow. Verifies constant-time SHA-512 hash, exact amount, and idempotency.
+ */
+router.post(
+  '/paynow/webhook',
+  express.urlencoded({ extended: false }),
+  async (req: Request, res: Response) => {
+    try {
+      const key = env.PAYNOW_INTEGRATION_KEY;
+      if (!key) {
+        return res.status(400).send('Paynow not configured');
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      if (!verifyPaynowSignature(body, key)) {
+        return res.status(401).end();
+      }
+
+      const reference = String(body.reference || '').trim();
+      const providerStatus = String(body.status || '').trim();
+      const amountRaw = body.amount;
+      const paidAmountUsd = amountRaw !== undefined ? Number(amountRaw) : undefined;
+
+      if (!reference) {
+        return res.status(400).send('Missing reference');
+      }
+
+      const result = await settleMukandoContribution({
+        reference,
+        paidAmountUsd,
+        providerStatus,
+        rawPayload: body,
+      });
+
+      if (result.outcome === 'not_found') {
+        return res.status(404).end();
+      }
+      if (result.outcome === 'amount_mismatch') {
+        return res.status(400).end();
+      }
+      return res.status(200).send('OK');
+    } catch (err) {
+      console.error('Paynow webhook error:', err);
+      return res.status(500).end();
+    }
+  }
+);
+
+/**
+ * GET /api/mukando/groups/:groupId/pool
+ * Returns live pool total computed strictly from wallet_ledger (never mutable balance columns).
+ */
+router.get(
+  '/mukando/groups/:groupId/pool',
+  requireAuth,
+  requireVerifiedAccount,
+  async (req: AuthRequest, res: Response) => {
+    const groupIdNum = Number(req.params.groupId);
+    const cycleNumber = Math.max(1, Math.floor(Number(req.query.cycle || 1)));
+    if (!Number.isInteger(groupIdNum) || groupIdNum <= 0) {
+      return res.status(400).json({ error: 'Invalid groupId.' });
+    }
+
+    try {
+      const access = await loadGroupForMember(groupIdNum, req.dbUser!.id);
+      if (!access) return res.status(404).json({ error: 'Mukando group not found.' });
+      if (!access.isMember) return res.status(403).json({ error: 'Not a member of this group.' });
+
+      const groupIdStr = String(access.group.id);
+      const ledgerAgg = await db.execute(sql`
+        SELECT
+          COALESCE(SUM(CASE WHEN type = 'CONTRIBUTION' AND direction = 'CREDIT' THEN amount_usd ELSE 0 END), 0) AS total_in,
+          COALESCE(SUM(CASE WHEN type IN ('PAYOUT', 'FEE') AND direction = 'DEBIT' THEN amount_usd ELSE 0 END), 0) AS total_out
+        FROM wallet_ledger
+        WHERE group_id = ${groupIdStr} AND cycle_number = ${cycleNumber}
+      `);
+      const totals = (ledgerAgg.rows?.[0] || {}) as Record<string, unknown>;
+      const totalInUsd = roundMoneyUsd(Number(totals.total_in || 0));
+      const totalOutUsd = roundMoneyUsd(Number(totals.total_out || 0));
+      const availablePoolUsd = roundMoneyUsd(Math.max(0, totalInUsd - totalOutUsd));
+
+      const round = await computeRoundStatus(groupIdStr, cycleNumber);
+      const contributions = await db
+        .select({
+          id: mukandoContributions.id,
+          memberUserId: mukandoContributions.memberUserId,
+          amountUsd: mukandoContributions.amountUsd,
+          reference: mukandoContributions.reference,
+          status: mukandoContributions.status,
+          paidAt: mukandoContributions.paidAt,
+        })
+        .from(mukandoContributions)
+        .where(
+          and(
+            eq(mukandoContributions.groupId, groupIdStr),
+            eq(mukandoContributions.cycleNumber, cycleNumber)
+          )
+        );
+
+      const payouts = await db
+        .select({
+          id: mukandoPayouts.id,
+          recipientUserId: mukandoPayouts.recipientUserId,
+          grossAmountUsd: mukandoPayouts.grossAmountUsd,
+          feeUsd: mukandoPayouts.feeUsd,
+          amountUsd: mukandoPayouts.amountUsd,
+          status: mukandoPayouts.status,
+          reference: mukandoPayouts.reference,
+          providerReference: mukandoPayouts.providerReference,
+          createdAt: mukandoPayouts.createdAt,
+        })
+        .from(mukandoPayouts)
+        .where(
+          and(
+            eq(mukandoPayouts.groupId, groupIdStr),
+            eq(mukandoPayouts.cycleNumber, cycleNumber)
+          )
+        );
+
+      return res.json({
+        groupId: groupIdStr,
+        cycleNumber,
+        expectedMembers: round.expectedMembers,
+        paidMembers: round.paidCount,
+        roundComplete: round.roundComplete,
+        totalInUsd,
+        totalOutUsd,
+        availablePoolUsd,
+        feeUsd: MUKANDO_PAYOUT_FEE_USD,
+        nextRecipientUserId: round.nextRecipientUserId,
+        contributions,
+        payouts,
+      });
+    } catch (err) {
+      console.error('Load Mukando pool error:', err);
+      return res.status(500).json({ error: 'Unable to load Mukando pool.' });
+    }
+  }
+);
+
+/**
+ * POST /api/mukando/payouts/queue (Admin only)
+ * Explicitly queues a payout ONLY if the backend verifies the round is 100% paid.
+ */
+router.post(
+  '/mukando/payouts/queue',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const groupIdStr = String(req.body?.groupId || '').trim();
+    const cycleNumber = Math.floor(Number(req.body?.cycleNumber || 1));
+    const receiverPhone = normalizeZimPhone(req.body?.receiverPhone);
+
+    if (!groupIdStr || !Number.isInteger(cycleNumber) || cycleNumber <= 0) {
+      return res.status(400).json({ error: 'Valid groupId and cycleNumber required.' });
+    }
+
+    try {
+      const round = await computeRoundStatus(groupIdStr, cycleNumber);
+      if (!round.group) {
+        return res.status(404).json({ error: 'Mukando group not found.' });
+      }
+      if (!round.roundComplete || !round.nextRecipientUserId) {
+        return res.status(409).json({
+          error: `Group round incomplete (${round.paidCount}/${round.expectedMembers} paid). Cannot queue payout yet.`,
+        });
+      }
+
+      const feeUsd = MUKANDO_PAYOUT_FEE_USD;
+      const netAmountUsd = roundMoneyUsd(round.poolTotalUsd - feeUsd);
+      const payoutRef = `VUSPAY-${groupIdStr}-${cycleNumber}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+      const [queued] = await db
+        .insert(mukandoPayouts)
+        .values({
+          groupId: groupIdStr,
+          cycleNumber,
+          recipientUserId: round.nextRecipientUserId,
+          grossAmountUsd: round.poolTotalUsd,
+          feeUsd,
+          amountUsd: netAmountUsd,
+          reference: payoutRef,
+          receiverPhone,
+          status: 'QUEUED',
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (!queued) {
+        return res.status(409).json({
+          error: 'Payout already queued or sent for this Mukando round.',
+        });
+      }
+
+      return res.status(201).json({ payout: queued });
+    } catch (err) {
+      console.error('Queue Mukando payout error:', err);
+      return res.status(500).json({ error: 'Could not queue payout.' });
+    }
+  }
+);
+
+/**
+ * POST /api/mukando/payouts/:id/dispatch (Admin only)
+ * State machine: QUEUED -> SENDING -> SENT / FAILED.
+ * NEVER marks SENT unless the payout provider returns a verified providerReference.
+ */
+router.post(
+  '/mukando/payouts/:id/dispatch',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const payoutId = Number(req.params.id);
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Valid payout ID required.' });
+    }
+
+    try {
+      // Atomic transition QUEUED/FAILED -> SENDING
+      const [sending] = await db
+        .update(mukandoPayouts)
+        .set({
+          status: 'SENDING',
+          attempts: sql`${mukandoPayouts.attempts} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(mukandoPayouts.id, payoutId),
+            or(eq(mukandoPayouts.status, 'QUEUED'), eq(mukandoPayouts.status, 'FAILED'))
+          )
+        )
+        .returning();
+
+      if (!sending) {
+        return res.status(409).json({ error: 'Payout not found or already sending/sent.' });
+      }
+
+      // Re-verify group round completeness before sending real money
+      const round = await computeRoundStatus(sending.groupId, sending.cycleNumber);
+      if (!round.roundComplete) {
+        await db
+          .update(mukandoPayouts)
+          .set({
+            status: 'FAILED',
+            lastError: 'Group round completeness check failed before dispatch.',
+            updatedAt: new Date(),
+          })
+          .where(eq(mukandoPayouts.id, sending.id));
+        return res.status(409).json({ error: 'Group round is not complete; payout stopped.' });
+      }
+
+      const receiverPhone = normalizeZimPhone(req.body?.receiverPhone || sending.receiverPhone);
+      if (!env.PAYOUT_API_URL || !env.PAYOUT_API_KEY) {
+        await db
+          .update(mukandoPayouts)
+          .set({
+            status: 'FAILED',
+            receiverPhone,
+            lastError: 'Payout provider API credentials (PAYOUT_API_URL / PAYOUT_API_KEY) are not configured on the server.',
+            updatedAt: new Date(),
+          })
+          .where(eq(mukandoPayouts.id, sending.id));
+
+        return res.status(503).json({
+          status: 'FAILED',
+          error: 'Payout provider API is not configured yet. Payout remains unsent; no money moved.',
+        });
+      }
+
+      if (receiverPhone.length < 9) {
+        await db
+          .update(mukandoPayouts)
+          .set({
+            status: 'FAILED',
+            lastError: 'Receiver EcoCash mobile number is required.',
+            updatedAt: new Date(),
+          })
+          .where(eq(mukandoPayouts.id, sending.id));
+        return res.status(400).json({ error: 'Valid receiver EcoCash phone number is required.' });
+      }
+
+      const providerRes = await fetch(env.PAYOUT_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${env.PAYOUT_API_KEY}`,
+          'Idempotency-Key': sending.reference || `payout-${sending.id}`,
+        },
+        body: JSON.stringify({
+          reference: sending.reference,
+          amountUsd: roundMoneyUsd(sending.amountUsd),
+          receiverPhone,
+          channel: 'ecocash',
+          memo: `Vusani Mukando Group ${sending.groupId} Round ${sending.cycleNumber}`,
+        }),
+      });
+
+      const providerBody = (await providerRes.json().catch(() => ({}))) as Record<string, unknown>;
+      const providerRef = String(providerBody.providerReference || providerBody.reference || providerBody.id || '').trim();
+
+      if (!providerRes.ok || !providerRef) {
+        const errMsg = String(providerBody.error || `Provider HTTP ${providerRes.status}`).slice(0, 240);
+        await db
+          .update(mukandoPayouts)
+          .set({
+            status: 'FAILED',
+            receiverPhone,
+            lastError: errMsg,
+            updatedAt: new Date(),
+          })
+          .where(eq(mukandoPayouts.id, sending.id));
+
+        return res.status(502).json({
+          status: 'FAILED',
+          error: 'Payout provider failed. Retry later; payout was NOT marked sent.',
+        });
+      }
+
+      // Only mark SENT and append immutable ledger rows once provider confirms with reference.
+      await db.transaction(async (tx) => {
+        await tx
+          .update(mukandoPayouts)
+          .set({
+            status: 'SENT',
+            receiverPhone,
+            providerReference: providerRef,
+            lastError: '',
+            updatedAt: new Date(),
+          })
+          .where(eq(mukandoPayouts.id, sending.id));
+
+        const payoutRef = sending.reference || `VUSPAY-${sending.id}`;
+        await tx
+          .insert(walletLedger)
+          .values([
+            {
+              userId: sending.recipientUserId,
+              groupId: sending.groupId,
+              cycleNumber: sending.cycleNumber,
+              type: 'PAYOUT',
+              direction: 'DEBIT',
+              amountUsd: roundMoneyUsd(sending.amountUsd),
+              reference: payoutRef,
+              metadataJson: { providerReference: providerRef, receiverPhone },
+            },
+            {
+              userId: sending.recipientUserId,
+              groupId: sending.groupId,
+              cycleNumber: sending.cycleNumber,
+              type: 'FEE',
+              direction: 'DEBIT',
+              amountUsd: roundMoneyUsd(sending.feeUsd),
+              reference: payoutRef,
+              metadataJson: { feeType: 'mukando_payout_fee', providerReference: providerRef },
+            },
+          ])
+          .onConflictDoNothing();
+      });
+
+      return res.json({
+        status: 'SENT',
+        providerReference: providerRef,
+        amountUsd: sending.amountUsd,
+        feeUsd: sending.feeUsd,
+      });
+    } catch (err) {
+      console.error('Dispatch Mukando payout error:', err);
+      await db
+        .update(mukandoPayouts)
+        .set({
+          status: 'FAILED',
+          lastError: 'Unexpected server error during dispatch.',
+          updatedAt: new Date(),
+        })
+        .where(and(eq(mukandoPayouts.id, payoutId), eq(mukandoPayouts.status, 'SENDING')))
+        .catch(() => {});
+      return res.status(500).json({ error: 'Payout dispatch failed; not marked sent.' });
+    }
+  }
+);
+
+/**
+ * GET /api/wallet/ledger
+ * Strictly read-only ledger view. Admins can view all entries (never edit/delete).
+ * Members view only their own ledger entries. Balance is computed from ledger truth.
+ */
+router.get('/wallet/ledger', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const isAdmin = user.role === 'admin';
+    const requestedGroupId = typeof req.query.groupId === 'string' ? req.query.groupId.trim() : '';
+    const requestedUserId = isAdmin && req.query.userId ? Number(req.query.userId) : user.id;
+
+    const conditions = [];
+    if (!isAdmin || (req.query.userId && Number.isInteger(requestedUserId) && requestedUserId > 0)) {
+      conditions.push(eq(walletLedger.userId, requestedUserId));
+    }
+    if (requestedGroupId) {
+      conditions.push(eq(walletLedger.groupId, requestedGroupId));
+    }
+
+    const rows =
+      conditions.length > 0
+        ? await db
+            .select()
+            .from(walletLedger)
+            .where(and(...conditions))
+            .orderBy(desc(walletLedger.createdAt))
+            .limit(200)
+        : await db
+            .select()
+            .from(walletLedger)
+            .orderBy(desc(walletLedger.createdAt))
+            .limit(200);
+
+    const balanceUsd = roundMoneyUsd(
+      rows.reduce(
+        (sum, r) => sum + (r.direction === 'CREDIT' ? Number(r.amountUsd) : -Number(r.amountUsd)),
+        0
+      )
+    );
+
+    return res.json({
+      readOnly: true,
+      balanceUsd,
+      entries: rows,
+    });
+  } catch (err) {
+    console.error('Load wallet ledger error:', err);
+    return res.status(500).json({ error: 'Unable to load wallet ledger.' });
+  }
+});
+
+export { router as mukandoMoneyRouter };
+export default router;

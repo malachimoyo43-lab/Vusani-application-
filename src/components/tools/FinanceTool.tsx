@@ -71,7 +71,14 @@ export const FinanceTool: React.FC = () => {
   const [budgets, setBudgets] = useState<BudgetRecord[]>(initialFin.budgets);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialFin.invoices);
   const [offlineQueueCount, setOfflineQueueCount] = useState(() => getSyncQueue().length);
-  const [subTab, setSubTab] = useState<'ledger' | 'budgets' | 'invoices' | 'calculator'>('ledger');
+  const [subTab, setSubTab] = useState<'ledger' | 'budgets' | 'invoices' | 'calculator'>(() => {
+    if (typeof window === 'undefined') return 'ledger';
+    const sub = new URLSearchParams(window.location.search).get('sub');
+    if (sub === 'invoices' || sub === 'calculator' || sub === 'budgets' || sub === 'ledger') {
+      return sub;
+    }
+    return 'ledger';
+  });
 
   const [txForm, setTxForm] = useState({
     type: 'sale' as 'income' | 'expense' | 'sale',

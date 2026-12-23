@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Bookmark,
@@ -30,6 +31,8 @@ import { ensureSession } from '../lib/supabase.ts';
 import { registerOpenOverlay, useKeyboardState } from '../lib/motion.ts';
 import {
   getDataSaver,
+  getWifiOnlyUploads,
+  isCellularConnection,
   readSwrCache,
   setDataSaver as persistDataSaver,
   useDebouncedValue,
@@ -90,6 +93,9 @@ interface VideoSaleRecord {
 const DRAFT_KEY = 'vusani_reel_upload_draft_v2';
 const SAVED_REELS_KEY = 'vusani_saved_reels_v1';
 const FOLLOWED_CREATORS_KEY = 'vusani_followed_creators_v1';
+const CREATOR_AGREEMENT_KEY = 'vusani_creator_agreement_v1';
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
+const MAX_VIDEO_DURATION_SEC = 185;
 const EXCLUSIVE_PREVIEW_SECONDS = 5;
 const CATEGORIES = [
   'Business',
@@ -126,6 +132,9 @@ export const ReelsScreen: React.FC = () => {
   const { profile, notify } = useAuth();
   const { theme: c, isDark, logoTokens } = useTheme();
   const keyboard = useKeyboardState();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const savedOnly = searchParams.get('saved') === '1';
 
   const [subTab, setSubTab] = useState<'feed' | 'upload' | 'balance'>('feed');
   const [feedTab, setFeedTab] = useState<'discover' | 'exclusive'>('discover');
@@ -209,6 +218,13 @@ export const ReelsScreen: React.FC = () => {
   const [originalityChecked, setOriginalityChecked] = useState(false);
   const [noChildHarmChecked, setNoChildHarmChecked] = useState(false);
 
+  const [creatorAgreedBefore, setCreatorAgreedBefore] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(CREATOR_AGREEMENT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [uploadPhase, setUploadPhase] = useState<'idle' | 'compressing' | 'uploading' | 'processing' | 'done' | 'failed'>('idle');
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
@@ -216,11 +232,12 @@ export const ReelsScreen: React.FC = () => {
   const [uploadMbps, setUploadMbps] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadErrorCode, setUploadErrorCode] = useState<string | null>(null);
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const resumeSessionRef = useRef<{ fileKey: string; uploadId: string } | null>(null);
 
   const [publishedReel, setPublishedReel] = useState<{
     video: VideoItem;
-    moderationStatus: 'review_pending' | 'approved';
+    moderationStatus: 'review_pending' | 'approved' | 'processing' | 'live';
     moderationReasons: string[];
   } | null>(null);
 
@@ -389,14 +406,15 @@ export const ReelsScreen: React.FC = () => {
   // Filter reels for Discover (free + exclusive mixed) or Exclusive only + debounced search
   const filteredVideos = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
+    const source = savedOnly ? videos.filter((v) => savedIds.includes(v.id)) : videos;
     const base =
       feedTab === 'exclusive'
-        ? videos.filter((v) => v.forSale && v.priceUsd > 0)
+        ? source.filter((v) => v.forSale && v.priceUsd > 0)
         : (() => {
             // Mix free reels with locked Exclusive previews so Discover showcases both
-            const free = videos.filter((v) => !v.forSale || v.priceUsd <= 0);
-            const paid = videos.filter((v) => v.forSale && v.priceUsd > 0);
-            if (free.length === 0 || paid.length === 0) return videos;
+            const free = source.filter((v) => !v.forSale || v.priceUsd <= 0);
+            const paid = source.filter((v) => v.forSale && v.priceUsd > 0);
+            if (free.length === 0 || paid.length === 0) return source;
             const mixed: VideoItem[] = [];
             let pi = 0;
             free.forEach((item, idx) => {
@@ -414,7 +432,7 @@ export const ReelsScreen: React.FC = () => {
         .toLowerCase()
         .includes(q)
     );
-  }, [videos, feedTab, debouncedSearch]);
+  }, [videos, feedTab, debouncedSearch, savedOnly, savedIds]);
 
   // Reset scroll & select first reel when switching Discover/Exclusive
   useEffect(() => {
@@ -515,47 +533,59 @@ export const ReelsScreen: React.FC = () => {
     }
   };
 
-  // Strict pre-network validation (clears automatically as user edits)
+  // Streamlined validation: Free caption optional; Exclusive needs 10+ chars & $1-$50
+  const captionText = (upTitle.trim() || upDescription.trim()).trim();
   const titleError =
-    upTitle.trim().length > 0 && upTitle.trim().length < 10
-      ? `Title must be at least 10 characters (${upTitle.trim().length}/10).`
+    videoType === 'paid' && captionText.length > 0 && captionText.length < 10
+      ? `Add at least 10 characters so buyers know what they get (${captionText.length}/10).`
       : '';
-  const descError =
-    upDescription.trim().length > 0 && upDescription.trim().length < 20
-      ? `Description must be at least 20 characters (${upDescription.trim().length}/20).`
-      : '';
+  const durationTooLong = videoDuration > MAX_VIDEO_DURATION_SEC;
 
-  // Inline disabled reason list for sticky Upload button
+  // Inline disabled reason list for sticky Post button
   const uploadReasons: string[] = [];
-  if (!selectedFile) uploadReasons.push('Pick a video file');
-  else if (selectedFile.size > 40 * 1024 * 1024) uploadReasons.push('Video exceeds 40 MB limit');
-  if (upTitle.trim().length < 10) uploadReasons.push('Title (10+ chars)');
-  if (upDescription.trim().length < 20) uploadReasons.push('Description (20+ chars)');
+  if (!selectedFile) uploadReasons.push('Pick a video');
+  else if (durationTooLong) uploadReasons.push('Video too long, max 3 min');
+  else if (selectedFile.size > MAX_VIDEO_BYTES) uploadReasons.push('Please pick a video up to 500MB');
+  if (videoType === 'paid' && captionText.length < 10) uploadReasons.push('Caption (10+ chars for Exclusive)');
   if (videoType === 'paid' && priceError) uploadReasons.push(priceError);
-  if (videoType === 'paid' && !agreedToSell) uploadReasons.push('Exclusive selling agreement');
-  if (!noChildHarmChecked) uploadReasons.push('Child safety checkbox');
-  if (!originalityChecked) uploadReasons.push('Originality checkbox');
+  if (!creatorAgreedBefore && (!noChildHarmChecked || !originalityChecked)) {
+    uploadReasons.push('One-time creator safety agreement');
+  }
 
   const canUpload = uploadReasons.length === 0 && !uploading;
 
   const cancelUpload = () => {
-    xhrRef.current?.abort();
-    xhrRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
     setUploading(false);
     setUploadPhase('failed');
-    setUploadErrorCode('UPLOAD-ABORT');
-    setUploadError('Upload cancelled. Tap Retry to resume the same file.');
+    setUploadErrorCode('CANCELLED');
+    setUploadError('Upload paused. Tap Retry to resume from where it stopped.');
   };
 
   const handleUploadSubmit = async () => {
     if (!canUpload || !selectedFile) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setUploadPhase('failed');
-      setUploadErrorCode('NET-OFFLINE');
-      setUploadError('No internet connection. Your draft and file are kept — tap Retry when back online.');
+      setUploadErrorCode('OFFLINE');
+      setUploadError('You are offline. Your video and draft are kept — tap Retry when back online.');
+      return;
+    }
+    if (getWifiOnlyUploads() && isCellularConnection()) {
+      setUploadPhase('failed');
+      setUploadErrorCode('WIFI_ONLY');
+      setUploadError('Wi-Fi only uploads is turned on in Settings. Connect to Wi-Fi or turn it off to post now.');
+      return;
+    }
+    if (videoDuration > MAX_VIDEO_DURATION_SEC) {
+      setUploadPhase('failed');
+      setUploadErrorCode('TOO_LONG');
+      setUploadError('Video too long, max 3 min');
       return;
     }
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     setUploading(true);
     setUploadPhase('compressing');
     setUploadPct(15);
@@ -565,104 +595,163 @@ export const ReelsScreen: React.FC = () => {
     setUploadErrorCode(null);
 
     try {
-      // Brief client-side prep step (validating metadata & cover frame before network)
-      await new Promise((r) => window.setTimeout(r, 180));
-      setUploadPct(35);
       await ensureSession();
+      setUploadPct(35);
+
+      const fileKey = `${selectedFile.name}:${selectedFile.size}:${selectedFile.lastModified}`;
+      const existingSessionId =
+        resumeSessionRef.current?.fileKey === fileKey ? resumeSessionRef.current.uploadId : undefined;
+
+      const initRes = await fetch(`${API_BASE}/api/videos/upload/init`, {
+        method: 'POST',
+        credentials: 'include',
+        signal: controller.signal,
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          fileSize: selectedFile.size,
+          mimeType: selectedFile.type || 'video/mp4',
+          durationSec: Math.round(videoDuration || 0),
+          uploadId: existingSessionId,
+        }),
+      });
+      const initJson = await initRes.json().catch(() => ({}));
+      if (!initRes.ok) {
+        if (initRes.status === 401) {
+          throw Object.assign(new Error('Please sign in to post a reel.'), { code: 'AUTH_REQUIRED' });
+        }
+        throw Object.assign(new Error(initJson.error || 'Could not start upload. Please retry.'), {
+          code: initJson.code || `HTTP_${initRes.status}`,
+        });
+      }
+
+      const uploadId = String(initJson.uploadId);
+      resumeSessionRef.current = { fileKey, uploadId };
+      let chunkSize = Math.max(512 * 1024, Number(initJson.chunkSizeBytes || 4 * 1024 * 1024));
+      const alreadyUploaded = new Set<number>(Array.isArray(initJson.uploadedChunks) ? initJson.uploadedChunks : []);
 
       setUploadPhase('uploading');
-      setUploadPct(0);
+      const totalChunks = Math.ceil(selectedFile.size / chunkSize);
       const startedAt = Date.now();
-      const uploadResult = await new Promise<{ videoUrl: string }>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhrRef.current = xhr;
-        xhr.open('POST', `${API_BASE}/api/videos/upload`);
-        xhr.withCredentials = true;
-        const headers = buildAuthHeaders({
-          'Content-Type': selectedFile.type || 'video/mp4',
-        });
-        Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, String(v)));
+      let bytesSent = 0;
 
-        xhr.upload.onprogress = (ev) => {
-          if (!ev.lengthComputable) return;
-          const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
-          const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
-          const loadedMb = ev.loaded / (1024 * 1024);
-          const mbps = loadedMb / elapsedSec;
-          setUploadPct(pct);
-          setUploadLoadedMb(Number(loadedMb.toFixed(1)));
-          setUploadMbps(Number(mbps.toFixed(1)));
-          if (pct >= 99) setUploadPhase('processing');
-        };
+      for (let idx = 0; idx < totalChunks; idx += 1) {
+        const start = idx * chunkSize;
+        const end = Math.min(selectedFile.size, start + chunkSize);
+        if (alreadyUploaded.has(idx)) {
+          bytesSent += end - start;
+          setUploadPct(Math.min(98, Math.round((bytesSent / selectedFile.size) * 100)));
+          setUploadLoadedMb(Number((bytesSent / (1024 * 1024)).toFixed(1)));
+          continue;
+        }
 
-        xhr.onload = () => {
-          xhrRef.current = null;
-          let json: any = {};
-          try {
-            json = JSON.parse(xhr.responseText || '{}');
-          } catch {
-            // ignore
+        const slice = selectedFile.slice(start, end);
+        let attempt = 0;
+        while (true) {
+          if (controller.signal.aborted) {
+            throw Object.assign(new Error('Upload paused.'), { code: 'CANCELLED' });
           }
-          if (xhr.status >= 200 && xhr.status < 300 && json.videoUrl) {
-            resolve({ videoUrl: json.videoUrl });
-          } else {
-            const err = new Error(json.error || `Upload failed (${xhr.status}).`);
-            (err as any).code = xhr.status >= 500 ? 'SERVER-5XX' : `HTTP-${xhr.status || 'ERR'}`;
-            reject(err);
+          const chunkRes = await fetch(`${API_BASE}/api/videos/upload/chunk/${uploadId}/${idx}`, {
+            method: 'PUT',
+            credentials: 'include',
+            signal: controller.signal,
+            headers: buildAuthHeaders({ 'Content-Type': 'application/octet-stream' }),
+            body: slice,
+          });
+          if (chunkRes.status === 413 && chunkSize > 512 * 1024) {
+            // Proxy body limit hit — automatically halve chunk size and retry from scratch cleanly
+            chunkSize = Math.max(512 * 1024, Math.floor(chunkSize / 2));
+            resumeSessionRef.current = null;
+            throw Object.assign(new Error('Adjusting chunk size for your connection. Tap Retry to finish.'), {
+              code: 'CHUNK_RESIZE',
+            });
           }
-        };
-        xhr.onerror = () => {
-          xhrRef.current = null;
-          const err = new Error('Network error during upload. Check your connection and retry.');
-          (err as any).code = 'NET-ERROR';
-          reject(err);
-        };
-        xhr.onabort = () => {
-          xhrRef.current = null;
-          const err = new Error('Upload cancelled.');
-          (err as any).code = 'UPLOAD-ABORT';
-          reject(err);
-        };
-        xhr.send(selectedFile);
-      });
+          if (chunkRes.ok) {
+            break;
+          }
+          if (chunkRes.status >= 500 && attempt < 2) {
+            attempt += 1;
+            await new Promise((r) => window.setTimeout(r, 800 * attempt));
+            continue;
+          }
+          const errJson = await chunkRes.json().catch(() => ({}));
+          if (chunkRes.status === 401) {
+            throw Object.assign(new Error('Session expired. Please sign in and retry.'), { code: 'AUTH_REQUIRED' });
+          }
+          throw Object.assign(
+            new Error(errJson.error || 'Could not send part of your video. Tap Retry to resume.'),
+            { code: `HTTP_${chunkRes.status}` }
+          );
+        }
+
+        bytesSent += end - start;
+        const elapsedSec = Math.max(0.25, (Date.now() - startedAt) / 1000);
+        setUploadPct(Math.min(98, Math.round((bytesSent / selectedFile.size) * 100)));
+        setUploadLoadedMb(Number((bytesSent / (1024 * 1024)).toFixed(1)));
+        setUploadMbps(Number((bytesSent / (1024 * 1024) / elapsedSec).toFixed(1)));
+      }
 
       setUploadPhase('processing');
       setUploadPct(100);
+      const completeRes = await fetch(`${API_BASE}/api/videos/upload/complete/${uploadId}`, {
+        method: 'POST',
+        credentials: 'include',
+        signal: controller.signal,
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          totalChunks,
+          fileSize: selectedFile.size,
+          mimeType: selectedFile.type || 'video/mp4',
+        }),
+      });
+      const completeJson = await completeRes.json().catch(() => ({}));
+      if (!completeRes.ok || !completeJson.videoUrl) {
+        throw Object.assign(
+          new Error(completeJson.error || 'Could not finish processing video. Tap Retry to resume.'),
+          { code: `HTTP_${completeRes.status}` }
+        );
+      }
+
       const isPaid = videoType === 'paid';
       const created = await apiCall<{
         video: VideoItem;
-        moderationStatus: 'review_pending' | 'approved';
+        moderationStatus: 'review_pending' | 'approved' | 'processing' | 'live';
         moderationReasons: string[];
       }>('/api/videos', {
-        title: upTitle.trim(),
+        title: captionText || 'Untitled Reel',
         category: upCategory,
-        description: upDescription.trim(),
-        videoUrl: uploadResult.videoUrl,
+        description: upDescription.trim() || captionText,
+        videoUrl: completeJson.videoUrl,
         forSale: isPaid,
         agreedToSell: isPaid,
         priceUsd: isPaid ? Number(numericPrice.toFixed(2)) : 0,
-        moderationFlags: {
-          childHarm: !noChildHarmChecked,
-          copyrightIssue: !originalityChecked,
-        },
+        processingStatus: completeJson.processingStatus || 'processing',
       });
 
-      window.localStorage.removeItem(DRAFT_KEY);
+      try {
+        window.localStorage.setItem(CREATOR_AGREEMENT_KEY, '1');
+        setCreatorAgreedBefore(true);
+        window.localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // ignore storage limits
+      }
+      resumeSessionRef.current = null;
       triggerHaptic('success');
       setUploadPhase('done');
       setPublishedReel({
         video: created.video,
-        moderationStatus: created.moderationStatus || (isPaid ? 'review_pending' : 'approved'),
+        moderationStatus: created.moderationStatus || (isPaid ? 'review_pending' : 'processing'),
         moderationReasons: Array.isArray(created.moderationReasons) ? created.moderationReasons : [],
       });
       await loadMarketplace(true);
     } catch (err: any) {
-      if (err?.message !== 'Upload cancelled.') {
-        setUploadPhase('failed');
-        setUploadErrorCode(err?.code || 'UPLOAD-ERR');
-        setUploadError(err?.message || 'Could not upload video.');
+      if (err?.name === 'AbortError' || err?.code === 'CANCELLED') {
+        return;
       }
+      setUploadPhase('failed');
+      setUploadErrorCode(err?.code || 'RETRY');
+      setUploadError(err?.message || 'Upload stopped unexpectedly. Tap Retry to resume.');
     } finally {
+      abortRef.current = null;
       setUploading(false);
     }
   };
@@ -896,11 +985,11 @@ export const ReelsScreen: React.FC = () => {
           }}
         >
           <div className="max-w-[480px] mx-auto px-4 pb-3 flex items-center justify-between gap-3">
-            {/* Left: Discover | Exclusive tabs */}
-            <div className="pointer-events-auto flex items-center gap-5" role="tablist" aria-label="Reels feed">
+            {/* Left: Discover | Exclusive | Learn (Tutorials door) */}
+            <div className="pointer-events-auto flex items-center gap-4" role="tablist" aria-label="Reels feed">
               {(
                 [
-                  { id: 'discover', label: 'Discover' },
+                  { id: 'discover', label: savedOnly ? 'Saved' : 'For You' },
                   { id: 'exclusive', label: 'Exclusive' },
                 ] as const
               ).map((tab) => {
@@ -938,6 +1027,21 @@ export const ReelsScreen: React.FC = () => {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  navigate('/tutorials');
+                }}
+                className="relative py-1 text-[16px] tracking-tight cursor-pointer transition-opacity"
+                style={{
+                  color: 'rgba(255,255,255,0.72)',
+                  fontWeight: 500,
+                  textShadow: '0 1px 6px rgba(0,0,0,0.55)',
+                }}
+              >
+                Learn
+              </button>
             </div>
 
             {/* Right: + icon and Search icon */}
@@ -1247,13 +1351,13 @@ export const ReelsScreen: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Moderation pending subtle chip for owner */}
-                  {reel.status === 'review_pending' && (
+                  {/* Processing or Moderation pending subtle chip for owner */}
+                  {(reel.status === 'review_pending' || reel.status === 'processing') && (
                     <div
                       className="pointer-events-none absolute right-4 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-400 text-[#1F1600]"
                       style={{ top: 'max(66px, calc(env(safe-area-inset-top, 14px) + 52px))' }}
                     >
-                      Review pending
+                      {reel.status === 'processing' ? 'Processing...' : 'Review pending'}
                     </div>
                   )}
 
@@ -1906,7 +2010,7 @@ export const ReelsScreen: React.FC = () => {
                     Tap to pick video (MP4, WebM, MOV)
                   </span>
                   <span className="text-[12px]" style={{ color: c.grey }}>
-                    Max 40 MB · vertical 9:16 works best
+                    MP4, MOV or WebM · up to 3 min · auto-optimized to 720p
                   </span>
                   <input
                     type="file"
@@ -1916,9 +2020,9 @@ export const ReelsScreen: React.FC = () => {
                   />
                 </label>
               )}
-              {selectedFile && selectedFile.size > 40 * 1024 * 1024 && (
+              {selectedFile && videoDuration > MAX_VIDEO_DURATION_SEC && (
                 <p className="text-[12px] font-semibold text-red-600 flex items-center gap-1">
-                  <AlertCircle className="w-3.5 h-3.5" /> Video must be 40 MB or smaller.
+                  <AlertCircle className="w-3.5 h-3.5" /> Video too long, max 3 min.
                 </p>
               )}
             </Card>
@@ -1961,11 +2065,21 @@ export const ReelsScreen: React.FC = () => {
               </div>
             </Card>
 
-            {/* 3. TITLE (10+), DESCRIPTION (20+), CATEGORY */}
+            {/* 3. CAPTION & CATEGORY */}
             <Card className="space-y-3">
-              <p className="text-[15px] font-semibold" style={{ color: c.text }}>
-                3. Details
-              </p>
+              <div className="flex items-center justify-between">
+                <p className="text-[15px] font-semibold" style={{ color: c.text }}>
+                  3. Caption {videoType === 'free' ? '(optional)' : '(10+ chars)'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/studios')}
+                  className="text-[12px] font-semibold cursor-pointer hover:underline"
+                  style={{ color: c.primary }}
+                >
+                  Open Studios
+                </button>
+              </div>
               <div>
                 <Input
                   value={upTitle}
@@ -1974,27 +2088,22 @@ export const ReelsScreen: React.FC = () => {
                     setUpTitle(e.target.value);
                     if (uploadPhase === 'failed') { setUploadError(null); setUploadErrorCode(null); setUploadPhase('idle'); }
                   }}
-                  placeholder="Title (10+ characters, e.g. Start broilers with $50)"
+                  placeholder={videoType === 'paid' ? 'Describe what buyers unlock (10+ chars)' : 'Say something...'}
                 />
                 {titleError && (
                   <p className="text-[12px] font-semibold text-red-600 mt-1">{titleError}</p>
                 )}
               </div>
-              <div>
-                <Textarea
-                  rows={3}
-                  value={upDescription}
-                  onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                  onChange={(e) => {
-                    setUpDescription(e.target.value);
-                    if (uploadPhase === 'failed') { setUploadError(null); setUploadErrorCode(null); setUploadPhase('idle'); }
-                  }}
-                  placeholder="Describe what viewers learn (20+ characters required)"
-                />
-                {descError && (
-                  <p className="text-[12px] font-semibold text-red-600 mt-1">{descError}</p>
-                )}
-              </div>
+              <Textarea
+                rows={2}
+                value={upDescription}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                onChange={(e) => {
+                  setUpDescription(e.target.value);
+                  if (uploadPhase === 'failed') { setUploadError(null); setUploadErrorCode(null); setUploadPhase('idle'); }
+                }}
+                placeholder="More details (optional)"
+              />
               <Select value={upCategory} onChange={(e) => setUpCategory(e.target.value)}>
                 {CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -2036,72 +2145,37 @@ export const ReelsScreen: React.FC = () => {
               </Card>
             )}
 
-            {/* 5. AGREEMENT & SAFETY (start UNTICKED, required before upload) */}
-            <Card className="space-y-3">
-              <p className="text-[15px] font-semibold" style={{ color: c.text }}>
-                {videoType === 'paid' ? '5. Agreement & safety' : '4. Safety check (required)'}
-              </p>
-
-              {videoType === 'paid' && (
-                <label
-                  className="flex items-start gap-3 p-3.5 rounded-[14px] cursor-pointer"
-                  style={{
-                    borderWidth: 1,
-                    borderStyle: 'solid',
-                    borderColor: priceChangedAfterAgree ? '#D97706' : subtleBorder,
-                    backgroundColor: priceChangedAfterAgree ? '#FEF3C722' : `${c.primary}0C`,
-                  }}
-                >
+            {/* 5. ONE-TIME CREATOR AGREEMENT (hidden after first accepted upload) */}
+            {!creatorAgreedBefore && (
+              <Card className="space-y-3">
+                <p className="text-[15px] font-semibold" style={{ color: c.text }}>
+                  One-time creator safety agreement
+                </p>
+                <label className="flex items-center gap-2.5 text-[12px] cursor-pointer" style={{ color: c.text }}>
                   <input
                     type="checkbox"
-                    checked={agreedToSell}
-                    onChange={(e) => {
-                      setAgreedToSell(e.target.checked);
-                      if (e.target.checked) {
-                        setLastAgreedPrice(priceInput);
-                        setPriceChangedAfterAgree(false);
-                      }
-                    }}
-                    className="w-5 h-5 mt-0.5 shrink-0"
+                    checked={noChildHarmChecked}
+                    onChange={(e) => setNoChildHarmChecked(e.target.checked)}
+                    className="w-4 h-4 shrink-0"
                     style={{ accentColor: c.primary }}
                   />
-                  <span className="text-[12px] leading-relaxed" style={{ color: c.text }}>
-                    I agree — I want to SELL this Exclusive reel for{' '}
-                    <strong>{priceError ? `$${priceInput || '0'}` : money(numericPrice)}</strong>.
-                    You earn 90% when a buyer unlocks; Vusani Orphans receive 10%.
-                    {priceChangedAfterAgree && (
-                      <span className="block font-semibold text-amber-600 mt-1">
-                        Updated price shown above — your agreement stays ticked.
-                      </span>
-                    )}
-                  </span>
+                  No child safety harm or abusive content
                 </label>
-              )}
-
-              <label className="flex items-center gap-2.5 text-[12px] cursor-pointer" style={{ color: c.text }}>
-                <input
-                  type="checkbox"
-                  checked={noChildHarmChecked}
-                  onChange={(e) => setNoChildHarmChecked(e.target.checked)}
-                  className="w-4 h-4 shrink-0"
-                  style={{ accentColor: c.primary }}
-                />
-                No child safety harm or abusive content
-              </label>
-              <label className="flex items-center gap-2.5 text-[12px] cursor-pointer" style={{ color: c.text }}>
-                <input
-                  type="checkbox"
-                  checked={originalityChecked}
-                  onChange={(e) => setOriginalityChecked(e.target.checked)}
-                  className="w-4 h-4 shrink-0"
-                  style={{ accentColor: c.primary }}
-                />
-                Original content (no stolen copyright or third-party watermark)
-              </label>
-              <p className="text-[11px]" style={{ color: c.grey }}>
-                First 3 uploads and all Exclusive reels go through Vusani review before sale.
-              </p>
-            </Card>
+                <label className="flex items-center gap-2.5 text-[12px] cursor-pointer" style={{ color: c.text }}>
+                  <input
+                    type="checkbox"
+                    checked={originalityChecked}
+                    onChange={(e) => setOriginalityChecked(e.target.checked)}
+                    className="w-4 h-4 shrink-0"
+                    style={{ accentColor: c.primary }}
+                  />
+                  Original content (no stolen copyright or third-party watermark)
+                </label>
+                <p className="text-[11px]" style={{ color: c.grey }}>
+                  Shown once on your first upload. Exclusive reels are reviewed before sale.
+                </p>
+              </Card>
+            )}
 
             {/* Upload State Machine: compressing -> uploading -> processing -> failed (with code & retry same file) */}
             {(uploading || uploadPhase === 'failed') && (

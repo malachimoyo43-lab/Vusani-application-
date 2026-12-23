@@ -476,17 +476,21 @@ export const paymentOrders = pgTable('payment_orders', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const achievements = pgTable('achievements', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  badgeKey: text('badge_key').notNull(),
-  title: text('title').notNull(),
-  description: text('description').notNull(),
-  xpAwarded: integer('xp_awarded').notNull().default(100),
-  unlockedAt: timestamp('unlocked_at').defaultNow().notNull(),
-});
+export const achievements = pgTable(
+  'achievements',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    badgeKey: text('badge_key').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    xpAwarded: integer('xp_awarded').notNull().default(100),
+    unlockedAt: timestamp('unlocked_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('achievements_user_badge_idx').on(table.userId, table.badgeKey)]
+);
 
 export const contactInquiries = pgTable('contact_inquiries', {
   id: serial('id').primaryKey(),
@@ -606,6 +610,7 @@ export const tutorials = pgTable('tutorials', {
   level: text('level').notNull().default('Beginner'),
   summary: text('summary').notNull().default(''),
   modules: jsonb('modules').$type<TutorialModule[]>().notNull().default([]),
+  status: text('status').notNull().default('published'), // review_pending | published | rejected
   sales: integer('sales').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -653,6 +658,52 @@ export const idempotencyKeys = pgTable('idempotency_keys', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const mukandoGroups = pgTable('mukando_groups', {
+  id: serial('id').primaryKey(),
+  ownerUserId: integer('owner_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  contributionUsd: real('contribution_usd').notNull(),
+  cycle: text('cycle').notNull(),
+  status: text('status').notNull().default('active'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const mukandoGroupMembers = pgTable(
+  'mukando_group_members',
+  {
+    id: serial('id').primaryKey(),
+    groupId: integer('group_id')
+      .references(() => mukandoGroups.id, { onDelete: 'cascade' })
+      .notNull(),
+    memberUserId: integer('member_user_id').references(() => users.id, { onDelete: 'set null' }),
+    memberRef: text('member_ref').notNull(),
+    role: text('role').notNull().default('member'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('mukando_group_member_ref_idx').on(t.groupId, t.memberRef)]
+);
+
+export const walletLedger = pgTable(
+  'wallet_ledger',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    groupId: text('group_id'),
+    cycleNumber: integer('cycle_number'),
+    type: text('type').notNull(), // CONTRIBUTION | PAYOUT | FEE | REFUND
+    direction: text('direction').notNull(), // CREDIT | DEBIT
+    amountUsd: real('amount_usd').notNull(),
+    reference: text('reference').notNull(),
+    metadataJson: jsonb('metadata_json').notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('wallet_ledger_ref_type_idx').on(t.reference, t.type)]
+);
+
 export const mukandoContributions = pgTable(
   'mukando_contributions',
   {
@@ -663,6 +714,12 @@ export const mukandoContributions = pgTable(
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
     amountUsd: real('amount_usd').notNull(),
+    reference: text('reference').unique(),
+    status: text('status').notNull().default('PENDING'), // PENDING | PAID | FAILED
+    method: text('method').notNull().default('ecocash'),
+    phone: text('phone').default(''),
+    pollUrl: text('poll_url').default(''),
+    paidAt: timestamp('paid_at'),
     idempotencyKey: text('idempotency_key').unique(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
@@ -679,7 +736,15 @@ export const mukandoPayouts = pgTable(
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
     amountUsd: real('amount_usd').notNull(),
-    status: text('status').notNull().default('completed'),
+    grossAmountUsd: real('gross_amount_usd').notNull().default(0),
+    feeUsd: real('fee_usd').notNull().default(0.02),
+    reference: text('reference').unique(),
+    receiverPhone: text('receiver_phone').default(''),
+    providerReference: text('provider_reference').default(''),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error').default(''),
+    status: text('status').notNull().default('QUEUED'), // QUEUED | SENDING | SENT | FAILED
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [uniqueIndex('mukando_payout_unique_idx').on(t.groupId, t.cycleNumber)]
@@ -731,6 +796,77 @@ export const reelFactoryProjects = pgTable('reel_factory_projects', {
   ordersCount: integer('orders_count').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const notifications = pgTable('notifications', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  category: text('category').notNull().default('account'), // account | withdrawal | mukando | order | moderation
+  title: text('title').notNull(),
+  body: text('body').notNull().default(''),
+  channel: text('channel').notNull().default('in_app'), // in_app | email
+  deliveryStatus: text('delivery_status').notNull().default('delivered'), // queued | delivered | failed
+  isRead: boolean('is_read').notNull().default(false),
+  metadataJson: jsonb('metadata_json').notNull().default({}),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const adminAuditLogs = pgTable('admin_audit_logs', {
+  id: serial('id').primaryKey(),
+  adminUserId: integer('admin_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  action: text('action').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: text('target_id').notNull(),
+  detailsJson: jsonb('details_json').notNull().default({}),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const jobs = pgTable('jobs', {
+  id: serial('id').primaryKey(),
+  employerUserId: integer('employer_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  companyName: text('company_name').notNull(),
+  companyVerified: boolean('company_verified').notNull().default(false),
+  city: text('city').notNull().default('Harare'),
+  areaAddress: text('area_address').notNull(),
+  jobType: text('job_type').notNull().default('Full-time'),
+  salaryUsd: real('salary_usd').notNull().default(0),
+  salaryPeriod: text('salary_period').notNull().default('month'), // month | week | day | task
+  description: text('description').notNull(),
+  requirements: text('requirements').notNull().default(''),
+  whatsappPhone: text('whatsapp_phone').notNull().default(''),
+  email: text('email').notNull().default(''),
+  status: text('status').notNull().default('open'), // open | filled | flagged | removed
+  scamFlagsCount: integer('scam_flags_count').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const jobApplications = pgTable(
+  'job_applications',
+  {
+    id: serial('id').primaryKey(),
+    jobId: integer('job_id')
+      .references(() => jobs.id, { onDelete: 'cascade' })
+      .notNull(),
+    applicantUserId: integer('applicant_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    applicantName: text('applicant_name').notNull(),
+    applicantPhone: text('applicant_phone').notNull(),
+    applicantCity: text('applicant_city').notNull().default('Harare'),
+    note: text('note').notNull().default(''),
+    status: text('status').notNull().default('Applied'), // Applied | Viewed | Shortlisted | Rejected
+    appliedAt: timestamp('applied_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('job_applications_job_user_idx').on(table.jobId, table.applicantUserId)]
+);
 
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { AuthRequest, requireAuth } from '../middleware/auth.ts';
+import { AuthRequest, requireAdmin, requireAuth, requireVerifiedAccount } from '../middleware/auth.ts';
 import { GoogleGenAI } from '@google/genai';
 
 export const shopRouter = Router();
@@ -607,7 +607,7 @@ shopRouter.post('/marketplace/orders/atomic', requireAuth, async (req: AuthReque
     const status = err?.status || (err?.code === '23505' ? 409 : 500);
     if (err?.code === '23505') {
       const existing = await db.execute(
-        sql`SELECT response_json FROM idempotency_keys WHERE key = ${idempotencyKey} LIMIT 1`
+        sql`SELECT response_json FROM idempotency_keys WHERE key = ${idempotencyKey} AND user_id = ${userId} LIMIT 1`
       );
       if (existing.rows?.length) return res.json(existing.rows[0].response_json);
     }
@@ -660,51 +660,39 @@ shopRouter.post('/credits/spend', requireAuth, async (req: AuthRequest, res: Res
   }
 });
 
-shopRouter.post('/credits/earn', requireAuth, async (req: AuthRequest, res: Response) => {
-  const amount = Math.floor(Number(req.body?.amount || 0));
-  const reason = cleanText(req.body?.reason || 'Reward', 120);
-  const eventKey = cleanText(req.body?.eventKey, 120);
-  if (!eventKey || amount <= 0 || amount > 500) {
-    return res.status(400).json({ error: 'eventKey and valid reward amount required.' });
-  }
-  try {
-    const out = await db.transaction(async (tx) => {
-      const ins = await tx.execute(sql`
-        INSERT INTO credit_events (user_id, event_key, delta, reason)
-        VALUES (${req.dbUser!.id}, ${eventKey}, ${amount}, ${reason})
-        ON CONFLICT (event_key) DO NOTHING
-        RETURNING id
-      `);
-      if (!ins.rows?.length) {
-        const cur = await tx.execute(sql`SELECT ai_credits FROM users WHERE id = ${req.dbUser!.id}`);
-        return { duplicate: true, balance: Number((cur.rows?.[0] as any)?.ai_credits ?? 0) };
-      }
-      const upd = await tx.execute(sql`
-        UPDATE users SET ai_credits = ai_credits + ${amount}
-        WHERE id = ${req.dbUser!.id}
-        RETURNING ai_credits
-      `);
-      return { duplicate: false, balance: Number((upd.rows?.[0] as any)?.ai_credits ?? 0) };
-    });
-    res.json(out);
-  } catch {
-    res.status(500).json({ error: 'Could not award credits.' });
-  }
-});
-
 /** 13. Atomic Mukando Cycle Contributions & Payouts (unique constraints stop double payout) */
-shopRouter.post('/mukando/contributions', requireAuth, async (req: AuthRequest, res: Response) => {
+shopRouter.post('/mukando/contributions', requireAuth, requireVerifiedAccount, async (req: AuthRequest, res: Response) => {
   const groupId = cleanText(req.body?.groupId, 80);
+  const groupIdNum = Number(groupId);
   const cycleNumber = Math.floor(Number(req.body?.cycleNumber || 1));
-  const amountUsd = roundMoney(Number(req.body?.amountUsd || 0));
   const idempotencyKey = cleanText(req.body?.idempotencyKey, 120) || null;
-  if (!groupId || cycleNumber <= 0 || amountUsd <= 0) {
-    return res.status(400).json({ error: 'Valid groupId, cycleNumber, and amountUsd required.' });
+  if (!groupId || !Number.isInteger(groupIdNum) || groupIdNum <= 0 || !Number.isInteger(cycleNumber) || cycleNumber <= 0) {
+    return res.status(400).json({ error: 'Valid numeric groupId and cycleNumber required.' });
   }
   try {
+    const groupRes = await db.execute(sql`
+      SELECT id, owner_user_id, contribution_usd
+      FROM mukando_groups
+      WHERE id = ${groupIdNum}
+      LIMIT 1
+    `);
+    const groupRow = groupRes.rows?.[0] as { id: number; owner_user_id: number; contribution_usd: number } | undefined;
+    if (!groupRow) {
+      return res.status(404).json({ error: 'Mukando group not found.' });
+    }
+    const memberRes = await db.execute(sql`
+      SELECT 1 FROM mukando_group_members
+      WHERE group_id = ${groupIdNum} AND member_user_id = ${req.dbUser!.id}
+      LIMIT 1
+    `);
+    if (groupRow.owner_user_id !== req.dbUser!.id && !memberRes.rows?.length) {
+      return res.status(403).json({ error: 'Only group members can contribute to this Mukando group.' });
+    }
+    const amountUsd = roundMoney(Number(groupRow.contribution_usd || 0));
+    const reference = `VUSANI-${Date.now()}-${req.dbUser!.id}`;
     const ins = await db.execute(sql`
-      INSERT INTO mukando_contributions (group_id, cycle_number, member_user_id, amount_usd, idempotency_key)
-      VALUES (${groupId}, ${cycleNumber}, ${req.dbUser!.id}, ${amountUsd}, ${idempotencyKey})
+      INSERT INTO mukando_contributions (group_id, cycle_number, member_user_id, amount_usd, reference, status, idempotency_key)
+      VALUES (${String(groupRow.id)}, ${cycleNumber}, ${req.dbUser!.id}, ${amountUsd}, ${reference}, 'PENDING', ${idempotencyKey})
       ON CONFLICT (group_id, cycle_number, member_user_id) DO NOTHING
       RETURNING *
     `);
@@ -718,28 +706,54 @@ shopRouter.post('/mukando/contributions', requireAuth, async (req: AuthRequest, 
   }
 });
 
-shopRouter.post('/mukando/payouts', requireAuth, async (req: AuthRequest, res: Response) => {
+shopRouter.post('/mukando/payouts', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   const groupId = cleanText(req.body?.groupId, 80);
   const cycleNumber = Math.floor(Number(req.body?.cycleNumber || 1));
-  const recipientUserId = Number(req.body?.recipientUserId || req.dbUser!.id);
-  const amountUsd = roundMoney(Number(req.body?.amountUsd || 0));
-  if (!groupId || cycleNumber <= 0 || amountUsd <= 0) {
-    return res.status(400).json({ error: 'Valid groupId, cycleNumber, and amountUsd required.' });
+  if (!groupId || cycleNumber <= 0) {
+    return res.status(400).json({ error: 'Valid groupId and cycleNumber required.' });
+  }
+  const groupIdNum = Number(groupId);
+  if (!Number.isInteger(groupIdNum) || groupIdNum <= 0) {
+    return res.status(400).json({ error: 'Numeric Mukando groupId required.' });
   }
   try {
+    const memberAgg = await db.execute(sql`
+      SELECT COUNT(*)::int AS expected_count
+      FROM mukando_group_members
+      WHERE group_id = ${groupIdNum}
+    `);
+    const paidAgg = await db.execute(sql`
+      SELECT COUNT(*)::int AS paid_count, COALESCE(SUM(amount_usd), 0)::float AS pool_total
+      FROM mukando_contributions
+      WHERE group_id = ${groupId} AND cycle_number = ${cycleNumber} AND status = 'PAID'
+    `);
+    const expectedCount = Number((memberAgg.rows?.[0] as any)?.expected_count || 0);
+    const paidCount = Number((paidAgg.rows?.[0] as any)?.paid_count || 0);
+    const poolTotal = roundMoney(Number((paidAgg.rows?.[0] as any)?.pool_total || 0));
+    if (expectedCount < 2 || paidCount < expectedCount || poolTotal <= 0.02) {
+      return res.status(409).json({
+        error: `Group round incomplete (${paidCount}/${expectedCount} paid). Cannot queue payout yet.`,
+      });
+    }
+    const feeUsd = 0.02;
+    const netAmountUsd = roundMoney(poolTotal - feeUsd);
+    const recipientUserId = Number(req.body?.recipientUserId || req.dbUser!.id);
+    const payoutRef = `VUSPAY-${groupId}-${cycleNumber}-${Date.now()}`;
     const ins = await db.execute(sql`
-      INSERT INTO mukando_payouts (group_id, cycle_number, recipient_user_id, amount_usd, status)
-      VALUES (${groupId}, ${cycleNumber}, ${recipientUserId}, ${amountUsd}, 'completed')
+      INSERT INTO mukando_payouts (
+        group_id, cycle_number, recipient_user_id, gross_amount_usd, fee_usd, amount_usd, reference, status
+      )
+      VALUES (${groupId}, ${cycleNumber}, ${recipientUserId}, ${poolTotal}, ${feeUsd}, ${netAmountUsd}, ${payoutRef}, 'QUEUED')
       ON CONFLICT (group_id, cycle_number) DO NOTHING
       RETURNING *
     `);
     if (!ins.rows?.length) {
-      return res.status(409).json({ error: 'Payout already issued for this Mukando cycle.' });
+      return res.status(409).json({ error: 'Payout already queued or sent for this Mukando cycle.' });
     }
     res.status(201).json({ payout: ins.rows[0] });
   } catch (err) {
     console.error('Mukando payout error:', err);
-    res.status(500).json({ error: 'Could not process payout.' });
+    res.status(500).json({ error: 'Could not queue payout.' });
   }
 });
 

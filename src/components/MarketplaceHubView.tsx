@@ -23,9 +23,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
+import { useAppMode } from '../lib/appMode.ts';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
-import { getTapOrigin, MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
+import { getTapOrigin, usePrefersReducedMotion } from '../lib/motion.ts';
+import { popUp, screenMotion, spring, stagger } from '../lib/marketMotion.ts';
 import {
   BottomSheet,
   Card,
@@ -117,16 +119,18 @@ function money(val: number): string {
 export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = ({ initialTab }) => {
   const { profile, notify } = useAuth();
   const { theme: c, isDark } = useTheme();
+  const [appMode] = useAppMode();
 
-  // Strictly determined by the logged-in account role — no in-market role switcher
-  const isAdmin = profile?.role === 'admin';
-  const isSeller = isSellerAccountRole(profile?.role);
+  // Strictly determined by the active Buying | Selling switch (one account, two sides)
+  const isAdmin = profile?.role === 'admin' && appMode !== 'buying';
+  const isSeller = appMode === 'selling';
 
+  const queryTab = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
   const [buyerTab, setBuyerTab] = useState<'browse' | 'orders'>(() =>
-    initialTab === 'orders' ? 'orders' : 'browse'
+    initialTab === 'orders' || queryTab === 'orders' ? 'orders' : 'browse'
   );
   const [sellerTab, setSellerTab] = useState<'dashboard' | 'products' | 'orders' | 'earnings'>(() =>
-    initialTab === 'orders' ? 'orders' : initialTab === 'payments' ? 'earnings' : 'dashboard'
+    initialTab === 'orders' || queryTab === 'orders' ? 'orders' : initialTab === 'payments' ? 'earnings' : 'dashboard'
   );
 
   // Real DB data only — no fake arrays
@@ -530,7 +534,8 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 aria-label={`Open cart (${cartCount} items)`}
                 initial={cartPulse > 0 && !reduced ? { scale: 1.24 } : undefined}
                 animate={{ scale: 1 }}
-                transition={{ duration: 0.28, ease: MOTION.easing }}
+                whileTap={reduced ? undefined : { scale: 0.94 }}
+                transition={spring}
                 className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
                 style={{
                   borderWidth: 1,
@@ -541,12 +546,16 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
               >
                 <ShoppingCart className="w-4 h-4" />
                 {cartCount > 0 && (
-                  <span
+                  <motion.span
+                    key={cartCount}
+                    initial={reduced ? false : { scale: 0.4 }}
+                    animate={{ scale: 1 }}
+                    transition={spring}
                     className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
                     style={{ backgroundColor: c.primary, color: c.onPrimary }}
                   >
                     {cartCount}
-                  </span>
+                  </motion.span>
                 )}
               </motion.button>
             )}
@@ -567,28 +576,38 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       {/* =========================== BUYER VIEW (Buyers only) =========================== */}
       {!isSeller && !isAdmin && (
         <div className="space-y-4">
-          <ToolChips items={buyerChips} value={buyerTab} onChange={setBuyerTab} ariaLabel="Buyer views" />
+          <ToolChips items={buyerChips} value={buyerTab} onChange={setBuyerTab} ariaLabel="Buyer views" layoutId="mktBuyerTabPill" />
 
+          <AnimatePresence mode="wait" initial={false}>
           {buyerTab === 'browse' && viewingSeller ? (
-            <ShopRailView
-              sellerName={viewingSeller.name}
-              sellerCity={viewingSeller.city}
-              products={viewingSeller.listings}
-              shopfrontStyle={viewingSeller.shopfrontStyle}
-              cartCount={cartCount}
-              cartPulse={cartPulse}
-              cartButtonRef={shopCartRef}
-              selectedProductId={selectedProduct?.id ?? null}
-              onBack={() => setViewingSeller(null)}
-              onOpenCart={() => setCartOpen(true)}
-              onOpenStudiosRemoveBg={() => navigate('/studios')}
-              onSelectProduct={(prod, orig) => {
-                setCheckoutOrigin(orig);
-                setSelectedProduct(prod);
-              }}
-            />
-          ) : buyerTab === 'browse' && (
-            <ToolPanel panelKey="buyer-browse" className="space-y-3">
+            <motion.div
+              key={`mkt-shop-${viewingSeller.id}`}
+              {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
+            >
+              <ShopRailView
+                sellerName={viewingSeller.name}
+                sellerCity={viewingSeller.city}
+                products={viewingSeller.listings}
+                shopfrontStyle={viewingSeller.shopfrontStyle}
+                cartCount={cartCount}
+                cartPulse={cartPulse}
+                cartButtonRef={shopCartRef}
+                selectedProductId={selectedProduct?.id ?? null}
+                onBack={() => setViewingSeller(null)}
+                onOpenCart={() => setCartOpen(true)}
+                onOpenStudiosRemoveBg={() => navigate('/studios')}
+                onSelectProduct={(prod, orig) => {
+                  setCheckoutOrigin(orig);
+                  setSelectedProduct(prod);
+                }}
+              />
+            </motion.div>
+          ) : buyerTab === 'browse' ? (
+            <motion.div
+              key="mkt-buyer-browse"
+              {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
+              className="space-y-3"
+            >
               <div className="relative">
                 <SearchIcon
                   className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -608,6 +627,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 value={category}
                 onChange={setCategory}
                 ariaLabel="Product categories"
+                layoutId="mktCategoryPill"
               />
 
               {loading && products.length === 0 ? (
@@ -651,16 +671,26 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   }
                 />
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <motion.div
+                  key={`mkt-grid-${category}-${search ? 'q' : 'all'}`}
+                  variants={reduced ? undefined : stagger}
+                  initial={reduced ? false : 'initial'}
+                  animate="animate"
+                  className="grid grid-cols-2 sm:grid-cols-3 gap-3"
+                >
                   {filteredProducts.map((p) => (
-                    <button
+                    <motion.button
                       key={p.id}
                       type="button"
+                      variants={reduced ? undefined : popUp}
+                      layout={!reduced}
+                      whileTap={reduced ? undefined : { scale: 0.94 }}
+                      transition={spring}
                       onClick={(e) => {
                         setCheckoutOrigin(getTapOrigin(e.currentTarget));
                         setSelectedProduct(p);
                       }}
-                      className="text-left flex flex-col cursor-pointer min-w-0 transition-transform duration-200 ease-out active:scale-[0.98]"
+                      className="text-left flex flex-col cursor-pointer min-w-0"
                     >
                       <Card padded={false} className="overflow-hidden flex flex-col w-full h-full">
                         <div className="w-full aspect-[4/3] bg-black/5 flex items-center justify-center overflow-hidden relative">
@@ -697,15 +727,17 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                           </div>
                         </div>
                       </Card>
-                    </button>
+                    </motion.button>
                   ))}
-                </div>
+                </motion.div>
               )}
-            </ToolPanel>
-          )}
-
-          {buyerTab === 'orders' && (
-            <ToolPanel panelKey="buyer-orders" className="space-y-3">
+            </motion.div>
+          ) : (
+            <motion.div
+              key="mkt-buyer-orders"
+              {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
+              className="space-y-3"
+            >
               {buyerOrders.length === 0 ? (
                 <EmptyState
                   icon={Package}
@@ -763,9 +795,21 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                           return (
                             <div key={label} className="space-y-1">
                               <div
-                                className="h-1.5 rounded-full"
-                                style={{ backgroundColor: filled ? c.primary : subtleBorder }}
-                              />
+                                className="h-1.5 rounded-full overflow-hidden"
+                                style={{ backgroundColor: subtleBorder }}
+                              >
+                                <motion.div
+                                  initial={reduced ? false : { width: 0 }}
+                                  animate={{ width: filled ? '100%' : '0%' }}
+                                  transition={{
+                                    delay: reduced ? 0 : 0.15 + idx * 0.16,
+                                    duration: reduced ? 0.1 : 0.48,
+                                    ease: 'easeOut',
+                                  }}
+                                  className="h-full rounded-full"
+                                  style={{ backgroundColor: c.primary }}
+                                />
+                              </div>
                               <p className="text-[11px] truncate" style={{ color: filled ? c.text : c.grey }}>
                                 {label}
                               </p>
@@ -777,18 +821,23 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   );
                 })
               )}
-            </ToolPanel>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       )}
 
       {/* =========================== SELLER VIEW (Sellers only) =========================== */}
       {isSeller && !isAdmin && (
         <div className="space-y-4">
-          <ToolChips items={sellerChips} value={sellerTab} onChange={setSellerTab} ariaLabel="Seller views" />
+          <ToolChips items={sellerChips} value={sellerTab} onChange={setSellerTab} ariaLabel="Seller views" layoutId="mktSellerTabPill" />
 
+          <AnimatePresence mode="wait" initial={false}>
           {(sellerTab === 'dashboard' || sellerTab === 'products') && (
-            <ToolPanel panelKey="seller-my-shop">
+            <motion.div
+              key="seller-my-shop"
+              {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
+            >
               <MyShopSellerView
                 myProducts={myProducts}
                 orders={sellerOrders}
@@ -805,11 +854,15 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 }}
                 onRefresh={() => void loadMarketplace()}
               />
-            </ToolPanel>
+            </motion.div>
           )}
 
           {sellerTab === 'orders' && (
-            <ToolPanel panelKey="seller-orders" className="space-y-3">
+            <motion.div
+              key="seller-orders"
+              {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
+              className="space-y-3"
+            >
               {sellerOrders.length === 0 ? (
                 <EmptyState
                   icon={ClipboardList}
@@ -837,25 +890,37 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                           {STATUS_LABELS[o.status] || o.status}
                         </span>
                       </div>
-                      {canMarkReady ? (
-                        <PrimaryButton onClick={() => handleReadyForPickup(o.id)}>
-                          <CheckCircle2 className="w-4 h-4" />
-                          Ready for Vusani pickup
-                        </PrimaryButton>
-                      ) : (
-                        <p className="text-[12px]" style={{ color: c.grey }}>
-                          Vusani internal rider handles pickup and delivery.
-                        </p>
-                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {canMarkReady ? (
+                          <PrimaryButton onClick={() => handleReadyForPickup(o.id)}>
+                            <CheckCircle2 className="w-4 h-4" />
+                            Ready for Vusani pickup
+                          </PrimaryButton>
+                        ) : (
+                          <p className="text-[12px] w-full" style={{ color: c.grey }}>
+                            Vusani internal rider handles pickup and delivery.
+                          </p>
+                        )}
+                        <GhostButton compact onClick={() => navigate('/studios?tool=finance&sub=invoices')}>
+                          Make Invoice
+                        </GhostButton>
+                        <GhostButton compact onClick={() => navigate('/planner')}>
+                          Plan Delivery
+                        </GhostButton>
+                      </div>
                     </Card>
                   );
                 })
               )}
-            </ToolPanel>
+            </motion.div>
           )}
 
           {sellerTab === 'earnings' && (
-            <ToolPanel panelKey="seller-earnings" className="space-y-3">
+            <motion.div
+              key="seller-earnings"
+              {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
+              className="space-y-3"
+            >
               <Card className="space-y-3">
                 <p className="text-[12px]" style={{ color: c.grey }}>
                   Total seller earnings
@@ -887,8 +952,9 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                 <p style={{ color: c.primary }}>Seller gets product money + $0.20 delivery bonus</p>
                 <p style={{ color: c.grey }}>Vusani keeps $1.80 delivery</p>
               </Card>
-            </ToolPanel>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       )}
 

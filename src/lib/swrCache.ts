@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 const CACHE_PREFIX = 'vusani_swr_v1:';
 const DATA_SAVER_KEY = 'vusani_data_saver_v1';
+const WIFI_ONLY_KEY = 'vusani_wifi_only_uploads_v1';
 const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5 minutes stale-while-revalidate
 
 interface CacheEnvelope<T> {
@@ -59,6 +60,32 @@ export function setDataSaver(enabled: boolean): void {
     window.localStorage.setItem(DATA_SAVER_KEY, enabled ? '1' : '0');
   } catch {
     // ignore storage quota
+  }
+}
+
+export function getWifiOnlyUploads(): boolean {
+  try {
+    return window.localStorage.getItem(WIFI_ONLY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setWifiOnlyUploads(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(WIFI_ONLY_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage quota
+  }
+}
+
+export function isCellularConnection(): boolean {
+  try {
+    const conn = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+    if (!conn) return false;
+    return conn.type === 'cellular';
+  } catch {
+    return false;
   }
 }
 

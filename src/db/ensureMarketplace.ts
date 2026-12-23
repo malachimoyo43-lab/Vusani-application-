@@ -172,6 +172,78 @@ export async function ensureMarketplaceSchema(): Promise<void> {
     `
   );
 
+  // Mukando groups & verified membership records
+  await runStep(
+    'mukando_groups_table',
+    sql`
+      CREATE TABLE IF NOT EXISTS mukando_groups (
+        id serial PRIMARY KEY,
+        owner_user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name text NOT NULL,
+        contribution_usd real NOT NULL CHECK (contribution_usd > 0),
+        cycle text NOT NULL CHECK (cycle IN ('weekly', 'monthly')),
+        status text NOT NULL DEFAULT 'active',
+        created_at timestamp NOT NULL DEFAULT now()
+      )
+    `
+  );
+  await runStep(
+    'mukando_group_members_table',
+    sql`
+      CREATE TABLE IF NOT EXISTS mukando_group_members (
+        id serial PRIMARY KEY,
+        group_id integer NOT NULL REFERENCES mukando_groups(id) ON DELETE CASCADE,
+        member_user_id integer REFERENCES users(id) ON DELETE SET NULL,
+        member_ref text NOT NULL,
+        role text NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+        created_at timestamp NOT NULL DEFAULT now(),
+        UNIQUE (group_id, member_ref)
+      )
+    `
+  );
+
+  // Immutable wallet ledger (single source of truth for real money; append-only)
+  await runStep(
+    'wallet_ledger_table',
+    sql`
+      CREATE TABLE IF NOT EXISTS wallet_ledger (
+        id serial PRIMARY KEY,
+        user_id integer NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        group_id text,
+        cycle_number integer,
+        type text NOT NULL CHECK (type IN ('CONTRIBUTION', 'PAYOUT', 'FEE', 'REFUND')),
+        direction text NOT NULL CHECK (direction IN ('CREDIT', 'DEBIT')),
+        amount_usd real NOT NULL CHECK (amount_usd > 0),
+        reference text NOT NULL,
+        metadata_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+        created_at timestamp NOT NULL DEFAULT now(),
+        UNIQUE (reference, type)
+      )
+    `
+  );
+  await runStep(
+    'wallet_ledger_append_only_trigger',
+    sql`
+      DO $$
+      BEGIN
+        CREATE OR REPLACE FUNCTION prevent_wallet_ledger_mutation()
+        RETURNS trigger AS $fn$
+        BEGIN
+          RAISE EXCEPTION 'wallet_ledger is append-only; entries cannot be updated or deleted';
+        END;
+        $fn$ LANGUAGE plpgsql;
+
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_trigger WHERE tgname = 'trg_wallet_ledger_no_update_delete'
+        ) THEN
+          CREATE TRIGGER trg_wallet_ledger_no_update_delete
+          BEFORE UPDATE OR DELETE ON wallet_ledger
+          FOR EACH ROW EXECUTE FUNCTION prevent_wallet_ledger_mutation();
+        END IF;
+      END $$;
+    `
+  );
+
   // Atomic Mukando cycle contributions & payouts (one payout per group per cycle)
   await runStep(
     'mukando_contributions_table',
@@ -189,6 +261,22 @@ export async function ensureMarketplaceSchema(): Promise<void> {
     `
   );
   await runStep(
+    'mukando_contributions_real_money_cols',
+    sql`
+      ALTER TABLE mukando_contributions
+        ADD COLUMN IF NOT EXISTS reference text,
+        ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'PENDING',
+        ADD COLUMN IF NOT EXISTS method text NOT NULL DEFAULT 'ecocash',
+        ADD COLUMN IF NOT EXISTS phone text DEFAULT '',
+        ADD COLUMN IF NOT EXISTS poll_url text DEFAULT '',
+        ADD COLUMN IF NOT EXISTS paid_at timestamp
+    `
+  );
+  await runStep(
+    'idx_mukando_contributions_reference',
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_mukando_contributions_reference ON mukando_contributions (reference) WHERE reference IS NOT NULL`
+  );
+  await runStep(
     'mukando_payouts_table',
     sql`
       CREATE TABLE IF NOT EXISTS mukando_payouts (
@@ -197,11 +285,29 @@ export async function ensureMarketplaceSchema(): Promise<void> {
         cycle_number integer NOT NULL CHECK (cycle_number > 0),
         recipient_user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         amount_usd real NOT NULL CHECK (amount_usd > 0),
-        status text NOT NULL DEFAULT 'completed',
+        status text NOT NULL DEFAULT 'QUEUED',
         created_at timestamp NOT NULL DEFAULT now(),
         UNIQUE (group_id, cycle_number)
       )
     `
+  );
+  await runStep(
+    'mukando_payouts_real_money_cols',
+    sql`
+      ALTER TABLE mukando_payouts
+        ADD COLUMN IF NOT EXISTS gross_amount_usd real NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS fee_usd real NOT NULL DEFAULT 0.02,
+        ADD COLUMN IF NOT EXISTS reference text,
+        ADD COLUMN IF NOT EXISTS receiver_phone text DEFAULT '',
+        ADD COLUMN IF NOT EXISTS provider_reference text DEFAULT '',
+        ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS last_error text DEFAULT '',
+        ADD COLUMN IF NOT EXISTS updated_at timestamp NOT NULL DEFAULT now()
+    `
+  );
+  await runStep(
+    'idx_mukando_payouts_reference',
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_mukando_payouts_reference ON mukando_payouts (reference) WHERE reference IS NOT NULL`
   );
 
   // Blocked users safety table

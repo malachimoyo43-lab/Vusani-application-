@@ -1,17 +1,14 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Flag, MessageCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { Btn, Row, Screen, Search, Tabs } from '../components/CleanUI.tsx';
+import { apiFetch } from '../lib/api.ts';
 import {
-  applyToJob,
   checkSingleJobAuthenticity,
-  getJobApplications,
-  getJobs,
   getJobSeekerProfile,
   JobCity,
-  saveJobs,
   saveJobSeekerProfile,
   VusaniJob,
   ZIM_CITIES,
@@ -24,8 +21,9 @@ const CITY_CHIPS: ReadonlyArray<'All' | JobCity> = ['All', 'Harare', 'Bulawayo']
 export const JobsScreen: React.FC = () => {
   const { profile, notify } = useAuth();
   const { theme: c } = useTheme();
-  const [jobs, setJobs] = useState<VusaniJob[]>(() => getJobs());
-  const [apps, setApps] = useState(() => getJobApplications());
+  const [jobs, setJobs] = useState<VusaniJob[]>([]);
+  const [apps, setApps] = useState<Array<{ id: string | number; jobId: string | number }>>([]);
+  const [loading, setLoading] = useState(true);
   const [seeker, setSeeker] = useState(() => {
     const p = getJobSeekerProfile();
     return {
@@ -40,6 +38,34 @@ export const JobsScreen: React.FC = () => {
   const [applyNote, setApplyNote] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
 
+  const loadJobsData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [jobsRes, appsRes] = await Promise.all([
+        apiFetch<{ jobs: any[] }>('/api/jobs'),
+        apiFetch<{ applications: any[] }>('/api/jobs/applications/mine'),
+      ]);
+      const normalizedJobs: VusaniJob[] = (jobsRes?.jobs || []).map((j) => ({
+        ...j,
+        id: String(j.id),
+      }));
+      const normalizedApps = (appsRes?.applications || []).map((a) => ({
+        id: String(a.id),
+        jobId: String(a.jobId),
+      }));
+      setJobs(normalizedJobs);
+      setApps(normalizedApps);
+    } catch (err: any) {
+      notify(err?.message || 'Sign in to browse and apply to verified jobs.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    loadJobsData();
+  }, [loadJobsData]);
+
   const filtered = jobs.filter((j) => {
     const matchSearch =
       !search.trim() ||
@@ -50,26 +76,40 @@ export const JobsScreen: React.FC = () => {
     return matchSearch && matchCity;
   });
 
-  const handleApply = (job: VusaniJob) => {
+  const handleApply = async (job: VusaniJob) => {
     if (!seeker.fullName.trim() || !seeker.phone.trim()) {
       setEditingProfile(true);
       notify('Add your Name & WhatsApp number once so employers can contact you.', 'info');
       return;
     }
     saveJobSeekerProfile(seeker);
-    const nextApps = applyToJob(job, seeker, applyNote);
-    setApps(nextApps);
-    setApplyNote('');
-    setSelectedJob(null);
-    notify(`Application sent to ${job.companyName}. Track it in My Applications.`, 'success');
+    try {
+      await apiFetch(`/api/jobs/${job.id}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({
+          applicantName: seeker.fullName.trim(),
+          applicantPhone: seeker.phone.trim(),
+          applicantCity: seeker.city,
+          note: applyNote.trim() || (seeker.skills ? `Skills: ${seeker.skills}` : ''),
+        }),
+      });
+      setApplyNote('');
+      setSelectedJob(null);
+      await loadJobsData();
+      notify(`Application sent to ${job.companyName}. Track it in My Applications.`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Could not submit application.', 'error');
+    }
   };
 
-  const handleReportScam = (jobId: string) => {
-    const next = jobs.map((j) =>
-      j.id === jobId ? { ...j, scamFlagsCount: j.scamFlagsCount + 1 } : j
-    );
-    setJobs(saveJobs(next));
-    notify('Listing flagged for review.', 'info');
+  const handleReportScam = async (jobId: string) => {
+    try {
+      await apiFetch(`/api/jobs/${jobId}/flag`, { method: 'POST' });
+      await loadJobsData();
+      notify('Listing flagged for review.', 'info');
+    } catch (err: any) {
+      notify(err?.message || 'Could not report listing.', 'error');
+    }
   };
 
   const handleAttachPhoto = async () => {
@@ -279,7 +319,10 @@ export const JobsScreen: React.FC = () => {
           );
         })}
 
-        {filtered.length === 0 && <Row title="No jobs found" sub="Try another search or city" />}
+        {loading && <Row title="Loading jobs..." sub="Fetching live postings" />}
+        {!loading && filtered.length === 0 && (
+          <Row title="No jobs found" sub="Try another search or city, or post the first opening" />
+        )}
       </div>
 
       {selectedJob && (

@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { and, eq } from 'drizzle-orm';
 import { db, isTransientDbConnectionError, withDbRetry } from '../db/index.ts';
 import { users } from '../db/schema.ts';
@@ -10,6 +11,42 @@ export const SESSION_COOKIE_NAME = 'vusani_session';
 export interface AuthRequest extends Request {
   session?: SessionPayload;
   dbUser?: SafeUser;
+  authUser?: User;
+  accessToken?: string;
+}
+
+let cachedSupabaseClient: { url: string; anonKey: string; client: SupabaseClient } | null = null;
+
+function getServerSupabaseClient(): SupabaseClient | null {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null;
+  let parsedBase: URL;
+  try {
+    parsedBase = new URL(env.SUPABASE_URL);
+    if (parsedBase.protocol !== 'https:' && parsedBase.protocol !== 'http:') {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  const normalizedUrl = parsedBase.origin;
+  if (
+    cachedSupabaseClient &&
+    cachedSupabaseClient.url === normalizedUrl &&
+    cachedSupabaseClient.anonKey === env.SUPABASE_ANON_KEY
+  ) {
+    return cachedSupabaseClient.client;
+  }
+
+  const client = createClient(normalizedUrl, env.SUPABASE_ANON_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  cachedSupabaseClient = { url: normalizedUrl, anonKey: env.SUPABASE_ANON_KEY, client };
+  return client;
 }
 
 export function extractCookieValue(cookieHeader: string | undefined, name: string): string | null {
@@ -58,38 +95,21 @@ export function clearSessionCookie(req: Request, res: Response) {
 async function resolveSupabaseUser(bearerToken: string): Promise<{
   session: SessionPayload;
   user: SafeUser;
+  authUser: User;
 } | null> {
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null;
-  let parsedBase: URL;
-  try {
-    parsedBase = new URL(env.SUPABASE_URL);
-    if (parsedBase.protocol !== 'https:' && parsedBase.protocol !== 'http:') {
-      return null;
-    }
-  } catch {
-    return null;
-  }
+  const supabase = getServerSupabaseClient();
+  if (!supabase) return null;
 
   try {
-    const authRes = await fetch(`${parsedBase.origin}/auth/v1/user`, {
-      method: 'GET',
-      headers: {
-        apikey: env.SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${bearerToken}`,
-      },
-    });
-    if (!authRes.ok) return null;
-
-    const supaUser = (await authRes.json()) as {
-      id?: string;
-      email?: string;
-      is_anonymous?: boolean;
-      user_metadata?: Record<string, unknown>;
-    };
-    if (!supaUser?.id) return null;
+    const {
+      data: { user: supaUser },
+      error,
+    } = await supabase.auth.getUser(bearerToken);
+    if (error || !supaUser?.id) return null;
 
     const uid = `supabase_${supaUser.id}`;
-    const isGuest = Boolean(supaUser.is_anonymous || !supaUser.email);
+    const isGuest = Boolean(supaUser.is_anonymous || (!supaUser.email && !supaUser.phone));
+    const isVerified = Boolean(supaUser.email_confirmed_at || supaUser.phone_confirmed_at);
     const today = new Date().toISOString().slice(0, 10);
 
     let [found] = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
@@ -105,7 +125,7 @@ async function resolveSupabaseUser(bearerToken: string): Promise<{
           displayName: displayName.slice(0, 120),
           passwordHash: null,
           isGuest,
-          emailVerified: Boolean(supaUser.email),
+          emailVerified: isVerified,
           role: 'entrepreneur',
           lastActiveDate: today,
           xp: 50,
@@ -125,8 +145,10 @@ async function resolveSupabaseUser(bearerToken: string): Promise<{
         exp: Date.now() + 3600 * 1000,
       },
       user: sanitizeUser(found),
+      authUser: supaUser,
     };
-  } catch {
+  } catch (error) {
+    console.error('Supabase authentication error:', error);
     return null;
   }
 }
@@ -180,7 +202,10 @@ export const requireAuth = async (
   const token = bearerToken || cookieToken;
 
   if (!token) {
-    return res.status(401).json({ error: 'Unauthorized: Missing session' });
+    return res.status(401).json({
+      error: 'Authentication required',
+      code: 'MISSING_TOKEN',
+    });
   }
 
   const payload = verifySessionToken(token);
@@ -193,10 +218,15 @@ export const requireAuth = async (
         }
         req.session = supaResolved.session;
         req.dbUser = supaResolved.user;
+        req.authUser = supaResolved.authUser;
+        req.accessToken = bearerToken;
         return next();
       }
     }
-    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
+    return res.status(401).json({
+      error: 'Session invalid or expired',
+      code: 'INVALID_SESSION',
+    });
   }
 
   try {
@@ -209,7 +239,10 @@ export const requireAuth = async (
     );
 
     if (!found) {
-      return res.status(401).json({ error: 'Unauthorized: Account not found' });
+      return res.status(401).json({
+        error: 'Session invalid or expired',
+        code: 'INVALID_SESSION',
+      });
     }
     if (found.isSuspended) {
       return res.status(403).json({ error: 'Account is suspended by an administrator.' });
@@ -217,15 +250,76 @@ export const requireAuth = async (
 
     req.session = payload;
     req.dbUser = sanitizeUser(found);
+    if (bearerToken) {
+      req.accessToken = bearerToken;
+    }
     next();
   } catch (error) {
     if (isTransientDbConnectionError(error)) {
       return res.status(503).json({ error: 'Database is starting up. Please retry in a moment.' });
     }
     console.error('Error verifying Vusani session token:', error);
-    return res.status(500).json({ error: 'Authentication verification failed.' });
+    return res.status(500).json({ error: 'Authentication service unavailable' });
   }
 };
+
+export function requireVerifiedAccount(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) {
+  if (!req.authUser && !req.dbUser) {
+    return res.status(401).json({
+      error: 'Authentication required',
+      code: 'MISSING_TOKEN',
+    });
+  }
+
+  if (req.authUser) {
+    if (!req.authUser.email_confirmed_at && !req.authUser.phone_confirmed_at) {
+      return res.status(403).json({
+        error: 'Please verify your account first',
+        code: 'ACCOUNT_NOT_VERIFIED',
+      });
+    }
+    return next();
+  }
+
+  if (req.dbUser?.isGuest || !req.dbUser?.emailVerified) {
+    return res.status(403).json({
+      error: 'Please verify your account first',
+      code: 'ACCOUNT_NOT_VERIFIED',
+    });
+  }
+
+  return next();
+}
+
+export function requireRole(...roles: string[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (!req.authUser && !req.dbUser) {
+      return res.status(401).json({
+        error: 'Authentication required',
+        code: 'MISSING_TOKEN',
+      });
+    }
+
+    const appMetadataRole = req.authUser?.app_metadata?.role;
+    const role =
+      typeof appMetadataRole === 'string' && appMetadataRole.trim()
+        ? appMetadataRole.trim()
+        : req.dbUser?.role;
+
+    if (!role || !roles.includes(role)) {
+      return res.status(403).json({
+        error: 'You do not have permission',
+        code: 'INSUFFICIENT_PERMISSIONS',
+      });
+    }
+
+    return next();
+  };
+}
 
 export const requireAdmin = async (
   req: AuthRequest,
@@ -233,7 +327,10 @@ export const requireAdmin = async (
   next: NextFunction
 ) => {
   if (!req.dbUser || req.dbUser.role !== 'admin') {
-    return res.status(403).json({ error: 'Forbidden: Administrator access required' });
+    return res.status(403).json({
+      error: 'Forbidden: Administrator access required',
+      code: 'INSUFFICIENT_PERMISSIONS',
+    });
   }
   next();
 };

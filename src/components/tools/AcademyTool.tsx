@@ -143,62 +143,30 @@ export const AcademyTool: React.FC = () => {
     if (!activeCourse) return;
     const quizList = Array.isArray(activeCourse.quiz) ? activeCourse.quiz : [];
     const total = quizList.length;
-    const correct = quizList.filter((q, idx) => quizAnswers[idx] === q.correctIndex).length;
-    const score = Math.round((correct / Math.max(1, total)) * 100);
+    if (Object.keys(quizAnswers).length < total) {
+      notify('Please answer all quiz questions before submitting.', 'info');
+      return;
+    }
     try {
-      await apiFetch('/api/academy/progress', {
+      const result = await apiFetch<{ quizScore?: number | null; xpAwarded?: number }>('/api/academy/progress', {
         method: 'POST',
-        body: JSON.stringify({ courseId: activeCourse.id, quizScore: score }),
+        body: JSON.stringify({ courseId: activeCourse.id, quizAnswers }),
       });
+      const score = Number(result?.quizScore ?? 0);
       if (score >= 50) {
         recordLessonInMemory(`${activeCourse.title} Assessment`, 'completed');
         touchStreak(true);
-        earnAiCredits(50, `Passed ${activeCourse.title} quiz`);
+        if ((result?.xpAwarded ?? 0) > 0) {
+          earnAiCredits(50, `Passed ${activeCourse.title} quiz`);
+        }
       }
       await loadAcademy();
       await refreshWorkspace();
       notify(`Quiz scored ${score}%.`, score >= 50 ? 'success' : 'info');
     } catch (err: any) {
       if (isBackendUnavailableError(err)) {
-        const list = getLocalAcademyData().enrollments;
-        const idx = list.findIndex((e) => e.courseId === activeCourse.id);
-        const cert = score >= 50 ? `VUS-CERT-${activeCourse.id}-${Date.now().toString().slice(-5)}` : null;
-        let updated: Enrollment[];
-        if (idx >= 0) {
-          updated = list.map((e, i) =>
-            i === idx
-              ? {
-                  ...e,
-                  quizScore: score,
-                  certificateCode: e.certificateCode || cert,
-                  completedAt: cert ? new Date().toISOString() : e.completedAt,
-                }
-              : e
-          );
-        } else {
-          updated = [
-            ...list,
-            {
-              id: -Date.now(),
-              courseId: activeCourse.id,
-              completedLessonIds: [],
-              quizScore: score,
-              certificateCode: cert,
-              completedAt: cert ? new Date().toISOString() : null,
-            },
-          ];
-        }
-        writeJson(STORAGE_KEYS.ACADEMY_ENROLLMENTS, updated);
-        setEnrollments(updated);
-        if (score >= 50) {
-          awardLocalXp(50);
-          recordLessonInMemory(`${activeCourse.title} Assessment`, 'completed');
-          touchStreak(true);
-          earnAiCredits(50, `Passed ${activeCourse.title} quiz`);
-        }
-        enqueueSync('POST', '/api/academy/progress', { courseId: activeCourse.id, quizScore: score });
-        await refreshWorkspace();
-        notify(`Quiz scored ${score}% — saved locally.`, score >= 50 ? 'success' : 'info');
+        enqueueSync('POST', '/api/academy/progress', { courseId: activeCourse.id, quizAnswers });
+        notify('You are offline. Your answers are saved and will be graded when you reconnect.', 'info');
       } else {
         notify(err.message || 'Could not submit quiz.', 'error');
       }

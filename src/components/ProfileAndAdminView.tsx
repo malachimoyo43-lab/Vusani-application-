@@ -74,6 +74,7 @@ export const ProfileAndAdminView: React.FC<{
       : null
   );
   const [adminData, setAdminData] = useState<any>(null);
+  const [uploadLogs, setUploadLogs] = useState<any[]>([]);
 
   const [upgradeForm, setUpgradeForm] = useState({
     displayName: '',
@@ -148,6 +149,9 @@ export const ProfileAndAdminView: React.FC<{
       if (profile?.role === 'admin') {
         const adm = await apiFetch<any>('/api/admin/overview');
         setAdminData(adm || null);
+        apiFetch<{ failed: any[] }>('/api/admin/upload-logs')
+          .then((res) => setUploadLogs(Array.isArray(res?.failed) ? res.failed : []))
+          .catch(() => setUploadLogs([]));
       }
     } catch {
       setLeaderboard(getLocalLeaderboard());
@@ -836,6 +840,52 @@ export const ProfileAndAdminView: React.FC<{
               </Card>
             ))}
           </div>
+
+          <Card className="space-y-2.5">
+            <h3 className="text-[16px] font-semibold">
+              Failed Video Uploads (Last 50) · {uploadLogs.length}
+            </h3>
+            {uploadLogs.length === 0 ? (
+              <p className="text-[12px]" style={{ color: c.grey }}>
+                No failed video uploads logged yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto max-h-64">
+                <table className="w-full text-left text-[11px] font-mono-num">
+                  <thead className="border-b" style={{ borderColor: subtleBorder }}>
+                    <tr>
+                      <th className="py-1.5 pr-2">Time</th>
+                      <th className="py-1.5 pr-2">User</th>
+                      <th className="py-1.5 pr-2">Size/Type</th>
+                      <th className="py-1.5 pr-2">Status</th>
+                      <th className="py-1.5">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: subtleBorder }}>
+                    {uploadLogs.slice(0, 50).map((lg: any, idx: number) => (
+                      <tr key={lg.id || idx}>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">
+                          {lg.ts ? new Date(lg.ts).toLocaleString() : '-'}
+                        </td>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">
+                          {lg.isGuest ? 'Guest' : lg.userId ?? '-'}
+                        </td>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">
+                          {lg.fileSize ? `${(lg.fileSize / (1024 * 1024)).toFixed(1)}MB` : '-'} · {lg.mimeType || '-'}
+                        </td>
+                        <td className="py-1.5 pr-2 font-bold text-red-600">
+                          {lg.httpStatus ?? '-'}
+                        </td>
+                        <td className="py-1.5 max-w-[260px] truncate">
+                          {lg.reason || '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
 
           <div className="grid lg:grid-cols-12 gap-3">
             <Card className="lg:col-span-7 space-y-3">

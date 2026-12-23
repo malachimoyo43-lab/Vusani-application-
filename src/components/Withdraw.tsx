@@ -14,12 +14,23 @@ interface WithdrawalRecord {
   createdAt: string;
 }
 
+interface LedgerEntry {
+  id: number;
+  type: string;
+  direction: string;
+  amountUsd: number;
+  reference: string;
+  groupId: string | null;
+  createdAt: string;
+}
+
 export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => void }> = ({
   onBalanceChange,
 }) => {
   const { theme: c } = useTheme();
   const [balance, setBalance] = useState(0);
   const [history, setHistory] = useState<WithdrawalRecord[]>([]);
+  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [showForm, setShowForm] = useState(false);
@@ -33,15 +44,23 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
   const loadWallet = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await apiFetch<{
-        realBalanceUsd: number;
-        withdrawals: WithdrawalRecord[];
-        orphanFundUsd: number;
-      }>('/api/wallet');
+      const [data, ledgerRes] = await Promise.all([
+        apiFetch<{
+          realBalanceUsd: number;
+          withdrawals: WithdrawalRecord[];
+          orphanFundUsd: number;
+        }>('/api/wallet'),
+        apiFetch<{
+          readOnly: boolean;
+          balanceUsd: number;
+          entries: LedgerEntry[];
+        }>('/api/wallet/ledger').catch(() => ({ readOnly: true, balanceUsd: 0, entries: [] })),
+      ]);
       const nextBal = Number(data?.realBalanceUsd || 0);
       setBalance(nextBal);
       onBalanceChange?.(nextBal);
       setHistory(Array.isArray(data?.withdrawals) ? data.withdrawals : []);
+      setLedger(Array.isArray(ledgerRes?.entries) ? ledgerRes.entries : []);
     } catch (err: any) {
       if (!isBackendUnavailableError(err)) {
         setErrorMsg(err?.message || 'Could not load balance.');
@@ -260,6 +279,22 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
           </div>
         )}
       </div>
+
+      {ledger.length > 0 && (
+        <div className="pt-2">
+          <p className="text-[14px] mb-2" style={{ color: c.grey }}>
+            Verified ledger (read-only)
+          </p>
+          {ledger.slice(0, 10).map((entry) => (
+            <Row
+              key={entry.id}
+              title={`${entry.type} · ${entry.reference}`}
+              sub={`${new Date(entry.createdAt).toLocaleDateString()}${entry.groupId ? ` · Group #${entry.groupId}` : ''}`}
+              right={`${entry.direction === 'CREDIT' ? '+' : '-'}$${Number(entry.amountUsd).toFixed(2)}`}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

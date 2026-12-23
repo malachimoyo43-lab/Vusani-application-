@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { spring as marketSpring } from '../lib/marketMotion.ts';
 import { AlertCircle, Check, Lock, RefreshCw, WifiOff, X } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
@@ -71,11 +72,13 @@ export function ToolChips<T extends string>({
   value,
   onChange,
   ariaLabel = 'Tool sections',
+  layoutId,
 }: {
   items: Array<ToolChipItem<T>>;
   value: T;
   onChange: (id: T) => void;
   ariaLabel?: string;
+  layoutId?: string;
 }) {
   const { theme: c, isDark } = useTheme();
   const reduced = usePrefersReducedMotion();
@@ -96,27 +99,41 @@ export function ToolChips<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
-            whileTap={reduced ? undefined : { scale: MOTION.pressedScale }}
-            transition={{ duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
+            whileTap={reduced ? undefined : { scale: layoutId ? 0.94 : MOTION.pressedScale }}
+            transition={layoutId && !reduced ? marketSpring : { duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
             onClick={() => {
               triggerHaptic('light');
               onChange(item.id);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2"
+            className="relative inline-flex items-center gap-1.5 px-3.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2"
             style={{
               height: 38,
               fontSize: 13,
               fontWeight: active ? 600 : 500,
-              backgroundColor: active ? `${c.primary}1F` : s.cardBg,
+              backgroundColor: layoutId ? (active ? 'transparent' : s.cardBg) : active ? `${c.primary}1F` : s.cardBg,
               color: active ? c.primary : c.text,
               borderWidth: 1,
               borderStyle: 'solid',
-              borderColor: active ? `${c.primary}55` : s.cardBorder,
+              borderColor: layoutId ? (active ? 'transparent' : s.cardBorder) : active ? `${c.primary}55` : s.cardBorder,
               ['--tw-ring-color' as any]: c.primary,
             }}
           >
-            <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2.2 : 1.8} />
-            <span>{item.label}</span>
+            {layoutId && active && (
+              <motion.span
+                layoutId={layoutId}
+                transition={reduced ? { duration: 0.1 } : marketSpring}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full"
+                style={{
+                  backgroundColor: `${c.primary}1F`,
+                  borderWidth: 1,
+                  borderStyle: 'solid',
+                  borderColor: `${c.primary}55`,
+                }}
+              />
+            )}
+            <Icon className="relative z-10 w-4 h-4 shrink-0" strokeWidth={active ? 2.2 : 1.8} />
+            <span className="relative z-10">{item.label}</span>
           </motion.button>
         );
       })}

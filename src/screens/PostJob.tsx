@@ -2,18 +2,14 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { getAiCreditsState, spendAiCredits } from '../lib/aiCredits.ts';
+import { apiFetch } from '../lib/api.ts';
 import {
-  getJobs,
   JOB_TYPES,
   JobCity,
   JobType,
-  saveJobs,
   validateJobPostAgainstScams,
-  VusaniJob,
   ZIM_CITIES,
 } from '../lib/jobs.ts';
-import { LocalPaymentMethod, simulateLocalPayment } from '../lib/payments.ts';
 
 export const PostJobScreen: React.FC = () => {
   const navigate = useNavigate();
@@ -29,13 +25,10 @@ export const PostJobScreen: React.FC = () => {
   const [requirements, setRequirements] = useState('');
   const [whatsappPhone, setWhatsappPhone] = useState('+26377');
   const [email, setEmail] = useState('');
-  const [payWith, setPayWith] = useState<'credits' | 'ecocash' | 'onemoney' | 'innbucks' | 'paynow'>('credits');
-  const [mobileNum, setMobileNum] = useState('077');
+  const [submitting, setSubmitting] = useState(false);
   const [blockError, setBlockError] = useState<string | null>(null);
 
-  const credits = getAiCreditsState();
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBlockError(null);
     const numSalary = Number(salaryUsd || 0);
@@ -52,49 +45,31 @@ export const PostJobScreen: React.FC = () => {
       return;
     }
 
-    if (payWith === 'credits') {
-      const res = spendAiCredits(200, `Posted Job: ${title}`);
-      if (!res.ok) {
-        setBlockError('Not enough AI Credits (need 200). Select EcoCash/OneMoney/InnBucks ($2) instead.');
-        return;
-      }
-    } else {
-      simulateLocalPayment({
-        title: `Job Post: ${title}`,
-        amountUsd: 2,
-        method: payWith as LocalPaymentMethod,
-        mobileOrAccount: mobileNum,
+    try {
+      setSubmitting(true);
+      await apiFetch('/api/jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: title.trim(),
+          companyName: companyName.trim(),
+          city,
+          areaAddress: areaAddress.trim(),
+          jobType,
+          salaryUsd: numSalary,
+          salaryPeriod,
+          description: description.trim(),
+          requirements: requirements.trim(),
+          whatsappPhone: whatsappPhone.trim(),
+          email: email.trim(),
+        }),
       });
+      notify('Job published! Verification badge is added after admin review.', 'success');
+      navigate('/jobs');
+    } catch (err: any) {
+      setBlockError(err?.message || 'Could not publish job listing.');
+    } finally {
+      setSubmitting(false);
     }
-
-    const created: VusaniJob = {
-      id: `job-${Date.now()}`,
-      title: title.trim(),
-      companyName: companyName.trim(),
-      companyVerified: areaAddress.trim().length >= 8 && email.includes('@'),
-      city,
-      areaAddress: areaAddress.trim(),
-      jobType,
-      salaryUsd: numSalary,
-      salaryPeriod,
-      description: description.trim(),
-      requirements: requirements.trim(),
-      whatsappPhone: whatsappPhone.trim(),
-      email: email.trim(),
-      status: 'open',
-      scamFlagsCount: 0,
-      postedByOwner: true,
-      createdAt: new Date().toISOString(),
-    };
-
-    saveJobs([created, ...getJobs()]);
-    notify(
-      created.companyVerified
-        ? '✅ Job published with Verified Company Badge!'
-        : '✅ Job published on Vusani Jobs!',
-      'success'
-    );
-    navigate('/jobs');
   };
 
   return (
@@ -112,7 +87,7 @@ export const PostJobScreen: React.FC = () => {
         className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4"
       >
         <div>
-          <p className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">HIRE HONEST TALENT · $2 OR 200 CREDITS</p>
+          <p className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">HIRE HONEST TALENT · ANTI-SCAM CHECKED</p>
           <h1 className="font-display text-2xl font-bold mt-1">Post a Job on Vusani</h1>
         </div>
 
@@ -254,36 +229,17 @@ export const PostJobScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Posting Fee Payment */}
-        <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] space-y-2.5">
-          <p className="text-xs font-bold">Job Listing Fee (200 AI Credits or $2 USD)</p>
-          <select
-            value={payWith}
-            onChange={(e) => setPayWith(e.target.value as any)}
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] px-3 py-2 text-xs"
-          >
-            <option value="credits">Use 200 AI Credits (Balance: {credits.balance})</option>
-            <option value="ecocash">EcoCash ($2 USD)</option>
-            <option value="onemoney">OneMoney ($2 USD)</option>
-            <option value="innbucks">InnBucks ($2 USD)</option>
-            <option value="paynow">Paynow ($2 USD)</option>
-          </select>
-          {payWith !== 'credits' && (
-            <input
-              value={mobileNum}
-              onChange={(e) => setMobileNum(e.target.value)}
-              placeholder="Mobile number (077...)"
-              className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] px-3 py-2 text-xs"
-            />
-          )}
+        <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] text-xs opacity-80">
+          Every listing is screened automatically against fee scams. The Verified Company badge is granted only after admin review.
         </div>
 
         <button
           type="submit"
-          className="w-full py-3 rounded-2xl bg-[#0F5F2F] text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+          disabled={submitting}
+          className="w-full py-3 rounded-2xl bg-[#0F5F2F] text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60"
         >
           <ShieldCheck className="w-4 h-4" />
-          Check Anti-Scam Shield &amp; Publish Job
+          {submitting ? 'Publishing...' : 'Check Anti-Scam Shield & Publish Job'}
         </button>
       </form>
     </div>

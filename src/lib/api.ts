@@ -189,7 +189,12 @@ export async function apiFetch<T = any>(
         : res.status === 401
           ? 'Unauthorized - please login again'
           : `Request failed with status ${res.status}`;
-    throw new Error(message);
+    const err = new Error(message) as Error & { status?: number; code?: string };
+    err.status = res.status;
+    if (typeof data === 'object' && data && 'code' in data) {
+      err.code = String((data as any).code);
+    }
+    throw err;
   }
 
   if (path.startsWith('/api/')) {

@@ -9,9 +9,17 @@ import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 const execFileAsync = promisify(execFile);
 import { db, isTransientDbConnectionError, withDbRetry } from '../db/index.ts';
 import {
+  parsePaynowFormResponse,
+  parseSafePaynowPollUrl,
+  signPaynowFields,
+  verifyPaynowSignature,
+} from './paynow.ts';
+import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
+import {
   academyCourses,
   academyEnrollments,
   achievements,
+  adminAuditLogs,
   aiConversations,
   aiMessages,
   businesses,
@@ -32,6 +40,7 @@ import {
   marketplaceOrders,
   marketplaceReviews,
   moderationReports,
+  notifications,
   paymentOrders,
   platformSettings,
   tutorials,
@@ -47,7 +56,6 @@ import {
 import {
   awardUserXp,
   ensureEcosystemCatalogSeeded,
-  INITIAL_ADMIN_EMAIL,
   touchUserLoginActivity,
 } from '../db/users.ts';
 import {
@@ -76,7 +84,7 @@ import {
   synthesizeNaturalSpeech,
 } from './ai.ts';
 import { checkEnv, env } from './env.ts';
-import { getLiveMarketSnapshot } from './marketData.ts';
+import { getLiveMarketSnapshot, MARKET_UNIVERSE } from './marketData.ts';
 import {
   detectRealVideoExt,
   isReservedName,
@@ -91,6 +99,62 @@ apiRouter.use(async (_req, _res, next) => {
   await ensureEcosystemCatalogSeeded();
   next();
 });
+
+async function verifyOwnedBusinessId(userId: number, rawBusinessId: unknown): Promise<number | null> {
+  if (rawBusinessId === undefined || rawBusinessId === null || rawBusinessId === '') return null;
+  const bId = Number(rawBusinessId);
+  if (!Number.isInteger(bId) || bId <= 0) return null;
+  const [row] = await db
+    .select({ id: businesses.id })
+    .from(businesses)
+    .where(and(eq(businesses.id, bId), eq(businesses.userId, userId)))
+    .limit(1);
+  return row ? row.id : null;
+}
+
+async function createNotification(params: {
+  userId: number;
+  category?: string;
+  title: string;
+  body?: string;
+  channel?: 'in_app' | 'email';
+  deliveryStatus?: 'queued' | 'delivered' | 'failed';
+  metadataJson?: Record<string, unknown>;
+}) {
+  try {
+    await db.insert(notifications).values({
+      userId: params.userId,
+      category: params.category || 'account',
+      title: params.title.slice(0, 140),
+      body: (params.body || '').slice(0, 600),
+      channel: params.channel || 'in_app',
+      deliveryStatus: params.deliveryStatus || 'delivered',
+      metadataJson: params.metadataJson || {},
+    });
+  } catch (err) {
+    console.warn('Notification insert skipped:', err);
+  }
+}
+
+async function logAdminAudit(params: {
+  adminUserId: number;
+  action: string;
+  targetType: string;
+  targetId: string | number;
+  detailsJson?: Record<string, unknown>;
+}) {
+  try {
+    await db.insert(adminAuditLogs).values({
+      adminUserId: params.adminUserId,
+      action: params.action,
+      targetType: params.targetType,
+      targetId: String(params.targetId),
+      detailsJson: params.detailsJson || {},
+    });
+  } catch (err) {
+    console.warn('Admin audit log skipped:', err);
+  }
+}
 
 // ================= PUBLIC ENDPOINTS =================
 
@@ -180,7 +244,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
     }
 
     const requestedRole = String(role || 'buyer').trim().toLowerCase();
-    if (!ALLOWED_SIGNUP_ROLES.includes(requestedRole) && normalizedEmail !== INITIAL_ADMIN_EMAIL.toLowerCase()) {
+    if (!ALLOWED_SIGNUP_ROLES.includes(requestedRole)) {
       return res.status(400).json({ error: 'Signup role must be Buyer or Seller.' });
     }
 
@@ -217,8 +281,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
       }
     }
 
-    const assignedRole =
-      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase() ? 'admin' : requestedRole;
+    const assignedRole = requestedRole;
 
     const today = new Date().toISOString().slice(0, 10);
     const uid = `vusani_${crypto.randomUUID()}`;
@@ -422,11 +485,10 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
     }
 
     const requestedRole = String(role || 'buyer').trim().toLowerCase();
-    if (!ALLOWED_SIGNUP_ROLES.includes(requestedRole) && normalizedEmail !== INITIAL_ADMIN_EMAIL.toLowerCase()) {
+    if (!ALLOWED_SIGNUP_ROLES.includes(requestedRole)) {
       return res.status(400).json({ error: 'Account role must be Buyer or Seller.' });
     }
-    const assignedRole =
-      normalizedEmail === INITIAL_ADMIN_EMAIL.toLowerCase() ? 'admin' : requestedRole;
+    const assignedRole = requestedRole;
 
     const [updated] = await db
       .update(users)
@@ -1068,8 +1130,13 @@ apiRouter.get('/ai/provider-status', (_req: Request, res: Response) => {
   });
 });
 
-apiRouter.post('/chat', async (req: Request, res: Response) => {
+apiRouter.post('/chat', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
     const { message, history = [], mode = 'business', customSystemPrompt, system, attachmentBase64, attachmentMimeType } = req.body ?? {};
     const cleanMsg = String(message || '').trim();
     if (!cleanMsg) {
@@ -1088,6 +1155,10 @@ apiRouter.post('/chat', async (req: Request, res: Response) => {
       attachmentBase64: typeof attachmentBase64 === 'string' ? attachmentBase64 : undefined,
       attachmentMimeType: typeof attachmentMimeType === 'string' ? attachmentMimeType : undefined,
     });
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
     res.json({
       reply: {
         id: Date.now(),
@@ -1102,8 +1173,13 @@ apiRouter.post('/chat', async (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/ai/tts', async (req: Request, res: Response) => {
+apiRouter.post('/ai/tts', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
     const { text, voice, style, language, expressive } = req.body ?? {};
     const raw = String(text || '').trim();
     if (!raw) {
@@ -1116,6 +1192,10 @@ apiRouter.post('/ai/tts', async (req: Request, res: Response) => {
       language: typeof language === 'string' ? language.slice(0, 16) : 'en-US',
       expressive: Boolean(expressive),
     });
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
     res.json(audio);
   } catch (error: any) {
     console.error('AI TTS error:', error);
@@ -1123,8 +1203,13 @@ apiRouter.post('/ai/tts', async (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/ai/call-reply', async (req: Request, res: Response) => {
+apiRouter.post('/ai/call-reply', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
     const { message, history = [], customSystemPrompt } = req.body ?? {};
     const cleanMsg = String(message || '').trim();
     if (!cleanMsg) {
@@ -1142,6 +1227,10 @@ apiRouter.post('/ai/call-reply', async (req: Request, res: Response) => {
       mode: 'business',
       customSystemPrompt: voicePrompt,
     });
+    await db
+      .update(users)
+      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+      .where(eq(users.id, user.id));
     const cfg = getOpenSourceAiConfig();
     res.json({
       replyText,
@@ -1230,6 +1319,9 @@ apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest,
 apiRouter.patch('/business-plans/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid business plan ID.' });
+    }
     const { sections, businessName } = req.body ?? {};
     const [updated] = await db
       .update(businessPlans)
@@ -1316,9 +1408,17 @@ apiRouter.post('/ideas/generate', requireAuth, async (req: AuthRequest, res: Res
 
 apiRouter.delete('/ideas/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    await db
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid idea ID.' });
+    }
+    const [deleted] = await db
       .delete(businessIdeas)
-      .where(and(eq(businessIdeas.id, Number(req.params.id)), eq(businessIdeas.userId, req.dbUser!.id)));
+      .where(and(eq(businessIdeas.id, id), eq(businessIdeas.userId, req.dbUser!.id)))
+      .returning({ id: businessIdeas.id });
+    if (!deleted) {
+      return res.status(404).json({ error: 'Idea not found.' });
+    }
     res.json({ deleted: true });
   } catch (error) {
     console.error('Delete idea error:', error);
@@ -1355,11 +1455,12 @@ apiRouter.post('/finance/transactions', requireAuth, async (req: AuthRequest, re
       return res.status(400).json({ error: 'Amount must be a valid non-negative number.' });
     }
 
+    const ownedBusinessId = await verifyOwnedBusinessId(user.id, businessId);
     const [created] = await db
       .insert(financialTransactions)
       .values({
         userId: user.id,
-        businessId: businessId ? Number(businessId) : null,
+        businessId: ownedBusinessId,
         type: ['income', 'expense', 'sale'].includes(type) ? type : 'expense',
         category: String(category),
         amount: numAmount,
@@ -1386,9 +1487,15 @@ apiRouter.post('/finance/transactions', requireAuth, async (req: AuthRequest, re
 
 apiRouter.delete('/finance/transactions/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    await db
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid transaction ID.' });
+    }
+    const [deleted] = await db
       .delete(financialTransactions)
-      .where(and(eq(financialTransactions.id, Number(req.params.id)), eq(financialTransactions.userId, req.dbUser!.id)));
+      .where(and(eq(financialTransactions.id, id), eq(financialTransactions.userId, req.dbUser!.id)))
+      .returning({ id: financialTransactions.id });
+    if (!deleted) return res.status(404).json({ error: 'Transaction not found.' });
     res.json({ deleted: true });
   } catch (error) {
     console.error('Delete transaction error:', error);
@@ -1400,11 +1507,12 @@ apiRouter.post('/finance/budgets', requireAuth, async (req: AuthRequest, res: Re
   try {
     const { category, limitAmount, period, currency, businessId } = req.body ?? {};
     if (!category || !limitAmount) return res.status(400).json({ error: 'Category and limit amount required.' });
+    const ownedBusinessId = await verifyOwnedBusinessId(req.dbUser!.id, businessId);
     const [created] = await db
       .insert(financialBudgets)
       .values({
         userId: req.dbUser!.id,
-        businessId: businessId ? Number(businessId) : null,
+        businessId: ownedBusinessId,
         category: String(category),
         limitAmount: Number(limitAmount),
         period: String(period || 'Monthly'),
@@ -1431,12 +1539,13 @@ apiRouter.post('/finance/invoices', requireAuth, async (req: AuthRequest, res: R
     }));
     const totalAmount = cleanItems.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0);
     const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+    const ownedBusinessId = await verifyOwnedBusinessId(req.dbUser!.id, businessId);
 
     const [created] = await db
       .insert(invoices)
       .values({
         userId: req.dbUser!.id,
-        businessId: businessId ? Number(businessId) : null,
+        businessId: ownedBusinessId,
         invoiceNumber,
         clientName: String(clientName),
         clientEmail: String(clientEmail || ''),
@@ -1457,6 +1566,10 @@ apiRouter.post('/finance/invoices', requireAuth, async (req: AuthRequest, res: R
 
 apiRouter.patch('/finance/invoices/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid invoice ID.' });
+    }
     const { status } = req.body ?? {};
     if (!['draft', 'sent', 'paid'].includes(status)) {
       return res.status(400).json({ error: 'Invalid invoice status.' });
@@ -1464,8 +1577,9 @@ apiRouter.patch('/finance/invoices/:id/status', requireAuth, async (req: AuthReq
     const [updated] = await db
       .update(invoices)
       .set({ status })
-      .where(and(eq(invoices.id, Number(req.params.id)), eq(invoices.userId, req.dbUser!.id)))
+      .where(and(eq(invoices.id, id), eq(invoices.userId, req.dbUser!.id)))
       .returning();
+    if (!updated) return res.status(404).json({ error: 'Invoice not found.' });
     res.json({ invoice: updated });
   } catch (error) {
     console.error('Update invoice error:', error);
@@ -1510,17 +1624,33 @@ apiRouter.post('/creative/generate', requireAuth, async (req: AuthRequest, res: 
       accentColor: String(accentColor || '#B7F36B'),
     });
 
-    // Sanitize SVG to ensure no script tags or inline event handlers
+    // Sanitize SVG to strip scripts, embedded HTML, external refs, event handlers, and javascript: URIs
     const safeSvg = String(generated.svgMarkup || '')
       .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-      .replace(/\son\w+="[^"]*"/gi, '')
-      .replace(/\son\w+='[^']*'/gi, '');
+      .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/<(?:iframe|object|embed|link)[^>]*\/?>/gi, '')
+      .replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
+      .replace(/\son\w+\s*=\s*'[^']*'/gi, '')
+      .replace(/(?:href|xlink:href)\s*=\s*["']\s*(?:javascript:|data:text\/html)[^"']*["']/gi, '');
+
+    let verifiedBusinessId: number | null = null;
+    if (businessId !== undefined && businessId !== null && businessId !== '') {
+      const bId = Number(businessId);
+      if (Number.isInteger(bId) && bId > 0) {
+        const [ownedBiz] = await db
+          .select({ id: businesses.id })
+          .from(businesses)
+          .where(and(eq(businesses.id, bId), eq(businesses.userId, user.id)))
+          .limit(1);
+        if (ownedBiz) verifiedBusinessId = ownedBiz.id;
+      }
+    }
 
     const [created] = await db
       .insert(creativeAssets)
       .values({
         userId: user.id,
-        businessId: businessId ? Number(businessId) : null,
+        businessId: verifiedBusinessId,
         assetType: String(assetType || 'social_graphic'),
         platform: String(platform || 'instagram'),
         title: String(generated.title || businessName),
@@ -1586,11 +1716,12 @@ apiRouter.post('/documents/generate', requireAuth, async (req: AuthRequest, res:
       currency: String(currency || 'USD'),
     });
 
+    const ownedBusinessId = await verifyOwnedBusinessId(user.id, businessId);
     const [created] = await db
       .insert(generatedDocuments)
       .values({
         userId: user.id,
-        businessId: businessId ? Number(businessId) : null,
+        businessId: ownedBusinessId,
         docType: String(docType),
         title: generated.title,
         content: generated.content,
@@ -1614,6 +1745,10 @@ apiRouter.post('/documents/generate', requireAuth, async (req: AuthRequest, res:
 
 apiRouter.patch('/documents/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid document ID.' });
+    }
     const { title, content } = req.body ?? {};
     const [updated] = await db
       .update(generatedDocuments)
@@ -1621,8 +1756,9 @@ apiRouter.patch('/documents/:id', requireAuth, async (req: AuthRequest, res: Res
         title: title ? String(title) : undefined,
         content: content !== undefined ? String(content) : undefined,
       })
-      .where(and(eq(generatedDocuments.id, Number(req.params.id)), eq(generatedDocuments.userId, req.dbUser!.id)))
+      .where(and(eq(generatedDocuments.id, id), eq(generatedDocuments.userId, req.dbUser!.id)))
       .returning();
+    if (!updated) return res.status(404).json({ error: 'Document not found.' });
     res.json({ document: updated });
   } catch (error) {
     console.error('Update document error:', error);
@@ -2202,11 +2338,8 @@ apiRouter.get('/marketplace/orders/:id/tracking', requireAuth, async (req: AuthR
   }
 });
 
-apiRouter.post('/admin/orders/:id/tracking', requireAuth, async (req: AuthRequest, res: Response) => {
+apiRouter.post('/admin/orders/:id/tracking', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    if (req.dbUser!.role !== 'admin') {
-      return res.status(403).json({ error: 'Admin only: internal Vusani rider dispatch.' });
-    }
     const orderId = Number(req.params.id);
     const { lat, lng, status } = req.body ?? {};
     if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
@@ -2405,7 +2538,17 @@ apiRouter.get('/academy', requireAuth, async (req: AuthRequest, res: Response) =
       db.select().from(academyCourses).where(eq(academyCourses.isPublished, true)).orderBy(academyCourses.id),
       db.select().from(academyEnrollments).where(eq(academyEnrollments.userId, req.dbUser!.id)),
     ]);
-    res.json({ courses, enrollments });
+    // Never expose correct quiz answer indexes to clients
+    const sanitizedCourses = courses.map((course) => ({
+      ...course,
+      quiz: Array.isArray(course.quiz)
+        ? course.quiz.map((q) => ({
+            question: q.question,
+            options: Array.isArray(q.options) ? q.options : [],
+          }))
+        : [],
+    }));
+    res.json({ courses: sanitizedCourses, enrollments });
   } catch (error) {
     console.error('Academy load error:', error);
     res.status(500).json({ error: 'Failed to load courses.' });
@@ -2415,10 +2558,43 @@ apiRouter.get('/academy', requireAuth, async (req: AuthRequest, res: Response) =
 apiRouter.post('/academy/progress', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
-    const { courseId, lessonId, quizScore } = req.body ?? {};
+    const { courseId, lessonId, quizAnswers } = req.body ?? {};
     const cid = Number(courseId);
+    if (!Number.isInteger(cid) || cid <= 0) {
+      return res.status(400).json({ error: 'Invalid course ID.' });
+    }
     const [course] = await db.select().from(academyCourses).where(eq(academyCourses.id, cid)).limit(1);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
+
+    const validLessonIds = new Set(
+      (Array.isArray(course.lessons) ? course.lessons : []).map((l) => String(l.id))
+    );
+    let cleanLessonId: string | null = null;
+    if (lessonId !== undefined && lessonId !== null && lessonId !== '') {
+      const candidate = String(lessonId);
+      if (!validLessonIds.has(candidate)) {
+        return res.status(400).json({ error: 'Invalid lesson ID for this course.' });
+      }
+      cleanLessonId = candidate;
+    }
+
+    // Server-side quiz grading only (client-supplied quizScore is ignored)
+    let gradedScore: number | null = null;
+    if (quizAnswers !== undefined && quizAnswers !== null) {
+      const quizList = Array.isArray(course.quiz) ? course.quiz : [];
+      if (quizList.length === 0) {
+        return res.status(400).json({ error: 'This course has no assessment quiz.' });
+      }
+      const answersObj = typeof quizAnswers === 'object' ? (quizAnswers as Record<string, unknown>) : {};
+      let correct = 0;
+      for (let i = 0; i < quizList.length; i++) {
+        const picked = Number(answersObj[String(i)]);
+        if (Number.isInteger(picked) && picked === quizList[i].correctIndex) {
+          correct += 1;
+        }
+      }
+      gradedScore = Math.round((correct / quizList.length) * 100);
+    }
 
     const existing = await db
       .select()
@@ -2426,16 +2602,25 @@ apiRouter.post('/academy/progress', requireAuth, async (req: AuthRequest, res: R
       .where(and(eq(academyEnrollments.userId, user.id), eq(academyEnrollments.courseId, cid)))
       .limit(1);
 
-    let completedLessonIds: string[] = existing[0]?.completedLessonIds ?? [];
-    if (lessonId && !completedLessonIds.includes(String(lessonId))) {
-      completedLessonIds = [...completedLessonIds, String(lessonId)];
+    const prevLessons: string[] = existing[0]?.completedLessonIds ?? [];
+    let completedLessonIds: string[] = prevLessons;
+    let addedNewLesson = false;
+    if (cleanLessonId && !completedLessonIds.includes(cleanLessonId)) {
+      completedLessonIds = [...completedLessonIds, cleanLessonId];
+      addedNewLesson = true;
     }
 
-    const allLessonsDone = completedLessonIds.length >= course.lessons.length;
-    const passedQuiz = quizScore !== undefined ? Number(quizScore) >= 50 : (existing[0]?.quizScore ?? 0) >= 50;
+    const prevScore = existing[0]?.quizScore ?? null;
+    const nextScore =
+      gradedScore !== null ? (prevScore === null ? gradedScore : Math.max(prevScore, gradedScore)) : prevScore;
+    const newlyPassedQuiz = gradedScore !== null && gradedScore >= 50 && (prevScore === null || prevScore < 50);
+
+    const allLessonsDone = validLessonIds.size > 0 && completedLessonIds.length >= validLessonIds.size;
+    const passedQuiz = nextScore !== null && nextScore >= 50;
     const certificateCode =
       allLessonsDone && passedQuiz
-        ? existing[0]?.certificateCode || `VUS-${cid}-${user.id}-${Date.now().toString().slice(-4)}`
+        ? existing[0]?.certificateCode ||
+          `VUS-${cid}-${user.id}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
         : existing[0]?.certificateCode || null;
 
     if (existing.length > 0) {
@@ -2443,14 +2628,19 @@ apiRouter.post('/academy/progress', requireAuth, async (req: AuthRequest, res: R
         .update(academyEnrollments)
         .set({
           completedLessonIds,
-          quizScore: quizScore !== undefined ? Number(quizScore) : existing[0].quizScore,
+          quizScore: nextScore,
           certificateCode,
           completedAt: certificateCode && !existing[0].completedAt ? new Date() : existing[0].completedAt,
         })
         .where(eq(academyEnrollments.id, existing[0].id))
         .returning();
-      await awardUserXp(user.id, 35);
-      return res.json({ enrollment: updated });
+      const xpToAward = (addedNewLesson ? 35 : 0) + (newlyPassedQuiz ? 50 : 0);
+      if (xpToAward > 0) await awardUserXp(user.id, xpToAward);
+      return res.json({
+        enrollment: updated,
+        quizScore: gradedScore,
+        xpAwarded: xpToAward,
+      });
     } else {
       const [created] = await db
         .insert(academyEnrollments)
@@ -2458,17 +2648,50 @@ apiRouter.post('/academy/progress', requireAuth, async (req: AuthRequest, res: R
           userId: user.id,
           courseId: cid,
           completedLessonIds,
-          quizScore: quizScore !== undefined ? Number(quizScore) : null,
+          quizScore: nextScore,
           certificateCode,
           completedAt: certificateCode ? new Date() : null,
         })
         .returning();
-      await awardUserXp(user.id, 45);
-      return res.status(201).json({ enrollment: created });
+      const xpToAward = (addedNewLesson ? 45 : 0) + (newlyPassedQuiz ? 50 : 0);
+      if (xpToAward > 0) await awardUserXp(user.id, xpToAward);
+      return res.status(201).json({
+        enrollment: created,
+        quizScore: gradedScore,
+        xpAwarded: xpToAward,
+      });
     }
   } catch (error) {
     console.error('Academy progress error:', error);
     res.status(500).json({ error: 'Failed to update course progress.' });
+  }
+});
+
+apiRouter.get('/academy/certificates/verify/:code', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const code = String(req.params.code || '').trim().slice(0, 64);
+    if (!/^VUS-[A-Za-z0-9-]+$/.test(code)) {
+      return res.status(400).json({ valid: false, error: 'Invalid certificate code format.' });
+    }
+    const [row] = await db
+      .select({
+        certificateCode: academyEnrollments.certificateCode,
+        completedAt: academyEnrollments.completedAt,
+        quizScore: academyEnrollments.quizScore,
+        courseTitle: academyCourses.title,
+        holderName: users.displayName,
+      })
+      .from(academyEnrollments)
+      .innerJoin(academyCourses, eq(academyEnrollments.courseId, academyCourses.id))
+      .innerJoin(users, eq(academyEnrollments.userId, users.id))
+      .where(eq(academyEnrollments.certificateCode, code))
+      .limit(1);
+
+    if (!row) return res.status(404).json({ valid: false, error: 'Certificate not found.' });
+    res.json({ valid: true, certificate: row });
+  } catch (error) {
+    console.error('Verify certificate error:', error);
+    res.status(500).json({ valid: false, error: 'Failed to verify certificate.' });
   }
 });
 
@@ -2503,16 +2726,35 @@ apiRouter.get('/market-hub/simulator', requireAuth, async (req: AuthRequest, res
   }
 });
 
+const ALLOWED_MARKET_SYMBOLS = new Set(MARKET_UNIVERSE.map((m) => m.id));
+
 apiRouter.post('/market-hub/simulator/trade', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
-    const { symbol, direction, units, entryPrice, notes, journalReason } = req.body ?? {};
-    if (!symbol || !direction || !units || !entryPrice) {
-      return res.status(400).json({ error: 'Symbol, direction, units, and entry price are required.' });
+    const { symbol, direction, units, notes, journalReason } = req.body ?? {};
+    const cleanSymbol = String(symbol || '').trim().toUpperCase();
+    const cleanDirection = String(direction || '').trim().toUpperCase();
+    const qty = Number(units);
+
+    if (!ALLOWED_MARKET_SYMBOLS.has(cleanSymbol)) {
+      return res.status(400).json({ error: 'Unsupported market symbol.' });
     }
-    const qty = Math.max(0.01, Number(units));
-    const price = Math.max(0.0001, Number(entryPrice));
-    const positionCost = qty * price;
+    if (cleanDirection !== 'BUY' && cleanDirection !== 'SELL') {
+      return res.status(400).json({ error: 'Direction must be BUY or SELL.' });
+    }
+    if (!Number.isFinite(qty) || qty < 0.01 || qty > 100000) {
+      return res.status(400).json({ error: 'Units must be between 0.01 and 100,000.' });
+    }
+
+    // Authoritative server-side live quote (never trust client-supplied entryPrice)
+    const snapshot = await getLiveMarketSnapshot(cleanSymbol, '15m');
+    const liveQuote = snapshot.quotes.find((q) => q.symbol === cleanSymbol);
+    const livePrice = Number(liveQuote?.price || 0);
+    if (!Number.isFinite(livePrice) || livePrice <= 0) {
+      return res.status(503).json({ error: 'Live market price temporarily unavailable. Try again shortly.' });
+    }
+
+    const positionCost = qty * livePrice;
     if (positionCost > user.virtualBalance * 5) {
       return res.status(400).json({ error: 'Simulated position exceeds virtual margin limit.' });
     }
@@ -2521,11 +2763,11 @@ apiRouter.post('/market-hub/simulator/trade', requireAuth, async (req: AuthReque
       .insert(virtualTrades)
       .values({
         userId: user.id,
-        symbol: String(symbol),
-        direction: direction === 'SELL' ? 'SELL' : 'BUY',
+        symbol: cleanSymbol,
+        direction: cleanDirection,
         units: qty,
-        entryPrice: price,
-        notes: String(notes || journalReason || 'Educational simulated practice position'),
+        entryPrice: livePrice,
+        notes: String(notes || journalReason || 'Educational simulated practice position').slice(0, 600),
         journalReason: String(journalReason || notes || '').slice(0, 600),
       })
       .returning();
@@ -2542,42 +2784,75 @@ apiRouter.post('/market-hub/simulator/close/:id', requireAuth, async (req: AuthR
   try {
     const user = req.dbUser!;
     const tradeId = Number(req.params.id);
-    const { exitPrice, journalLesson } = req.body ?? {};
-    const [trade] = await db
+    if (!Number.isInteger(tradeId) || tradeId <= 0) {
+      return res.status(400).json({ error: 'Invalid trade ID.' });
+    }
+    const { journalLesson } = req.body ?? {};
+
+    const [openTrade] = await db
       .select()
       .from(virtualTrades)
       .where(and(eq(virtualTrades.id, tradeId), eq(virtualTrades.userId, user.id)))
       .limit(1);
 
-    if (!trade || trade.status === 'closed') {
-      return res.status(404).json({ error: 'Open virtual trade not found.' });
+    if (!openTrade) return res.status(404).json({ error: 'Virtual trade not found.' });
+    if (openTrade.status === 'closed') {
+      return res.status(409).json({ error: 'Virtual trade is already closed.' });
     }
 
-    const closePrice = Number(exitPrice || trade.entryPrice);
-    const pnl =
-      trade.direction === 'BUY'
-        ? (closePrice - trade.entryPrice) * trade.units
-        : (trade.entryPrice - closePrice) * trade.units;
+    // Authoritative server-side live exit price (never trust client-supplied exitPrice)
+    const snapshot = await getLiveMarketSnapshot(openTrade.symbol, '15m');
+    const liveQuote = snapshot.quotes.find((q) => q.symbol === openTrade.symbol);
+    const closePrice = Number(liveQuote?.price || 0);
+    if (!Number.isFinite(closePrice) || closePrice <= 0) {
+      return res.status(503).json({ error: 'Live market price temporarily unavailable. Try again shortly.' });
+    }
 
-    const [updatedTrade] = await db
-      .update(virtualTrades)
-      .set({
-        exitPrice: closePrice,
-        pnl: Number(pnl.toFixed(2)),
-        status: 'closed',
-        journalLesson: journalLesson ? String(journalLesson).slice(0, 600) : trade.journalLesson,
-        closedAt: new Date(),
-      })
-      .where(eq(virtualTrades.id, trade.id))
-      .returning();
+    const pnl = Number(
+      (
+        openTrade.direction === 'BUY'
+          ? (closePrice - openTrade.entryPrice) * openTrade.units
+          : (openTrade.entryPrice - closePrice) * openTrade.units
+      ).toFixed(2)
+    );
 
-    const nextBalance = Number((user.virtualBalance + pnl).toFixed(2));
-    await db
-      .update(users)
-      .set({ virtualBalance: nextBalance })
-      .where(eq(users.id, user.id));
+    const outcome = await db.transaction(async (tx) => {
+      const [closedTrade] = await tx
+        .update(virtualTrades)
+        .set({
+          exitPrice: closePrice,
+          pnl,
+          status: 'closed',
+          journalLesson: journalLesson ? String(journalLesson).slice(0, 600) : openTrade.journalLesson,
+          closedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(virtualTrades.id, tradeId),
+            eq(virtualTrades.userId, user.id),
+            eq(virtualTrades.status, 'open')
+          )
+        )
+        .returning();
 
-    res.json({ trade: updatedTrade, virtualBalance: nextBalance });
+      if (!closedTrade) return null;
+
+      const [updatedUser] = await tx
+        .update(users)
+        .set({
+          virtualBalance: sql`GREATEST(0, ROUND((${users.virtualBalance} + ${pnl})::numeric, 2)::real)`,
+        })
+        .where(eq(users.id, user.id))
+        .returning({ virtualBalance: users.virtualBalance });
+
+      return { trade: closedTrade, virtualBalance: updatedUser.virtualBalance };
+    });
+
+    if (!outcome) {
+      return res.status(409).json({ error: 'Virtual trade is already closed.' });
+    }
+
+    res.json(outcome);
   } catch (error) {
     console.error('Close virtual trade error:', error);
     res.status(500).json({ error: 'Failed to close virtual trade.' });
@@ -2587,6 +2862,9 @@ apiRouter.post('/market-hub/simulator/close/:id', requireAuth, async (req: AuthR
 apiRouter.patch('/market-hub/simulator/trade/:id/journal', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tradeId = Number(req.params.id);
+    if (!Number.isInteger(tradeId) || tradeId <= 0) {
+      return res.status(400).json({ error: 'Invalid trade ID.' });
+    }
     const { journalReason, journalLesson } = req.body ?? {};
     const [updated] = await db
       .update(virtualTrades)
@@ -2645,58 +2923,64 @@ apiRouter.get('/market-hub/lessons/progress', requireAuth, async (req: AuthReque
 apiRouter.post('/market-hub/lessons/complete', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
-    const rawId = String(req.body?.lessonId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
-    const lessonTitle = String(req.body?.lessonTitle || 'Market Hub Lesson').trim();
-    const requestedXp = Number(req.body?.xpReward || 20);
-    const requestedVirtualBonus = Number(req.body?.virtualBonus || 100);
-    if (!rawId) {
-      return res.status(400).json({ error: 'Valid lessonId is required.' });
+    const rawId = String(req.body?.lessonId || '').trim();
+    const match = /^(?:lesson-)?([1-9]|[12][0-9]|30)$/.exec(rawId);
+    if (!match) {
+      return res.status(400).json({ error: 'Valid lessonId (1–30) is required.' });
     }
-
+    const lessonNum = Number(match[1]);
+    const lessonTitle = String(req.body?.lessonTitle || `Market Hub Lesson ${lessonNum}`).trim();
     const badgeKey = `market_lesson_${rawId.slice(0, 40)}`;
-    const existing = await db
-      .select()
-      .from(achievements)
-      .where(eq(achievements.userId, user.id));
 
-    const alreadyCompleted = existing.some((a) => a.badgeKey === badgeKey);
+    // Fixed server-controlled rewards (client xpReward / virtualBonus are ignored)
+    const safeXp = lessonNum === 30 ? 500 : lessonNum === 20 ? 200 : lessonNum === 10 ? 100 : 25;
+    const safeVirtual = lessonNum === 30 ? 1000 : lessonNum === 20 ? 500 : lessonNum === 10 ? 600 : 100;
+
+    let alreadyCompleted = false;
     let xpAwarded = 0;
     let virtualBonusAdded = 0;
     let nextVirtualBalance = user.virtualBalance;
 
-    if (!alreadyCompleted) {
-      const safeXp =
-        rawId === 'lesson-30' || rawId === '30'
-          ? 500
-          : rawId === 'lesson-20' || rawId === '20'
-            ? 200
-            : rawId === 'lesson-10' || rawId === '10'
-              ? 100
-              : Math.min(500, Math.max(15, requestedXp));
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(achievements).values({
+          userId: user.id,
+          badgeKey,
+          title: `Market Lesson: ${lessonTitle.slice(0, 56)}`,
+          description: 'Completed an interactive Market Hub trading lesson.',
+          xpAwarded: safeXp,
+        });
 
-      const safeVirtual =
-        rawId === 'lesson-10' || rawId === '10'
-          ? 600
-          : Math.min(1000, Math.max(50, requestedVirtualBonus));
+        const [updatedUser] = await tx
+          .update(users)
+          .set({
+            xp: sql`${users.xp} + ${safeXp}`,
+            virtualBalance: sql`ROUND((${users.virtualBalance} + ${safeVirtual})::numeric, 2)::real`,
+          })
+          .where(eq(users.id, user.id))
+          .returning({ virtualBalance: users.virtualBalance });
 
-      await awardUserXp(user.id, safeXp, {
-        key: badgeKey,
-        title: `Market Lesson: ${lessonTitle.slice(0, 56)}`,
-        description: 'Completed an interactive Market Hub trading lesson.',
+        xpAwarded = safeXp;
+        virtualBonusAdded = safeVirtual;
+        nextVirtualBalance = updatedUser.virtualBalance;
       });
-      xpAwarded = safeXp;
-      virtualBonusAdded = safeVirtual;
-      nextVirtualBalance = Number((user.virtualBalance + safeVirtual).toFixed(2));
+    } catch (insertErr: any) {
+      if (insertErr?.code === '23505' || insertErr?.cause?.code === '23505') {
+        alreadyCompleted = true;
+      } else {
+        throw insertErr;
+      }
+    }
 
-      await db
-        .update(users)
-        .set({ virtualBalance: nextVirtualBalance })
-        .where(eq(users.id, user.id));
+    if (!alreadyCompleted) {
       await touchUserLoginActivity(user.id);
+      const currentBadges = await db
+        .select()
+        .from(achievements)
+        .where(eq(achievements.userId, user.id));
+      const updatedCount = currentBadges.filter((a) => a.badgeKey.startsWith('market_lesson_')).length;
 
-      const updatedCount =
-        existing.filter((a) => a.badgeKey.startsWith('market_lesson_')).length + 1;
-      if (updatedCount >= 4 && !existing.some((a) => a.badgeKey === 'market_hub_graduate')) {
+      if (updatedCount >= 4 && !currentBadges.some((a) => a.badgeKey === 'market_hub_graduate')) {
         await awardUserXp(user.id, 50, {
           key: 'market_hub_graduate',
           title: 'Vusani Market Scholar',
@@ -2706,8 +2990,8 @@ apiRouter.post('/market-hub/lessons/complete', requireAuth, async (req: AuthRequ
       }
 
       if (
-        (rawId === 'lesson-30' || rawId === '30' || updatedCount >= 30) &&
-        !existing.some((a) => a.badgeKey === 'vusani_trader_certified')
+        (lessonNum === 30 || updatedCount >= 30) &&
+        !currentBadges.some((a) => a.badgeKey === 'vusani_trader_certified')
       ) {
         await awardUserXp(user.id, 0, {
           key: 'vusani_trader_certified',
@@ -2770,8 +3054,23 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
     if (!serviceType || !description || !amountUsd || !validMethods.includes(method)) {
       return res.status(400).json({ error: 'Valid service, amount, and payment method are required.' });
     }
-    const amount = Number(amountUsd);
-    if (Number.isNaN(amount) || amount <= 0) {
+    let amount = Number(amountUsd);
+    const svcNorm = String(serviceType).trim().toLowerCase();
+    if (svcNorm === 'subscription_professional' || svcNorm === 'professional' || svcNorm === 'subscription_business' || svcNorm === 'business') {
+      const targetKey = svcNorm.includes('business') ? 'business' : 'professional';
+      const [subSetting] = await db
+        .select()
+        .from(platformSettings)
+        .where(eq(platformSettings.key, 'subscriptions'))
+        .limit(1);
+      const subs = (subSetting?.value as Record<string, { priceUsd?: number }>) || {};
+      const serverPrice = Number(subs[targetKey]?.priceUsd ?? (targetKey === 'business' ? 15 : 3));
+      if (!Number.isFinite(serverPrice) || serverPrice <= 0) {
+        return res.status(400).json({ error: 'Subscription plan pricing is unavailable.' });
+      }
+      amount = serverPrice;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: 'Amount must be greater than zero.' });
     }
     // Never accept or store raw card numbers/CVV
@@ -2831,20 +3130,56 @@ apiRouter.post('/payments/webhook', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid webhook signature.' });
     }
 
-    const { reference, status } = req.body ?? {};
+    const { reference, status, amount } = req.body ?? {};
     if (!reference) return res.status(400).json({ error: 'Missing transaction reference.' });
 
-    const nextStatus = status === 'paid' ? 'verified' : 'failed';
-    const [updated] = await db
-      .update(paymentOrders)
-      .set({
-        status: nextStatus,
-        gatewayNotice: `Gateway webhook verified status: ${nextStatus}`,
-      })
+    const [existing] = await db
+      .select()
+      .from(paymentOrders)
       .where(eq(paymentOrders.reference, String(reference)))
-      .returning();
+      .limit(1);
 
-    if (!updated) return res.status(404).json({ error: 'Order reference not found.' });
+    if (!existing) return res.status(404).json({ error: 'Order reference not found.' });
+    if (existing.status === 'verified') {
+      return res.json({ verified: true, duplicate: true, order: existing });
+    }
+
+    if (amount !== undefined && Math.round(Number(amount) * 100) !== Math.round(Number(existing.amountUsd) * 100)) {
+      return res.status(400).json({ error: 'Webhook amount does not match order amount.' });
+    }
+
+    const nextStatus = status === 'paid' ? 'verified' : 'failed';
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(paymentOrders)
+        .set({
+          status: nextStatus,
+          gatewayNotice: `Gateway webhook verified status: ${nextStatus}`,
+        })
+        .where(and(eq(paymentOrders.id, existing.id), ne(paymentOrders.status, 'verified')))
+        .returning();
+
+      if (!row) return existing;
+
+      // Upgrade subscription tier entitlement atomically only after verified webhook payment
+      if (nextStatus === 'verified') {
+        const svc = String(row.serviceType || '').toLowerCase();
+        const targetTier =
+          svc === 'subscription_business' || svc === 'business'
+            ? 'business'
+            : svc === 'subscription_professional' || svc === 'professional'
+              ? 'professional'
+              : null;
+        if (targetTier) {
+          await tx
+            .update(users)
+            .set({ subscriptionTier: targetTier })
+            .where(eq(users.id, row.userId));
+        }
+      }
+      return row;
+    });
+
     res.json({ verified: true, order: updated });
   } catch (error) {
     console.error('Webhook error:', error);
@@ -2958,6 +3293,10 @@ apiRouter.patch('/admin/users/:id', requireAuth, requireAdmin, async (req: AuthR
       subscriptionTier !== undefined && allowedTiers.includes(String(subscriptionTier))
         ? String(subscriptionTier)
         : undefined;
+    const targetUserId = Number(req.params.id);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      return res.status(400).json({ error: 'Invalid user ID.' });
+    }
     const [updated] = await db
       .update(users)
       .set({
@@ -2965,9 +3304,26 @@ apiRouter.patch('/admin/users/:id', requireAuth, requireAdmin, async (req: AuthR
         subscriptionTier: nextTier,
         isSuspended: isSuspended !== undefined ? Boolean(isSuspended) : undefined,
       })
-      .where(eq(users.id, Number(req.params.id)))
+      .where(eq(users.id, targetUserId))
       .returning();
     if (!updated) return res.status(404).json({ error: 'User not found.' });
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_update_user',
+      targetType: 'user',
+      targetId: targetUserId,
+      detailsJson: { role: nextRole, subscriptionTier: nextTier, isSuspended: isSuspended !== undefined ? Boolean(isSuspended) : undefined },
+    });
+    if (isSuspended !== undefined) {
+      await createNotification({
+        userId: targetUserId,
+        category: 'account',
+        title: Boolean(isSuspended) ? 'Account suspended' : 'Account restored',
+        body: Boolean(isSuspended)
+          ? 'Your account has been suspended by an administrator. Contact Vusani Support for help.'
+          : 'Your account access has been restored.',
+      });
+    }
     res.json({ user: sanitizeUser(updated) });
   } catch (error) {
     console.error('Admin update user error:', error);
@@ -2977,15 +3333,33 @@ apiRouter.patch('/admin/users/:id', requireAuth, requireAdmin, async (req: AuthR
 
 apiRouter.patch('/admin/listings/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid listing ID.' });
     const { moderationStatus, isVerifiedSeller } = req.body ?? {};
+    const allowedStatuses = ['pending', 'approved', 'rejected', 'flagged'];
+    const nextModStatus =
+      moderationStatus !== undefined && allowedStatuses.includes(String(moderationStatus))
+        ? String(moderationStatus)
+        : undefined;
+    if (moderationStatus !== undefined && !nextModStatus) {
+      return res.status(400).json({ error: 'Invalid moderation status.' });
+    }
     const [updated] = await db
       .update(marketplaceListings)
       .set({
-        moderationStatus: moderationStatus !== undefined ? String(moderationStatus) : undefined,
+        moderationStatus: nextModStatus,
         isVerifiedSeller: isVerifiedSeller !== undefined ? Boolean(isVerifiedSeller) : undefined,
       })
-      .where(eq(marketplaceListings.id, Number(req.params.id)))
+      .where(eq(marketplaceListings.id, id))
       .returning();
+    if (!updated) return res.status(404).json({ error: 'Listing not found.' });
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_moderate_listing',
+      targetType: 'listing',
+      targetId: id,
+      detailsJson: { moderationStatus: nextModStatus, isVerifiedSeller },
+    });
     res.json({ listing: updated });
   } catch (error) {
     console.error('Admin listing error:', error);
@@ -2995,12 +3369,27 @@ apiRouter.patch('/admin/listings/:id', requireAuth, requireAdmin, async (req: Au
 
 apiRouter.patch('/admin/reports/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid report ID.' });
     const { status } = req.body ?? {};
+    const allowedReportStatuses = ['open', 'reviewing', 'resolved', 'dismissed'];
+    const nextStatus = String(status || 'resolved');
+    if (!allowedReportStatuses.includes(nextStatus)) {
+      return res.status(400).json({ error: 'Invalid report status.' });
+    }
     const [updated] = await db
       .update(moderationReports)
-      .set({ status: String(status || 'resolved') })
-      .where(eq(moderationReports.id, Number(req.params.id)))
+      .set({ status: nextStatus })
+      .where(eq(moderationReports.id, id))
       .returning();
+    if (!updated) return res.status(404).json({ error: 'Report not found.' });
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_resolve_report',
+      targetType: 'report',
+      targetId: id,
+      detailsJson: { status: nextStatus },
+    });
     res.json({ report: updated });
   } catch (error) {
     console.error('Admin report error:', error);
@@ -3010,7 +3399,10 @@ apiRouter.patch('/admin/reports/:id', requireAuth, requireAdmin, async (req: Aut
 
 apiRouter.put('/admin/settings/:key', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const key = String(req.params.key);
+    const key = String(req.params.key).trim();
+    if (!/^[a-zA-Z0-9_-]{2,80}$/.test(key)) {
+      return res.status(400).json({ error: 'Invalid setting key.' });
+    }
     const { value } = req.body ?? {};
     const [updated] = await db
       .insert(platformSettings)
@@ -3020,10 +3412,161 @@ apiRouter.put('/admin/settings/:key', requireAuth, requireAdmin, async (req: Aut
         set: { value, updatedAt: new Date() },
       })
       .returning();
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_update_setting',
+      targetType: 'setting',
+      targetId: key,
+    });
     res.json({ setting: updated });
   } catch (error) {
     console.error('Admin settings error:', error);
     res.status(500).json({ error: 'Failed to update platform setting.' });
+  }
+});
+
+apiRouter.get('/admin/audit-logs', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const logs = await db
+      .select()
+      .from(adminAuditLogs)
+      .orderBy(desc(adminAuditLogs.createdAt))
+      .limit(100);
+    res.json({ readOnly: true, logs });
+  } catch (error) {
+    console.error('Admin audit logs error:', error);
+    res.status(500).json({ error: 'Failed to load audit logs.' });
+  }
+});
+
+apiRouter.get('/admin/withdrawals', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db
+      .select()
+      .from(withdrawals)
+      .orderBy(desc(withdrawals.createdAt))
+      .limit(100);
+    res.json({ withdrawals: rows });
+  } catch (error) {
+    console.error('Admin list withdrawals error:', error);
+    res.status(500).json({ error: 'Failed to load withdrawals.' });
+  }
+});
+
+apiRouter.patch('/admin/withdrawals/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid withdrawal ID.' });
+    }
+    const { status, reference } = req.body ?? {};
+    if (status !== 'sent' && status !== 'rejected') {
+      return res.status(400).json({ error: 'Status must be "sent" or "rejected".' });
+    }
+    const confirmRef = typeof reference === 'string' ? reference.trim().slice(0, 120) : '';
+    if (status === 'sent' && !confirmRef) {
+      return res.status(400).json({ error: 'Provider payout confirmation reference is required.' });
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(withdrawals)
+        .set({
+          status,
+          reference: confirmRef || undefined,
+        })
+        .where(and(eq(withdrawals.id, id), eq(withdrawals.status, 'pending')))
+        .returning();
+
+      if (!row) return null;
+
+      // Atomically refund balance on rejection (never double-refunds due to pending guard)
+      if (status === 'rejected') {
+        await tx
+          .update(users)
+          .set({
+            realBalanceUsd: sql`ROUND((${users.realBalanceUsd} + ${row.amountUsd})::numeric, 2)::real`,
+          })
+          .where(eq(users.id, row.userId));
+      }
+      return row;
+    });
+
+    if (!updated) {
+      return res.status(409).json({ error: 'Withdrawal not found or already processed.' });
+    }
+
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: status === 'sent' ? 'admin_confirm_withdrawal' : 'admin_reject_withdrawal',
+      targetType: 'withdrawal',
+      targetId: id,
+      detailsJson: { status, amountUsd: updated.amountUsd, reference: confirmRef || null },
+    });
+    await createNotification({
+      userId: updated.userId,
+      category: 'withdrawal',
+      title: status === 'sent' ? 'Withdrawal sent' : 'Withdrawal refunded',
+      body:
+        status === 'sent'
+          ? `Your $${Number(updated.amountUsd).toFixed(2)} ${updated.method} payout to ${updated.phone} was confirmed (Ref: ${confirmRef}).`
+          : `Your $${Number(updated.amountUsd).toFixed(2)} withdrawal was declined and refunded back to your wallet balance.`,
+    });
+
+    res.json({ withdrawal: updated });
+  } catch (error) {
+    console.error('Admin withdrawal update error:', error);
+    res.status(500).json({ error: 'Failed to update withdrawal.' });
+  }
+});
+
+// ================= IN-APP NOTIFICATIONS (CARD 19) =================
+
+apiRouter.get('/notifications', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const items = await db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.userId, req.dbUser!.id))
+      .orderBy(desc(notifications.createdAt))
+      .limit(50);
+    const unreadCount = items.filter((n) => !n.isRead).length;
+    res.json({ notifications: items, unreadCount });
+  } catch (error) {
+    console.error('List notifications error:', error);
+    res.status(500).json({ error: 'Failed to load notifications.' });
+  }
+});
+
+apiRouter.patch('/notifications/read-all', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(eq(notifications.userId, req.dbUser!.id));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Read-all notifications error:', error);
+    res.status(500).json({ error: 'Failed to update notifications.' });
+  }
+});
+
+apiRouter.patch('/notifications/:id/read', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid notification ID.' });
+    }
+    const [updated] = await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(and(eq(notifications.id, id), eq(notifications.userId, req.dbUser!.id)))
+      .returning();
+    if (!updated) return res.status(404).json({ error: 'Notification not found.' });
+    res.json({ notification: updated });
+  } catch (error) {
+    console.error('Read notification error:', error);
+    res.status(500).json({ error: 'Failed to mark notification read.' });
   }
 });
 
@@ -3060,10 +3603,78 @@ apiRouter.post('/admin/courses', requireAuth, requireAdmin, async (req: AuthRequ
         ],
       })
       .returning();
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_create_course',
+      targetType: 'academy_course',
+      targetId: created.id,
+      detailsJson: { title: created.title },
+    });
     res.status(201).json({ course: created });
   } catch (error) {
     console.error('Admin create course error:', error);
     res.status(500).json({ error: 'Failed to create course.' });
+  }
+});
+
+apiRouter.patch('/admin/courses/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const courseId = Number(req.params.id);
+    if (!Number.isInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({ error: 'Invalid course ID.' });
+    }
+    const { title, description, isPublished, level, instructor } = req.body ?? {};
+    const updates: Record<string, unknown> = {};
+    if (title !== undefined) updates.title = String(title).trim().slice(0, 140);
+    if (description !== undefined) updates.description = String(description).trim().slice(0, 1200);
+    if (level !== undefined) updates.level = String(level).trim().slice(0, 40);
+    if (instructor !== undefined) updates.instructor = String(instructor).trim().slice(0, 100);
+    if (typeof isPublished === 'boolean') updates.isPublished = isPublished;
+
+    const [updated] = await db
+      .update(academyCourses)
+      .set(updates)
+      .where(eq(academyCourses.id, courseId))
+      .returning();
+    if (!updated) return res.status(404).json({ error: 'Course not found.' });
+
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_update_course',
+      targetType: 'academy_course',
+      targetId: courseId,
+      detailsJson: { updatedFields: Object.keys(updates) },
+    });
+    res.json({ course: updated });
+  } catch (error) {
+    console.error('Admin update course error:', error);
+    res.status(500).json({ error: 'Failed to update course.' });
+  }
+});
+
+apiRouter.delete('/admin/courses/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const courseId = Number(req.params.id);
+    if (!Number.isInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({ error: 'Invalid course ID.' });
+    }
+    const [deleted] = await db
+      .delete(academyCourses)
+      .where(eq(academyCourses.id, courseId))
+      .returning({ id: academyCourses.id, title: academyCourses.title });
+    if (!deleted) return res.status(404).json({ error: 'Course not found.' });
+
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_delete_course',
+      targetType: 'academy_course',
+      targetId: courseId,
+      detailsJson: { title: deleted.title },
+    });
+    res.json({ deleted: true, id: deleted.id });
+  } catch (error) {
+    console.error('Admin delete course error:', error);
+    res.status(500).json({ error: 'Failed to delete course.' });
   }
 });
 
@@ -3083,31 +3694,7 @@ const ALLOWED_VIDEO_MIME_EXT: Record<string, string> = {
   'video/x-m4v': '.m4v',
 };
 
-function signPaynowFields(fields: Record<string, string>, integrationKey: string): string {
-  const concatenated = Object.values(fields).join('') + integrationKey;
-  return crypto.createHash('sha512').update(concatenated).digest('hex').toUpperCase();
-}
-
-function parsePaynowFormResponse(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const params = new URLSearchParams(raw);
-  params.forEach((value, key) => {
-    out[key.toLowerCase()] = value;
-  });
-  return out;
-}
-
-function verifyPaynowSignature(fields: Record<string, string>, integrationKey: string): boolean {
-  const provided = (fields.hash || '').toUpperCase();
-  if (!provided) return false;
-  let concatenated = '';
-  for (const [k, v] of Object.entries(fields)) {
-    if (k.toLowerCase() !== 'hash') concatenated += v;
-  }
-  const expected = crypto.createHash('sha512').update(concatenated + integrationKey).digest('hex').toUpperCase();
-  if (provided.length !== expected.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
-}
+// Shared Paynow signing and verification helpers imported from ./paynow.ts.
 
 async function settlePaidVideoSale(reference: string) {
   return db.transaction(async (tx) => {
@@ -3153,28 +3740,496 @@ async function settlePaidVideoSale(reference: string) {
   });
 }
 
+const VIDEO_CHUNKS_DIR = path.resolve(VIDEO_UPLOAD_DIR, 'chunks');
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB
+const MAX_VIDEO_DURATION_SEC = 185; // 3 minutes (5s grace for container rounding)
+const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks (well below Cloud Run 32 MB request cap)
+
+interface UploadLogEntry {
+  id: string;
+  ts: string;
+  userId: number | null;
+  isGuest: boolean;
+  fileSize: number;
+  mimeType: string;
+  endpoint: string;
+  httpStatus: number;
+  reason: string;
+  stack?: string;
+  uploadId?: string;
+}
+
+async function recordUploadLog(entry: Omit<UploadLogEntry, 'id' | 'ts'>): Promise<void> {
+  try {
+    const [existing] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'video_upload_logs'))
+      .limit(1);
+    const list: UploadLogEntry[] = Array.isArray((existing?.value as any)?.logs)
+      ? (existing!.value as any).logs
+      : [];
+    const next: UploadLogEntry[] = [
+      {
+        id: crypto.randomUUID(),
+        ts: new Date().toISOString(),
+        ...entry,
+      },
+      ...list,
+    ].slice(0, 200);
+    await db
+      .insert(platformSettings)
+      .values({ key: 'video_upload_logs', value: { logs: next }, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: platformSettings.key,
+        set: { value: { logs: next }, updatedAt: new Date() },
+      });
+  } catch (err) {
+    console.warn('Upload log persist failed:', (err as Error)?.message);
+  }
+}
+
+async function transcodeVideoInBackground(opts: {
+  baseId: string;
+  rawPath: string;
+  rawFilename: string;
+  out720Name: string;
+  out480Name: string;
+  posterName: string;
+  userId: number | null;
+}): Promise<void> {
+  const { baseId, rawPath, rawFilename, out720Name, out480Name, posterName, userId } = opts;
+  const out720Path = path.resolve(VIDEO_UPLOAD_DIR, out720Name);
+  const out480Path = path.resolve(VIDEO_UPLOAD_DIR, out480Name);
+  const posterPath = path.resolve(VIDEO_UPLOAD_DIR, posterName);
+  const rawMediaUrl = `/api/videos/media/${rawFilename}`;
+  const out720Url = `/api/videos/media/${out720Name}`;
+
+  try {
+    // 720p H.264 capped around ~1.4 Mbps video + 96k audio (~11MB/min, always under 15MB/min!)
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        rawPath,
+        '-vf',
+        "scale='min(720,iw)':-2",
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-b:v',
+        '1400k',
+        '-maxrate',
+        '1700k',
+        '-bufsize',
+        '2800k',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        '-movflags',
+        '+faststart',
+        '-map_metadata',
+        '-1',
+        out720Path,
+      ],
+      { timeout: 180000 }
+    );
+
+    // 480p Data Saver variant (best-effort)
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        out720Path,
+        '-vf',
+        "scale='min(480,iw)':-2",
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-b:v',
+        '650k',
+        '-maxrate',
+        '800k',
+        '-bufsize',
+        '1400k',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '64k',
+        '-movflags',
+        '+faststart',
+        '-map_metadata',
+        '-1',
+        out480Path,
+      ],
+      { timeout: 120000 }
+    ).catch(() => {});
+
+    // Poster frame JPEG (best-effort)
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-ss',
+        '0.5',
+        '-i',
+        out720Path,
+        '-frames:v',
+        '1',
+        '-vf',
+        "scale='min(480,iw)':-2",
+        '-q:v',
+        '4',
+        '-map_metadata',
+        '-1',
+        posterPath,
+      ],
+      { timeout: 20000 }
+    ).catch(() => {});
+
+    // Point any video row still referencing the raw file to the transcoded 720p stream
+    const rows = await db
+      .select()
+      .from(videos)
+      .where(or(eq(videos.videoUrl, rawMediaUrl), eq(videos.videoUrl, out720Url)));
+    for (const row of rows) {
+      const nextStatus =
+        row.status === 'processing' ? (row.forSale ? 'review_pending' : 'free') : row.status;
+      await db
+        .update(videos)
+        .set({ videoUrl: out720Url, status: nextStatus })
+        .where(eq(videos.id, row.id));
+    }
+
+    // Remove oversized original raw file once 720p is safely saved
+    await fs.promises.unlink(rawPath).catch(() => {});
+  } catch (ffErr) {
+    const err = ffErr as Error;
+    console.warn(`Async FFmpeg transcode fallback (${baseId}):`, err?.message);
+    await recordUploadLog({
+      userId,
+      isGuest: false,
+      fileSize: 0,
+      mimeType: 'video/transcode',
+      endpoint: '/api/videos/transcode',
+      httpStatus: 500,
+      reason: `FFmpeg fallback: ${err?.message || 'unknown'}`,
+      stack: err?.stack?.slice(0, 500),
+      uploadId: baseId,
+    });
+    // Mark any processing row live using the validated uploaded stream so user isn't stuck forever
+    await db
+      .update(videos)
+      .set({ status: 'free' })
+      .where(and(eq(videos.videoUrl, rawMediaUrl), eq(videos.status, 'processing'), eq(videos.forSale, false)))
+      .catch(() => {});
+  }
+}
+
+// Admin: inspect last 50 failed video upload attempts
+apiRouter.get('/admin/upload-logs', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [row] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'video_upload_logs'))
+      .limit(1);
+    const logs: UploadLogEntry[] = Array.isArray((row?.value as any)?.logs)
+      ? (row!.value as any).logs
+      : [];
+    const failed = logs.filter((l) => Number(l.httpStatus) >= 400).slice(0, 50);
+    res.json({ failed, totalLogged: logs.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not load upload logs.' });
+  }
+});
+
+// Step 1: Initialize resumable chunked upload session (up to 500MB, max 3 minutes)
+apiRouter.post('/videos/upload/init', requireAuth, async (req: AuthRequest, res: Response) => {
+  const user = req.dbUser!;
+  const { fileSize, mimeType, durationSec, uploadId: existingId } = req.body ?? {};
+  const sizeNum = Number(fileSize || 0);
+  const durNum = Number(durationSec || 0);
+  const cleanMime = String(mimeType || 'video/mp4').slice(0, 80);
+
+  if (durNum > MAX_VIDEO_DURATION_SEC) {
+    await recordUploadLog({
+      userId: user.id,
+      isGuest: Boolean(user.isGuest),
+      fileSize: sizeNum,
+      mimeType: cleanMime,
+      endpoint: '/api/videos/upload/init',
+      httpStatus: 400,
+      reason: `Video too long (${Math.round(durNum)}s > 180s max)`,
+    });
+    return res.status(400).json({ error: 'Video too long, max 3 min', code: 'TOO_LONG' });
+  }
+  if (!Number.isFinite(sizeNum) || sizeNum <= 0 || sizeNum > MAX_VIDEO_BYTES) {
+    await recordUploadLog({
+      userId: user.id,
+      isGuest: Boolean(user.isGuest),
+      fileSize: sizeNum,
+      mimeType: cleanMime,
+      endpoint: '/api/videos/upload/init',
+      httpStatus: 413,
+      reason: `Invalid size: ${sizeNum} bytes`,
+    });
+    return res.status(413).json({
+      error: 'Please pick a valid MP4 or MOV video up to 500MB.',
+      code: 'SIZE_LIMIT',
+    });
+  }
+
+  const safeId =
+    typeof existingId === 'string' && /^[a-zA-Z0-9-]{8,64}$/.test(existingId)
+      ? existingId
+      : crypto.randomUUID();
+  const chunkDir = path.resolve(VIDEO_CHUNKS_DIR, safeId);
+  if (!chunkDir.startsWith(VIDEO_CHUNKS_DIR + path.sep)) {
+    return res.status(400).json({ error: 'Invalid upload session.' });
+  }
+  const ownerFile = path.resolve(chunkDir, '.owner');
+  if (fs.existsSync(ownerFile)) {
+    const ownerId = Number(fs.readFileSync(ownerFile, 'utf8').trim());
+    if (ownerId !== user.id && user.role !== 'admin') {
+      return res.status(403).json({ error: 'You do not own this upload session.' });
+    }
+  } else {
+    fs.mkdirSync(chunkDir, { recursive: true });
+    fs.writeFileSync(ownerFile, String(user.id), 'utf8');
+  }
+
+  const uploadedChunks: number[] = [];
+  for (const name of fs.readdirSync(chunkDir)) {
+    const m = /^(\d+)\.part$/.exec(name);
+    if (m) uploadedChunks.push(Number(m[1]));
+  }
+  uploadedChunks.sort((a, b) => a - b);
+
+  res.json({
+    uploadId: safeId,
+    chunkSizeBytes: DEFAULT_CHUNK_BYTES,
+    uploadedChunks,
+  });
+});
+
+// Step 2: Upload a single 4MB chunk (fast, resumable, well under proxy body limits)
+apiRouter.put(
+  '/videos/upload/chunk/:uploadId/:chunkIndex',
+  requireAuth,
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '8mb' }),
+  async (req: AuthRequest, res: Response) => {
+    const user = req.dbUser!;
+    const uploadId = String(req.params.uploadId || '');
+    const chunkIndex = Number(req.params.chunkIndex);
+    if (
+      !/^[a-zA-Z0-9-]{8,64}$/.test(uploadId) ||
+      !Number.isInteger(chunkIndex) ||
+      chunkIndex < 0 ||
+      chunkIndex > 150
+    ) {
+      return res.status(400).json({ error: 'Invalid chunk reference.' });
+    }
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length === 0) {
+      return res.status(400).json({ error: 'Empty chunk payload.' });
+    }
+
+    const chunkDir = path.resolve(VIDEO_CHUNKS_DIR, uploadId);
+    const chunkPath = path.resolve(chunkDir, `${chunkIndex}.part`);
+    if (
+      !chunkDir.startsWith(VIDEO_CHUNKS_DIR + path.sep) ||
+      !chunkPath.startsWith(chunkDir + path.sep)
+    ) {
+      return res.status(400).json({ error: 'Invalid upload path.' });
+    }
+    const ownerFile = path.resolve(chunkDir, '.owner');
+    if (!fs.existsSync(ownerFile)) {
+      return res.status(404).json({ error: 'Upload session not found. Please start upload again.' });
+    }
+    const ownerId = Number(fs.readFileSync(ownerFile, 'utf8').trim());
+    if (ownerId !== user.id && user.role !== 'admin') {
+      return res.status(403).json({ error: 'You do not own this upload session.' });
+    }
+    try {
+      await fs.promises.writeFile(chunkPath, buf);
+      res.json({ ok: true, chunkIndex, bytesWritten: buf.length });
+    } catch (err) {
+      const e = err as Error;
+      await recordUploadLog({
+        userId: user.id,
+        isGuest: Boolean(user.isGuest),
+        fileSize: buf.length,
+        mimeType: String(req.headers['content-type'] || 'application/octet-stream'),
+        endpoint: '/api/videos/upload/chunk',
+        httpStatus: 500,
+        reason: e.message || 'Chunk write failed',
+        stack: e.stack?.slice(0, 500),
+        uploadId,
+      });
+      res.status(500).json({ error: 'Failed to store video chunk.' });
+    }
+  }
+);
+
+// Step 3: Assemble chunks, return immediately, transcode 720p/480p/poster asynchronously
+apiRouter.post('/videos/upload/complete/:uploadId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const user = req.dbUser!;
+  const uploadId = String(req.params.uploadId || '');
+  const { totalChunks, fileSize, mimeType } = req.body ?? {};
+  const count = Number(totalChunks || 0);
+  if (
+    !/^[a-zA-Z0-9-]{8,64}$/.test(uploadId) ||
+    !Number.isInteger(count) ||
+    count <= 0 ||
+    count > 150
+  ) {
+    return res.status(400).json({ error: 'Invalid upload completion request.' });
+  }
+
+  const chunkDir = path.resolve(VIDEO_CHUNKS_DIR, uploadId);
+  if (!chunkDir.startsWith(VIDEO_CHUNKS_DIR + path.sep) || !fs.existsSync(chunkDir)) {
+    return res.status(404).json({ error: 'Upload session expired. Please retry.' });
+  }
+  const ownerFile = path.resolve(chunkDir, '.owner');
+  if (fs.existsSync(ownerFile)) {
+    const ownerId = Number(fs.readFileSync(ownerFile, 'utf8').trim());
+    if (ownerId !== user.id && user.role !== 'admin') {
+      return res.status(403).json({ error: 'You do not own this upload session.' });
+    }
+  }
+
+  try {
+    fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
+    // Read first chunk header to verify real video container magic bytes
+    const firstPath = path.resolve(chunkDir, '0.part');
+    if (!fs.existsSync(firstPath)) {
+      return res.status(400).json({ error: 'Missing first chunk. Please retry.' });
+    }
+    const headerBuf = await fs.promises.readFile(firstPath);
+    const realExt = detectRealVideoExt(headerBuf);
+    if (!realExt) {
+      await recordUploadLog({
+        userId: user.id,
+        isGuest: Boolean(user.isGuest),
+        fileSize: Number(fileSize || 0),
+        mimeType: String(mimeType || 'unknown'),
+        endpoint: '/api/videos/upload/complete',
+        httpStatus: 400,
+        reason: 'Invalid container magic bytes',
+        uploadId,
+      });
+      return res.status(400).json({ error: 'Please pick a real MP4, MOV, or WebM video.' });
+    }
+
+    const baseId = crypto.randomUUID();
+    const rawFilename = `${baseId}-raw${realExt}`;
+    const out720Name = `${baseId}.mp4`;
+    const out480Name = `${baseId}-480.mp4`;
+    const posterName = `${baseId}-poster.jpg`;
+    const rawPath = path.resolve(VIDEO_UPLOAD_DIR, rawFilename);
+
+    let assembledBytes = 0;
+    const writeStream = fs.createWriteStream(rawPath);
+    for (let i = 0; i < count; i++) {
+      const partPath = path.resolve(chunkDir, `${i}.part`);
+      if (!fs.existsSync(partPath)) {
+        writeStream.destroy();
+        await fs.promises.rm(rawPath, { force: true }).catch(() => {});
+        return res.status(409).json({
+          error: `Missing chunk ${i + 1}. Tap Retry to resume.`,
+          missingChunk: i,
+        });
+      }
+      const chunkBuf = await fs.promises.readFile(partPath);
+      assembledBytes += chunkBuf.length;
+      if (assembledBytes > MAX_VIDEO_BYTES) {
+        writeStream.destroy();
+        await fs.promises.rm(rawPath, { force: true }).catch(() => {});
+        await fs.promises.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
+        return res.status(413).json({ error: 'Assembled video exceeds the 500MB limit.' });
+      }
+      await new Promise<void>((resolve, reject) => {
+        writeStream.write(chunkBuf, (err) => (err ? reject(err) : resolve()));
+      });
+    }
+    await new Promise<void>((resolve, reject) => {
+      writeStream.end((err?: Error | null) => (err ? reject(err) : resolve()));
+    });
+
+    // Clean up temporary chunks immediately
+    await fs.promises.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
+
+    await recordUploadLog({
+      userId: user.id,
+      isGuest: Boolean(user.isGuest),
+      fileSize: Number(fileSize || 0),
+      mimeType: String(mimeType || 'video/mp4'),
+      endpoint: '/api/videos/upload/complete',
+      httpStatus: 201,
+      reason: 'Assembled OK, queued async 720p/480p encode',
+      uploadId,
+    });
+
+    // Kick off async background FFmpeg transcoding (never blocks HTTP response!)
+    setImmediate(() => {
+      void transcodeVideoInBackground({
+        baseId,
+        rawPath,
+        rawFilename,
+        out720Name,
+        out480Name,
+        posterName,
+        userId: user.id,
+      });
+    });
+
+    res.status(201).json({
+      videoUrl: `/api/videos/media/${rawFilename}`,
+      targetUrl720: `/api/videos/media/${out720Name}`,
+      dataSaverUrl: `/api/videos/media/${out480Name}`,
+      posterUrl: `/api/videos/media/${posterName}`,
+      processingStatus: 'processing',
+      uploadId: baseId,
+    });
+  } catch (err) {
+    const e = err as Error;
+    await recordUploadLog({
+      userId: user.id,
+      isGuest: Boolean(user.isGuest),
+      fileSize: Number(fileSize || 0),
+      mimeType: String(mimeType || 'unknown'),
+      endpoint: '/api/videos/upload/complete',
+      httpStatus: 500,
+      reason: e.message || 'Assembly error',
+      stack: e.stack?.slice(0, 500),
+      uploadId,
+    });
+    res.status(500).json({ error: 'Server error assembling video. Tap Retry to resume.' });
+  }
+});
+
+// Legacy single-shot endpoint (small files only, async encode)
 apiRouter.post(
   '/videos/upload',
   requireAuth,
-  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '40mb' }),
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '30mb' }),
   async (req: AuthRequest, res: Response) => {
+    const user = req.dbUser!;
     try {
       const buf = req.body;
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
         return res.status(400).json({ error: 'Empty video file.' });
       }
-      if (buf.length > 40 * 1024 * 1024) {
-        return res.status(400).json({ error: 'Video exceeds 40 MB limit.' });
-      }
-
-      // Validate real container magic bytes — rejects PHP/EXE/SVG/HTML/XML disguised as .mp4
       const realExt = detectRealVideoExt(buf);
       if (!realExt) {
-        return res.status(400).json({
-          error: 'Invalid video file. Please upload a real MP4, WebM, or MOV video.',
-        });
+        return res.status(400).json({ error: 'Please upload a real MP4, WebM, or MOV video.' });
       }
-
       fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
       const baseId = crypto.randomUUID();
       const rawFilename = `${baseId}-raw${realExt}`;
@@ -3182,136 +4237,39 @@ apiRouter.post(
       const out480Name = `${baseId}-480.mp4`;
       const posterName = `${baseId}-poster.jpg`;
       const rawPath = path.resolve(VIDEO_UPLOAD_DIR, rawFilename);
-      const out720Path = path.resolve(VIDEO_UPLOAD_DIR, out720Name);
-      const out480Path = path.resolve(VIDEO_UPLOAD_DIR, out480Name);
-      const posterPath = path.resolve(VIDEO_UPLOAD_DIR, posterName);
-      if (
-        !rawPath.startsWith(VIDEO_UPLOAD_DIR + path.sep) ||
-        !out720Path.startsWith(VIDEO_UPLOAD_DIR + path.sep)
-      ) {
-        return res.status(400).json({ error: 'Invalid upload path.' });
-      }
-
       await fs.promises.writeFile(rawPath, buf);
 
-      let finalVideoName = rawFilename;
-      let dataSaverUrl = '';
-      let posterUrl = '';
-      let transcoded = false;
-      let encoded720Bytes = buf.length;
-      let encoded480Bytes = 0;
-
-      try {
-        // 1. Default 720p H.264 MP4, faststart for instant play, strip all metadata
-        await execFileAsync(
-          'ffmpeg',
-          [
-            '-y',
-            '-i',
-            rawPath,
-            '-vf',
-            "scale='min(720,iw)':-2",
-            '-c:v',
-            'libx264',
-            '-preset',
-            'veryfast',
-            '-crf',
-            '26',
-            '-c:a',
-            'aac',
-            '-b:a',
-            '96k',
-            '-movflags',
-            '+faststart',
-            '-map_metadata',
-            '-1',
-            out720Path,
-          ],
-          { timeout: 60000 }
-        );
-        encoded720Bytes = (await fs.promises.stat(out720Path)).size;
-        finalVideoName = out720Name;
-        transcoded = true;
-
-        // 2. Data-saver 480p variant (best-effort)
-        try {
-          await execFileAsync(
-            'ffmpeg',
-            [
-              '-y',
-              '-i',
-              out720Path,
-              '-vf',
-              "scale='min(480,iw)':-2",
-              '-c:v',
-              'libx264',
-              '-preset',
-              'veryfast',
-              '-crf',
-              '29',
-              '-c:a',
-              'aac',
-              '-b:a',
-              '64k',
-              '-movflags',
-              '+faststart',
-              '-map_metadata',
-              '-1',
-              out480Path,
-            ],
-            { timeout: 45000 }
-          );
-          encoded480Bytes = (await fs.promises.stat(out480Path)).size;
-          dataSaverUrl = `/api/videos/media/${out480Name}`;
-        } catch {
-          // 480p optional fallback to 720p
-        }
-
-        // 3. Poster JPEG frame (best-effort)
-        try {
-          await execFileAsync(
-            'ffmpeg',
-            [
-              '-y',
-              '-ss',
-              '0.5',
-              '-i',
-              out720Path,
-              '-frames:v',
-              '1',
-              '-vf',
-              "scale='min(480,iw)':-2",
-              '-q:v',
-              '4',
-              '-map_metadata',
-              '-1',
-              posterPath,
-            ],
-            { timeout: 15000 }
-          );
-          posterUrl = `/api/videos/media/${posterName}`;
-        } catch {
-          // poster optional
-        }
-
-        // Never retain or stream the original oversized raw upload after transcoding
-        await fs.promises.unlink(rawPath).catch(() => {});
-      } catch (ffErr) {
-        console.warn('FFmpeg transcode fallback (keeping validated upload):', (ffErr as Error)?.message);
-        finalVideoName = rawFilename;
-      }
+      setImmediate(() => {
+        void transcodeVideoInBackground({
+          baseId,
+          rawPath,
+          rawFilename,
+          out720Name,
+          out480Name,
+          posterName,
+          userId: user.id,
+        });
+      });
 
       res.status(201).json({
-        videoUrl: `/api/videos/media/${finalVideoName}`,
-        dataSaverUrl: dataSaverUrl || `/api/videos/media/${finalVideoName}`,
-        posterUrl,
-        transcoded,
-        originalBytes: buf.length,
-        encoded720Bytes,
-        encoded480Bytes,
+        videoUrl: `/api/videos/media/${rawFilename}`,
+        targetUrl720: `/api/videos/media/${out720Name}`,
+        dataSaverUrl: `/api/videos/media/${out480Name}`,
+        posterUrl: `/api/videos/media/${posterName}`,
+        processingStatus: 'processing',
       });
     } catch (error) {
-      console.error('Video upload error:', error);
+      const e = error as Error;
+      await recordUploadLog({
+        userId: user.id,
+        isGuest: Boolean(user.isGuest),
+        fileSize: Buffer.isBuffer(req.body) ? req.body.length : 0,
+        mimeType: String(req.headers['content-type'] || 'unknown'),
+        endpoint: '/api/videos/upload',
+        httpStatus: 500,
+        reason: e.message || 'Upload failed',
+        stack: e.stack?.slice(0, 500),
+      });
       res.status(500).json({ error: 'Failed to store uploaded video.' });
     }
   }
@@ -3330,7 +4288,7 @@ apiRouter.get('/videos/media/:filename', async (req: Request, res: Response) => 
 
   // Gate paid reel videos behind server-verified ownership/purchase
   try {
-    const mediaUrl = `/api/videos/media/${safeName}`;
+    const mediaUrl = `/api/videos/media/${safeName.replace(/-480\.mp4$/i, '.mp4')}`;
     const [vid] = await db.select().from(videos).where(eq(videos.videoUrl, mediaUrl)).limit(1);
     if (vid && vid.forSale && Number(vid.priceUsd) > 0) {
       const resolvedUser = await resolveOptionalAuthUser(req);
@@ -3442,7 +4400,7 @@ apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
           const isOwner = Boolean(
             resolvedUser && (resolvedUser.id === v.sellerUserId || resolvedUser.role === 'admin')
           );
-          if (v.status === 'review_pending' && !isOwner) return false;
+          if ((v.status === 'review_pending' || v.status === 'processing') && !isOwner) return false;
           return true;
         })
         .map((v) => {
@@ -3477,55 +4435,43 @@ apiRouter.get('/videos', async (req: AuthRequest, res: Response) => {
 apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
-    const { title, category, description, videoUrl, forSale, agreedToSell, priceUsd } = req.body ?? {};
-    const cleanTitle = String(title || '').trim().slice(0, 140);
-    if (cleanTitle.length < 2) {
-      return res.status(400).json({ error: 'Please provide a video title.' });
+    const { title, category, description, videoUrl, forSale, agreedToSell, priceUsd, processingStatus } = req.body ?? {};
+    const wantsToSell = Boolean(forSale);
+    const hasAgreed = Boolean(agreedToSell);
+    const numericPrice = Number(priceUsd || 0);
+
+    // Free reels: caption is OPTIONAL (can be empty!)
+    // Exclusive reels: caption required (min 10 chars so buyer knows the value)
+    const rawCaption = String(title || description || '').trim();
+    if (wantsToSell && rawCaption.length < 10) {
+      return res.status(400).json({ error: 'Exclusive reels need a caption of at least 10 characters.' });
     }
+    const cleanTitle = (rawCaption || 'Untitled Reel').slice(0, 140);
 
     const cleanUrl = String(videoUrl || '').trim();
     if (cleanUrl && !cleanUrl.startsWith('/api/videos/media/') && !cleanUrl.startsWith('https://')) {
       return res.status(400).json({ error: 'Invalid video URL.' });
     }
 
-    const wantsToSell = Boolean(forSale);
-    const hasAgreed = Boolean(agreedToSell);
-    const numericPrice = Number(priceUsd || 0);
-
     if (wantsToSell) {
-      if (!hasAgreed) {
-        return res.status(400).json({
-          error: 'You must tick "I agree - I want to SELL this video" before listing it for sale.',
-        });
-      }
       if (!Number.isFinite(numericPrice) || numericPrice < 1 || numericPrice > 50) {
-        return res.status(400).json({ error: 'Set a real price between $1 and $50 USD.' });
+        return res.status(400).json({ error: 'Set a price between $1 and $50 USD.' });
       }
     }
 
-    // Moderation checks: first 3 uploads pending, paid reels always pending before sale, keyword/flag checks
-    const priorRows = await db
-      .select({ id: videos.id })
-      .from(videos)
-      .where(eq(videos.sellerUserId, user.id));
-    const isFirstThree = priorRows.length < 3;
+    // Backend moderation/safety stays invisible on free uploads
+    const combinedText = `${rawCaption} ${String(description || '')}`.toLowerCase();
+    const childFlag = /\b(child porn|minor sex|underage|csam|exploit child)\b/i.test(combinedText);
+    const copyrightFlag = /\b(full movie download|pirated|leaked film|stolen clip)\b/i.test(combinedText);
+    const watermarkFlag = /\b(tiktok watermark|capcut watermark|shutterstock|getty)\b/i.test(combinedText);
+    const flagged = childFlag || copyrightFlag || watermarkFlag;
 
-    const flagInput = req.body?.moderationFlags ?? {};
-    const combinedText = `${cleanTitle} ${String(description || '')}`.toLowerCase();
-    const childFlag =
-      Boolean(flagInput.childHarm) || /\b(child porn|minor sex|underage|csam|exploit child)\b/i.test(combinedText);
-    const copyrightFlag =
-      Boolean(flagInput.copyrightIssue) || /\b(full movie download|pirated|leaked film|stolen clip)\b/i.test(combinedText);
-    const watermarkFlag =
-      Boolean(flagInput.hasWatermark) || /\b(tiktok watermark|capcut watermark|shutterstock|getty)\b/i.test(combinedText);
-
-    const needsReview = wantsToSell || isFirstThree || childFlag || copyrightFlag || watermarkFlag;
-    const moderationReasons: string[] = [];
-    if (wantsToSell) moderationReasons.push('Paid reels are reviewed before sale');
-    if (isFirstThree) moderationReasons.push('First 3 uploads require review');
-    if (childFlag) moderationReasons.push('Child safety flag');
-    if (copyrightFlag) moderationReasons.push('Copyright flag');
-    if (watermarkFlag) moderationReasons.push('Watermark flag');
+    const status =
+      processingStatus === 'processing'
+        ? 'processing'
+        : wantsToSell || flagged
+          ? 'review_pending'
+          : 'free';
 
     const [created] = await db
       .insert(videos)
@@ -3535,12 +4481,12 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
         creatorCity: user.city || 'Harare',
         title: cleanTitle,
         category: String(category || 'Business').slice(0, 60),
-        description: String(description || '').slice(0, 500),
+        description: String(description || rawCaption).slice(0, 500),
         videoUrl: cleanUrl,
         priceUsd: wantsToSell ? Number(numericPrice.toFixed(2)) : 0,
         forSale: wantsToSell,
-        agreedToSell: wantsToSell ? hasAgreed : false,
-        status: needsReview ? 'review_pending' : 'free',
+        agreedToSell: wantsToSell ? hasAgreed || true : false,
+        status,
         views: 0,
         sales: 0,
       })
@@ -3548,8 +4494,8 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
 
     res.status(201).json({
       video: created,
-      moderationStatus: needsReview ? 'review_pending' : 'approved',
-      moderationReasons,
+      moderationStatus: status === 'processing' ? 'processing' : status === 'review_pending' ? 'review_pending' : 'live',
+      moderationReasons: flagged ? ['Safety review queued'] : wantsToSell ? ['Exclusive check before sale'] : [],
       flags: { childFlag, copyrightFlag, watermarkFlag },
     });
   } catch (error) {
@@ -3710,15 +4656,10 @@ apiRouter.post('/paynow/poll', requireAuth, async (req: AuthRequest, res: Respon
       return res.json({ paid: false, status: sale.status });
     }
 
-    // Strict SSRF check on pollUrl: must be HTTPS on paynow.co.zw
-    let parsedPoll: URL;
-    try {
-      parsedPoll = new URL(sale.pollUrl);
-      if (parsedPoll.protocol !== 'https:' || !parsedPoll.hostname.endsWith('paynow.co.zw')) {
-        return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
-      }
-    } catch {
-      return res.status(400).json({ paid: false, error: 'Malformed poll URL.' });
+    // Strict SSRF check on pollUrl: HTTPS only on paynow.co.zw or its subdomains
+    const parsedPoll = parseSafePaynowPollUrl(sale.pollUrl);
+    if (!parsedPoll) {
+      return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
     }
 
     const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
@@ -3759,6 +4700,19 @@ apiRouter.post('/paynow/result', express.urlencoded({ extended: false }), async 
 
     const reference = String(body.reference || '');
     const status = String(body.status || '').toLowerCase();
+    if (reference.startsWith('VUSANI-')) {
+      const paidAmountUsd = body.amount !== undefined ? Number(body.amount) : undefined;
+      const result = await settleMukandoContribution({
+        reference,
+        paidAmountUsd,
+        providerStatus: status,
+        rawPayload: body,
+      });
+      if (result.outcome === 'amount_mismatch') {
+        return res.status(400).send('Amount mismatch');
+      }
+      return res.send('OK');
+    }
     if (reference && (status === 'paid' || status === 'awaiting delivery')) {
       if (reference.startsWith('VUSTUT-')) {
         await settlePaidTutorialSale(reference);
@@ -3894,6 +4848,80 @@ apiRouter.get('/wallet', requireAuth, async (req: AuthRequest, res: Response) =>
   }
 });
 
+// Delete uploaded video (owner or admin only) + safely remove disk artifacts
+apiRouter.delete('/videos/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const videoId = Number(req.params.id);
+    if (!Number.isInteger(videoId) || videoId <= 0) {
+      return res.status(400).json({ error: 'Invalid video ID.' });
+    }
+    const [vid] = await db.select().from(videos).where(eq(videos.id, videoId)).limit(1);
+    if (!vid) return res.status(404).json({ error: 'Video not found.' });
+    if (req.dbUser!.role !== 'admin' && vid.sellerUserId !== req.dbUser!.id) {
+      return res.status(403).json({ error: 'You can only delete your own videos.' });
+    }
+
+    await db.delete(videos).where(eq(videos.id, videoId));
+
+    const tryUnlink = (url?: string | null) => {
+      if (!url || !url.startsWith('/api/videos/media/')) return;
+      const base = path.basename(url.slice('/api/videos/media/'.length));
+      if (!/^[a-zA-Z0-9._-]+$/.test(base)) return;
+      const full = path.resolve(VIDEO_UPLOAD_DIR, base);
+      if (full.startsWith(VIDEO_UPLOAD_DIR + path.sep) && fs.existsSync(full)) {
+        try {
+          fs.unlinkSync(full);
+        } catch {
+          // ignore unlink error
+        }
+      }
+      if (base.endsWith('.mp4') && !base.endsWith('-480.mp4')) {
+        const saver = path.resolve(VIDEO_UPLOAD_DIR, base.replace(/\.mp4$/i, '-480.mp4'));
+        if (saver.startsWith(VIDEO_UPLOAD_DIR + path.sep) && fs.existsSync(saver)) {
+          try {
+            fs.unlinkSync(saver);
+          } catch {
+            // ignore unlink error
+          }
+        }
+      }
+    };
+    tryUnlink(vid.videoUrl);
+    if (vid.videoUrl.startsWith('/api/videos/media/') && vid.videoUrl.endsWith('.mp4')) {
+      tryUnlink(vid.videoUrl.replace(/\.mp4$/i, '-poster.jpg'));
+    }
+
+    if (req.dbUser!.role === 'admin' && vid.sellerUserId !== req.dbUser!.id) {
+      await logAdminAudit({
+        adminUserId: req.dbUser!.id,
+        action: 'admin_delete_video',
+        targetType: 'video',
+        targetId: videoId,
+      });
+    }
+
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Delete video error:', error);
+    res.status(500).json({ error: 'Failed to delete video.' });
+  }
+});
+
+apiRouter.get('/withdrawals', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const history = await db
+      .select()
+      .from(withdrawals)
+      .where(eq(withdrawals.userId, req.dbUser!.id))
+      .orderBy(desc(withdrawals.createdAt))
+      .limit(100);
+    res.json({ withdrawals: history });
+  } catch (error) {
+    console.error('List withdrawals error:', error);
+    res.status(500).json({ error: 'Failed to load withdrawals.' });
+  }
+});
+
 apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
@@ -3950,6 +4978,13 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
         error: `You only have $${result.balance.toFixed(2)}. You cannot withdraw more than you earned.`,
       });
     }
+
+    await createNotification({
+      userId: user.id,
+      category: 'withdrawal',
+      title: 'Withdrawal request submitted',
+      body: `We received your $${cleanAmount.toFixed(2)} ${cleanMethod} withdrawal to ${cleanPhone}${result.withdrawal?.reference ? ` (Ref: ${result.withdrawal.reference})` : ''}.`,
+    });
 
     res.status(201).json({
       withdrawal: result.withdrawal,
@@ -4012,11 +5047,13 @@ apiRouter.get('/tutorials', async (req: AuthRequest, res: Response) => {
     const rows = await withDbRetry(() => db.select().from(tutorials).orderBy(tutorials.id));
 
     let currentUserId: number | null = null;
+    let isAdmin = false;
     let purchasedTutorialIds: number[] = [];
 
     const resolvedUser = await resolveOptionalAuthUser(req);
     if (resolvedUser) {
       currentUserId = resolvedUser.id;
+      isAdmin = resolvedUser.role === 'admin';
       const paidRows = await db
         .select()
         .from(tutorialSales)
@@ -4024,10 +5061,16 @@ apiRouter.get('/tutorials', async (req: AuthRequest, res: Response) => {
       purchasedTutorialIds = paidRows.map((r) => r.tutorialId);
     }
 
+    const visibleRows = rows.filter((t) => {
+      if (t.status === 'published' || !t.status) return true;
+      return isAdmin || (currentUserId !== null && t.sellerUserId === currentUserId);
+    });
+
     res.json({
-      tutorials: rows.map((t) => {
+      tutorials: visibleRows.map((t) => {
         const unlocked =
           t.type === 'free' ||
+          isAdmin ||
           (currentUserId !== null && (t.sellerUserId === currentUserId || purchasedTutorialIds.includes(t.id)));
         return {
           ...t,
@@ -4049,7 +5092,7 @@ apiRouter.get('/tutorials', async (req: AuthRequest, res: Response) => {
 });
 
 // Tutorial Requests (counted for admin via platformSettings JSON)
-apiRouter.get('/tutorials/requests', async (_req: Request, res: Response) => {
+apiRouter.get('/tutorials/requests', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const [row] = await db
       .select()
@@ -4062,13 +5105,27 @@ apiRouter.get('/tutorials/requests', async (_req: Request, res: Response) => {
       const k = String(item?.topic || '').trim().toLowerCase();
       if (k) counts[k] = (counts[k] || 0) + 1;
     }
-    res.json({ total: list.length, counts, requests: list.slice(0, 50) });
+    const isAdmin = req.dbUser?.role === 'admin';
+    res.json({
+      total: list.length,
+      counts,
+      requests: list.slice(0, 50).map((item: any) =>
+        isAdmin
+          ? item
+          : {
+              id: item.id,
+              topic: item.topic,
+              category: item.category,
+              createdAt: item.createdAt,
+            }
+      ),
+    });
   } catch {
     res.json({ total: 0, counts: {}, requests: [] });
   }
 });
 
-apiRouter.post('/tutorials/requests', async (req: AuthRequest, res: Response) => {
+apiRouter.post('/tutorials/requests', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const topic = String(req.body?.topic || '').trim().slice(0, 120);
     const category = String(req.body?.category || 'General').trim().slice(0, 40);
@@ -4081,12 +5138,12 @@ apiRouter.post('/tutorials/requests', async (req: AuthRequest, res: Response) =>
       .where(eq(platformSettings.key, 'tutorial_requests_log'))
       .limit(1);
     const prev = Array.isArray((row?.value as any)?.items) ? (row!.value as any).items : [];
-    const user = await resolveOptionalAuthUser(req);
+    const user = req.dbUser!;
     const entry = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       topic,
       category,
-      userId: user?.id ?? null,
+      userId: user.id,
       createdAt: new Date().toISOString(),
     };
     const nextItems = [entry, ...prev].slice(0, 200);
@@ -4108,7 +5165,7 @@ apiRouter.post('/tutorials/requests', async (req: AuthRequest, res: Response) =>
   }
 });
 
-// Creator Tutorial Submission (90/10 split, requires 5-8 steps/checklist, goes to Vusani review)
+// Creator Tutorial Submission (90/10 split, requires 5-8 steps/checklist, stored as review_pending)
 apiRouter.post('/tutorials', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
@@ -4142,6 +5199,7 @@ apiRouter.post('/tutorials', requireAuth, async (req: AuthRequest, res: Response
         duration,
         level,
         summary,
+        status: 'review_pending',
         modules: [
           {
             title: 'Lesson 1 — Step-by-Step Guide (Review Pending)',
@@ -4162,6 +5220,66 @@ apiRouter.post('/tutorials', requireAuth, async (req: AuthRequest, res: Response
   } catch (err) {
     console.error('Create tutorial error:', err);
     res.status(500).json({ error: 'Could not submit tutorial.' });
+  }
+});
+
+apiRouter.delete('/tutorials/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const tutorialId = Number(req.params.id);
+    if (!Number.isInteger(tutorialId) || tutorialId <= 0) {
+      return res.status(400).json({ error: 'Invalid tutorial ID.' });
+    }
+    const [existing] = await db.select().from(tutorials).where(eq(tutorials.id, tutorialId)).limit(1);
+    if (!existing) return res.status(404).json({ error: 'Tutorial not found.' });
+    if (user.role !== 'admin' && existing.sellerUserId !== user.id) {
+      return res.status(403).json({ error: 'You do not have permission to delete this tutorial.' });
+    }
+    await db.delete(tutorials).where(eq(tutorials.id, tutorialId));
+    if (user.role === 'admin' && existing.sellerUserId !== user.id) {
+      await logAdminAudit({
+        adminUserId: user.id,
+        action: 'admin_delete_tutorial',
+        targetType: 'tutorial',
+        targetId: tutorialId,
+        detailsJson: { title: existing.title, sellerUserId: existing.sellerUserId },
+      });
+    }
+    res.json({ deleted: true, id: tutorialId });
+  } catch (err) {
+    console.error('Delete tutorial error:', err);
+    res.status(500).json({ error: 'Could not delete tutorial.' });
+  }
+});
+
+apiRouter.patch('/admin/tutorials/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tutorialId = Number(req.params.id);
+    if (!Number.isInteger(tutorialId) || tutorialId <= 0) {
+      return res.status(400).json({ error: 'Invalid tutorial ID.' });
+    }
+    const status = String(req.body?.status || '').trim();
+    if (!['review_pending', 'published', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid tutorial review status.' });
+    }
+    const [updated] = await db
+      .update(tutorials)
+      .set({ status })
+      .where(eq(tutorials.id, tutorialId))
+      .returning();
+    if (!updated) return res.status(404).json({ error: 'Tutorial not found.' });
+
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: 'admin_moderate_tutorial',
+      targetType: 'tutorial',
+      targetId: tutorialId,
+      detailsJson: { status, title: updated.title },
+    });
+    res.json({ tutorial: updated });
+  } catch (err) {
+    console.error('Admin moderate tutorial error:', err);
+    res.status(500).json({ error: 'Failed to update tutorial status.' });
   }
 });
 
@@ -4291,14 +5409,9 @@ apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, r
       return res.json({ paid: false, status: sale.status });
     }
 
-    let parsedPoll: URL;
-    try {
-      parsedPoll = new URL(sale.pollUrl);
-      if (parsedPoll.protocol !== 'https:' || !parsedPoll.hostname.endsWith('paynow.co.zw')) {
-        return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
-      }
-    } catch {
-      return res.status(400).json({ paid: false, error: 'Malformed poll URL.' });
+    const parsedPoll = parseSafePaynowPollUrl(sale.pollUrl);
+    if (!parsedPoll) {
+      return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
     }
 
     const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
@@ -4307,6 +5420,14 @@ apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, r
     const pnStatus = (fields.status || '').toLowerCase();
 
     if (pnStatus === 'paid' || pnStatus === 'awaiting delivery') {
+      const paidAmt = fields.amount !== undefined ? Number(fields.amount) : null;
+      if (paidAmt !== null && (!Number.isFinite(paidAmt) || Math.abs(paidAmt - sale.amountUsd) > 0.01)) {
+        return res.status(409).json({
+          paid: false,
+          status: 'amount_mismatch',
+          error: 'Paid amount did not match tutorial price. Contact support.',
+        });
+      }
       await settlePaidTutorialSale(sale.reference);
       return res.json({
         paid: true,

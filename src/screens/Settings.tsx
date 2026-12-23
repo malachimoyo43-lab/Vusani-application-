@@ -27,6 +27,7 @@ import { getUserMemory, saveUserMemory } from '../lib/assistantMemory.ts';
 import { analyzeScamRisk, ScamAnalysis } from '../lib/decisionHelper.ts';
 import { getLocalFinanceData, getLocalWorkspace, saveLocalWorkspace } from '../lib/offlineStore.ts';
 import { useOnlineDiagnostics } from '../lib/online.ts';
+import { getWifiOnlyUploads, setWifiOnlyUploads } from '../lib/swrCache.ts';
 import { scheduleDailyFriendNotifications, sendTestFriendNotification } from '../lib/planner.ts';
 import {
   AiSourcePreference,
@@ -44,7 +45,6 @@ import {
   resetAllToDefaultVusani,
   resetBottomNavOnly,
   resetHomeLayoutOnly,
-  resetInitialSetup,
   resetThemeOnly,
   saveBottomNavConfig,
   saveFunPrefs,
@@ -750,6 +750,20 @@ export const SettingsScreen: React.FC = () => {
           >
             <input
               type="checkbox"
+              defaultChecked={getWifiOnlyUploads()}
+              onChange={(e) => {
+                setWifiOnlyUploads(e.target.checked);
+                notify(e.target.checked ? 'Video uploads set to Wi-Fi only' : 'Video uploads allowed on mobile data', 'info');
+              }}
+            />
+            Wi-Fi only video uploads
+          </label>
+          <label
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+            style={{ borderColor: subtleBorder }}
+          >
+            <input
+              type="checkbox"
               checked={settings.darkMode}
               onChange={(e) => handleUpdateSettings({ darkMode: e.target.checked })}
             />
@@ -925,15 +939,6 @@ export const SettingsScreen: React.FC = () => {
                 }}
               >
                 Reset colours
-              </GhostButton>
-              <GhostButton
-                compact
-                onClick={() => {
-                  resetInitialSetup();
-                  notify('Setup reset.', 'info');
-                }}
-              >
-                Re-run setup
               </GhostButton>
               <GhostButton
                 compact

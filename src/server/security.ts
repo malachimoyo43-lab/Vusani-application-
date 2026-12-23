@@ -179,7 +179,6 @@ export function isAllowedCorsOrigin(origin: string | undefined): boolean {
     if (u.protocol === 'capacitor:' || u.protocol === 'ionic:') return true;
     const host = u.hostname.toLowerCase();
     if (host === 'localhost' || host === '127.0.0.1') return true;
-    if (host.endsWith('.run.app')) return true;
     const appUrl = process.env.APP_URL;
     if (appUrl && appUrl !== 'MY_APP_URL') {
       try {

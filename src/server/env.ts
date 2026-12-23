@@ -41,6 +41,10 @@ export const env = {
   PAYNOW_INTEGRATION_KEY: readEnv('PAYNOW_INTEGRATION_KEY'),
   PAYNOW_RETURN_URL: readEnv('PAYNOW_RETURN_URL'),
 
+  // Payout Provider (EcoCash / Mukuru cashout API - server-only)
+  PAYOUT_API_URL: readEnv('PAYOUT_API_URL'),
+  PAYOUT_API_KEY: readEnv('PAYOUT_API_KEY'),
+
   // Stripe - International Cards
   STRIPE_SECRET_KEY: readEnv('STRIPE_SECRET_KEY'),
   STRIPE_WEBHOOK_SECRET: readEnv('STRIPE_WEBHOOK_SECRET'),

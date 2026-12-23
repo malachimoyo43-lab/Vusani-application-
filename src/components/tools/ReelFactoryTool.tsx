@@ -262,7 +262,7 @@ export const ReelFactoryTool: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ cost: RENDER_CREDIT_COST, reason: 'Reel Factory build', eventKey }),
       });
-      if (!spend?.ok) {
+      if (typeof spend?.balance !== 'number') {
         notify(spend?.error || 'Not enough credits.', 'error');
         setRendering(false);
         return;

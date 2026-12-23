@@ -89,6 +89,9 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [priceCalcOpen, setPriceCalcOpen] = useState(false);
+  const [calcTransport, setCalcTransport] = useState('1');
+  const [calcMarginPct, setCalcMarginPct] = useState('30');
 
   useEffect(() => {
     if (!open) return;
@@ -399,9 +402,19 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
           {/* Price ($) & Stock side-by-side */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-[13px] font-semibold block" style={{ color: c.text }}>
-                Price ($) *
-              </label>
+              <div className="flex items-center justify-between gap-1">
+                <label className="text-[13px] font-semibold" style={{ color: c.text }}>
+                  Price ($) *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setPriceCalcOpen(true)}
+                  className="text-[11px] font-semibold cursor-pointer hover:underline whitespace-nowrap"
+                  style={{ color: c.primary }}
+                >
+                  Help me price this
+                </button>
+              </div>
               <Input
                 type="number"
                 inputMode="decimal"
@@ -587,6 +600,95 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
         <PrimaryButton fullWidth onClick={() => setRulesOpen(false)}>
           Got It
         </PrimaryButton>
+      </BottomSheet>
+
+      <BottomSheet
+        open={priceCalcOpen}
+        onClose={() => setPriceCalcOpen(false)}
+        title="Price Calculator"
+        subtitle="Protects your profit margin and 2% EcoCash fee"
+        layer="modal"
+      >
+        {(() => {
+          const base = Math.max(0, Number(costUsd || 0));
+          const transport = Math.max(0, Number(calcTransport || 0));
+          const margin = Math.max(0, Number(calcMarginPct || 0)) / 100;
+          const totalCost = base + transport;
+          const suggested = totalCost > 0 ? Math.ceil(((totalCost * (1 + margin)) / 0.98) * 100) / 100 : 0;
+          const estProfit = Math.max(0, suggested * 0.98 - totalCost);
+          return (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[11px] font-semibold block mb-1" style={{ color: c.grey }}>
+                    Item cost ($)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={costUsd}
+                    onChange={(e) => setCostUsd(e.target.value)}
+                    placeholder="5.00"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold block mb-1" style={{ color: c.grey }}>
+                    Transport ($)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={calcTransport}
+                    onChange={(e) => setCalcTransport(e.target.value)}
+                    placeholder="1.00"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold block mb-1" style={{ color: c.grey }}>
+                    Profit %
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="300"
+                    value={calcMarginPct}
+                    onChange={(e) => setCalcMarginPct(e.target.value)}
+                    placeholder="30"
+                  />
+                </div>
+              </div>
+
+              <div
+                className="p-4 rounded-[14px] border text-center space-y-1"
+                style={{ borderColor: subtleBorder, backgroundColor: `${c.primary}10` }}
+              >
+                <p className="text-[12px]" style={{ color: c.grey }}>
+                  Suggested selling price
+                </p>
+                <p className="text-[28px] font-bold tabular-nums" style={{ color: c.primary }}>
+                  ${suggested.toFixed(2)}
+                </p>
+                <p className="text-[12px] tabular-nums" style={{ color: c.grey }}>
+                  Est. profit after 2% fee: ${estProfit.toFixed(2)}
+                </p>
+              </div>
+
+              <PrimaryButton
+                fullWidth
+                disabled={suggested <= 0}
+                onClick={() => {
+                  setPrice(suggested.toFixed(2));
+                  setErrors((p) => ({ ...p, price: '' }));
+                  setPriceCalcOpen(false);
+                }}
+              >
+                Use ${suggested.toFixed(2)} Price
+              </PrimaryButton>
+            </div>
+          );
+        })()}
       </BottomSheet>
     </>
   );

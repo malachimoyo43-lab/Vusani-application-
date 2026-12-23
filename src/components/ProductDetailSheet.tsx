@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useMotionValue, useTransform } from 'motion/react';
 import {
+  ArrowRight,
   Ban,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -20,7 +22,8 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
-import { getTapOrigin, LAYERS, MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
+import { getTapOrigin, LAYERS, usePrefersReducedMotion } from '../lib/motion.ts';
+import { spring } from '../lib/marketMotion.ts';
 import { BottomSheet, GhostButton, Input, PrimaryButton, Textarea } from './DesignSystem.tsx';
 
 export interface ProductVariant {
@@ -84,6 +87,95 @@ function createIdempotencyKey(): string {
   }
   return `ord_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
+
+const SwipeToPay: React.FC<{
+  totalUsd: number;
+  busy: boolean;
+  paid: boolean;
+  primaryColor: string;
+  accentLime: string;
+  reduced: boolean;
+  onConfirm: () => void;
+}> = ({ totalUsd, busy, paid, primaryColor, accentLime, reduced, onConfirm }) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [maxDrag, setMaxDrag] = useState(240);
+  const x = useMotionValue(0);
+  const bg = useTransform(x, [0, Math.max(120, maxDrag * 0.85)], [primaryColor, '#1B7A3D']);
+  const textOpacity = useTransform(x, [0, Math.max(80, maxDrag * 0.5)], [1, 0.25]);
+
+  useEffect(() => {
+    const measure = () => {
+      const width = trackRef.current?.offsetWidth || 300;
+      setMaxDrag(Math.max(140, width - 64));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  useEffect(() => {
+    if (!paid && !busy) {
+      x.set(0);
+    }
+  }, [paid, busy, x]);
+
+  const label = paid
+    ? `Paid · ${money(totalUsd)}`
+    : busy
+      ? 'Confirming order...'
+      : `Swipe to pay ${money(totalUsd)} ›››`;
+
+  return (
+    <motion.div
+      ref={trackRef}
+      style={{ background: paid ? accentLime : bg }}
+      className="relative w-full h-16 rounded-full overflow-hidden flex items-center justify-center select-none"
+    >
+      <motion.span
+        style={{ opacity: paid ? 1 : textOpacity, color: paid ? '#0A3D2C' : '#FFFFFF' }}
+        className="font-bold text-[15px] px-14 text-center truncate"
+      >
+        {label}
+      </motion.span>
+      {!paid && (
+        <motion.button
+          type="button"
+          drag={reduced || busy ? false : 'x'}
+          dragConstraints={{ left: 0, right: maxDrag }}
+          dragElastic={0.04}
+          dragSnapToOrigin
+          style={{ x, backgroundColor: accentLime, color: '#0A3D2C' }}
+          onDragEnd={(_, info) => {
+            if (busy) return;
+            if (info.offset.x > maxDrag * 0.68) {
+              triggerHaptic('success');
+              onConfirm();
+            }
+          }}
+          onClick={() => {
+            if (reduced && !busy) onConfirm();
+          }}
+          whileTap={reduced ? undefined : { scale: 0.92 }}
+          transition={spring}
+          aria-label={`Confirm order for ${money(totalUsd)}`}
+          className="absolute left-2 w-12 h-12 rounded-full flex items-center justify-center shadow-lg cursor-grab active:cursor-grabbing"
+        >
+          <ArrowRight className="w-5 h-5" />
+        </motion.button>
+      )}
+      {paid && (
+        <motion.span
+          initial={reduced ? false : { scale: 0, rotate: -30 }}
+          animate={{ scale: 1, rotate: 0 }}
+          transition={spring}
+          className="absolute left-3 w-11 h-11 bg-white rounded-full flex items-center justify-center"
+        >
+          <Check className="w-6 h-6" style={{ color: primaryColor }} />
+        </motion.span>
+      )}
+    </motion.div>
+  );
+};
 
 export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
   product,
@@ -442,9 +534,9 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
               key={currentPhoto}
               src={currentPhoto}
               alt={product.title}
-              initial={reduced ? { opacity: 0 } : { opacity: 0.7, scale: 1.02 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: reduced ? MOTION.reducedMs / 1000 : 0.22, ease: MOTION.easing }}
+              initial={reduced ? { opacity: 0.6 } : { scale: 1.12, opacity: 0.6 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: reduced ? 0.1 : 0.55, ease: [0.22, 1, 0.36, 1] }}
               className="w-full h-full object-cover"
             />
           ) : (
@@ -629,12 +721,14 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                   const disabled = s.stock <= 0;
                   const active = selectedSize === s.size;
                   return (
-                    <button
+                    <motion.button
                       key={s.size}
                       type="button"
                       disabled={disabled}
                       aria-label={`Size ${s.size}, ${disabled ? 'out of stock' : `${s.stock} in stock`}`}
                       aria-pressed={active}
+                      whileTap={reduced || disabled ? undefined : { scale: 0.94 }}
+                      transition={spring}
                       onClick={() => {
                         setSelectedSize(s.size);
                         setQty(1);
@@ -649,7 +743,7 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                       }}
                     >
                       {s.size}
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -667,11 +761,13 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                   const disabled = col.stock <= 0;
                   const active = selectedColour === col.colour;
                   return (
-                    <button
+                    <motion.button
                       key={col.colour}
                       type="button"
                       disabled={disabled}
                       aria-label={`Colour ${col.colour}${disabled ? ' (out of stock)' : ''}`}
+                      whileTap={reduced || disabled ? undefined : { scale: 0.94 }}
+                      transition={spring}
                       onClick={() => {
                         setSelectedColour(col.colour);
                         setQty(1);
@@ -683,7 +779,7 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                         className="block w-full h-full rounded-full border border-black/10"
                         style={{ backgroundColor: col.hex }}
                       />
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -727,27 +823,44 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-3">
-                <button
+                <motion.button
                   type="button"
                   aria-label="Decrease quantity"
                   disabled={qty <= 1}
+                  whileTap={reduced || qty <= 1 ? undefined : { scale: 0.94 }}
+                  transition={spring}
                   onClick={() => setQty((q) => Math.max(1, q - 1))}
                   className="w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer disabled:opacity-40"
                   style={{ borderColor: subtleBorder }}
                 >
                   <Minus className="w-4 h-4" />
-                </button>
-                <span className="font-mono-num text-[16px] font-bold w-6 text-center">{qty}</span>
-                <button
+                </motion.button>
+                <div className="w-7 h-6 flex items-center justify-center overflow-hidden">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.b
+                      key={qty}
+                      initial={reduced ? { opacity: 0 } : { y: 10, opacity: 0, scale: 0.8 }}
+                      animate={{ y: 0, opacity: 1, scale: 1 }}
+                      exit={reduced ? { opacity: 0 } : { y: -10, opacity: 0 }}
+                      transition={spring}
+                      className="font-mono-num text-[16px] font-bold text-center inline-block"
+                    >
+                      {qty}
+                    </motion.b>
+                  </AnimatePresence>
+                </div>
+                <motion.button
                   type="button"
                   aria-label="Increase quantity"
                   disabled={qty >= availableStock}
+                  whileTap={reduced || qty >= availableStock ? undefined : { scale: 0.94 }}
+                  transition={spring}
                   onClick={() => setQty((q) => Math.min(availableStock, q + 1))}
                   className="w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer disabled:opacity-40"
                   style={{ borderColor: subtleBorder }}
                 >
                   <Plus className="w-4 h-4" />
-                </button>
+                </motion.button>
               </div>
             </div>
           )}
@@ -821,12 +934,15 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
       >
         {orderDone ? (
           <div className="py-4 text-center space-y-3">
-            <div
+            <motion.div
+              initial={reduced ? false : { scale: 0, rotate: -30 }}
+              animate={{ scale: 1, rotate: 0 }}
+              transition={spring}
               className="w-14 h-14 mx-auto rounded-full flex items-center justify-center"
               style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
             >
               <CheckCircle2 className="w-8 h-8" />
-            </div>
+            </motion.div>
             <h3 className="text-[18px] font-bold" style={{ color: c.text }}>
               {orderDone.orderId > 0 ? `Order #${orderDone.orderId} Confirmed` : 'Order Queued Offline'}
             </h3>
@@ -891,10 +1007,16 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
               />
             </div>
 
-            <div className="flex gap-2.5" style={{ zIndex: LAYERS.modal }}>
-              <PrimaryButton fullWidth loading={ordering} disabled={ordering} onClick={handlePlaceOrder}>
-                Confirm Order · {money(totalUsd)}
-              </PrimaryButton>
+            <div style={{ zIndex: LAYERS.modal }}>
+              <SwipeToPay
+                totalUsd={totalUsd}
+                busy={ordering}
+                paid={Boolean(orderDone)}
+                primaryColor={c.primary}
+                accentLime="#D9FF70"
+                reduced={reduced}
+                onConfirm={() => void handlePlaceOrder()}
+              />
             </div>
             <p className="text-[11px] text-center" style={{ color: c.grey }}>
               Stock is reserved atomically to prevent double-selling. Protected by idempotency key.

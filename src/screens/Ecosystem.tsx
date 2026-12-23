@@ -1,24 +1,27 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Calculator,
   CheckCircle2,
+  Coins,
   Compass,
   MessageCircle,
   PiggyBank,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Tag,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
+import { getAiCreditsState } from '../lib/aiCredits.ts';
+import { apiCall, apiFetch } from '../lib/api.ts';
+import { Withdraw } from '../components/Withdraw.tsx';
 import {
   addEmergencyDeposit,
-  contributeToMukando,
-  createMukandoGroup,
   getEmergencyFund,
-  getMukandoGroups,
   MUKANDO_SAFETY_FEE_RATE,
   ZIM_MENTORS,
   ZIM_PRICE_BENCHMARKS,
@@ -38,30 +41,106 @@ import {
   ToolPanel,
 } from '../components/DesignSystem.tsx';
 
-type EcoTab = 'mukando' | 'emergency' | 'prices' | 'loan' | 'mentors';
+type EcoTab = 'mukando' | 'wallet' | 'credits' | 'emergency' | 'prices' | 'loan' | 'mentors';
 
 const ECO_CHIPS: Array<ToolChipItem<EcoTab>> = [
   { id: 'mukando', label: 'Mukando', icon: Users },
-  { id: 'emergency', label: 'Emergency Fund', icon: PiggyBank },
+  { id: 'wallet', label: 'Wallet', icon: Wallet },
+  { id: 'credits', label: 'Credits', icon: Coins },
+  { id: 'emergency', label: 'Savings', icon: PiggyBank },
   { id: 'prices', label: 'Price Checker', icon: Tag },
   { id: 'loan', label: 'Loan Helper', icon: Calculator },
-  { id: 'mentors', label: 'Mentor Match', icon: Compass },
+  { id: 'mentors', label: 'Mentors', icon: Compass },
 ];
 
 export const EcosystemScreen: React.FC = () => {
   const { profile, notify } = useAuth();
   const { theme: c, isDark } = useTheme();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<EcoTab>('mukando');
+  const [tab, setTab] = useState<EcoTab>(() => {
+    if (typeof window === 'undefined') return 'mukando';
+    const t = new URLSearchParams(window.location.search).get('tab');
+    const valid: EcoTab[] = ['mukando', 'wallet', 'credits', 'emergency', 'prices', 'loan', 'mentors'];
+    return t && valid.includes(t as EcoTab) ? (t as EcoTab) : 'mukando';
+  });
+  const creditsState = getAiCreditsState();
 
-  // Mukando state
-  const [groups, setGroups] = useState(() => getMukandoGroups());
+  interface ApiMukandoGroup {
+    id: number;
+    name: string;
+    contribution: number;
+    cycle: 'weekly' | 'monthly';
+    status: string;
+    isOwner: boolean;
+    currentRound: number;
+    poolHeldUsd: number;
+    paidCount: number;
+    expectedMembers: number;
+    myStatus: 'NONE' | 'PENDING' | 'PAID' | 'FAILED';
+    myReference: string | null;
+    nextRecipient: string;
+    members: Array<{ ref: string; role: string; isCurrentUser: boolean }>;
+    payouts: Array<{
+      id: number;
+      cycleNumber: number;
+      grossAmountUsd: number;
+      feeUsd: number;
+      amountUsd: number;
+      status: string;
+      providerReference: string;
+    }>;
+  }
+
+  // Real backend-synced Mukando state
+  const [groups, setGroups] = useState<ApiMukandoGroup[]>([]);
+  const [mukLoading, setMukLoading] = useState(true);
+  const [mukError, setMukError] = useState<string | null>(null);
+  const [mukAuthBlocked, setMukAuthBlocked] = useState<'signin' | 'verify' | null>(null);
   const [mukName, setMukName] = useState('');
-  const [mukMembers, setMukMembers] = useState('You, Rudo, Tariro, Chipo, Tapiwa');
+  const [mukMembers, setMukMembers] = useState('Rudo, Tariro, Chipo, Tapiwa');
   const [mukAmt, setMukAmt] = useState('20');
   const [mukCycle, setMukCycle] = useState<'weekly' | 'monthly'>('weekly');
+  const [creating, setCreating] = useState(false);
 
-  // Emergency fund state
+  // Payment prompt state (strictly PENDING until Paynow webhook/poll confirms)
+  const [payGroupId, setPayGroupId] = useState<number | null>(null);
+  const [payPhone, setPayPhone] = useState('');
+  const [payMethod, setPayMethod] = useState<'ecocash' | 'onemoney' | 'innbucks' | 'paynow'>('ecocash');
+  const [paying, setPaying] = useState(false);
+  const [pollingRef, setPollingRef] = useState<string | null>(null);
+  const [lastPayNote, setLastPayNote] = useState<Record<number, string>>({});
+
+  const loadMukandoGroups = useCallback(async () => {
+    setMukLoading(true);
+    setMukError(null);
+    setMukAuthBlocked(null);
+    try {
+      const res = await apiFetch<{ success: boolean; groups: ApiMukandoGroup[] }>('/api/mukando/groups');
+      setGroups(Array.isArray(res?.groups) ? res.groups : []);
+    } catch (err: any) {
+      const status = err?.status || err?.statusCode;
+      const code = String(err?.code || '');
+      const msg = String(err?.message || '');
+      if (status === 401 || code === 'MISSING_TOKEN' || code === 'INVALID_SESSION') {
+        setMukAuthBlocked('signin');
+      } else if (status === 403 && (code === 'ACCOUNT_NOT_VERIFIED' || /verify/i.test(msg))) {
+        setMukAuthBlocked('verify');
+      } else {
+        setMukError(msg || 'Could not load Mukando groups right now.');
+      }
+      setGroups([]);
+    } finally {
+      setMukLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'mukando') {
+      void loadMukandoGroups();
+    }
+  }, [tab, loadMukandoGroups]);
+
+  // Emergency fund state (local planner only)
   const [fund, setFund] = useState(() => getEmergencyFund());
   const [depAmt, setDepAmt] = useState('10');
   const [depNote, setDepNote] = useState('Weekly profit shield');
@@ -75,29 +154,110 @@ export const EcosystemScreen: React.FC = () => {
   const [loanMonths, setLoanMonths] = useState('3');
   const [monthlyProfitEst, setMonthlyProfitEst] = useState('60');
 
-  const handleCreateMukando = (e: React.FormEvent) => {
+  const handleCreateMukando = async (e: React.FormEvent) => {
     e.preventDefault();
-    const next = createMukandoGroup({
-      name: mukName || 'Hustlers Mukando',
-      membersCsv: mukMembers,
-      contributionUsd: Number(mukAmt),
-      cycle: mukCycle,
-    });
-    setGroups(next);
-    setMukName('');
-    notify('Mukando created. Pool funds are tracked inside your ledger until payout day.', 'success');
+    const membersList = mukMembers
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    const contribution = Number(mukAmt);
+
+    if (!mukName.trim()) {
+      notify('Please enter a group name.', 'error');
+      return;
+    }
+    if (membersList.length < 2) {
+      notify('Please add at least 2 members separated by commas.', 'error');
+      return;
+    }
+    if (!Number.isFinite(contribution) || contribution <= 0) {
+      notify('Contribution must be greater than $0.', 'error');
+      return;
+    }
+
+    setCreating(true);
+    try {
+      await apiCall('/api/mukando/groups', {
+        name: mukName.trim(),
+        contribution,
+        cycle: mukCycle,
+        members: membersList,
+      });
+      setMukName('');
+      notify('Mukando group created and saved to your account.', 'success');
+      await loadMukandoGroups();
+    } catch (err: any) {
+      notify(err?.message || 'Could not create Mukando group.', 'error');
+    } finally {
+      setCreating(false);
+    }
   };
 
-  const handleContribute = (groupId: string) => {
-    const res = contributeToMukando(groupId, 'You', 'ecocash');
-    setGroups(res.groups);
-    if (res.autoPaidOut) {
+  const handlePayContribution = async (g: ApiMukandoGroup) => {
+    if (payMethod !== 'paynow' && payPhone.replace(/[^\d+]/g, '').length < 9) {
+      notify('Enter a valid Zimbabwe mobile number (e.g. 0771234567).', 'error');
+      return;
+    }
+    setPaying(true);
+    try {
+      const res = await apiCall<{
+        reference: string;
+        status: 'PENDING';
+        amount: number;
+        gatewayConfigured: boolean;
+        browserUrl: string | null;
+        instructions: string;
+      }>('/api/contributions/pay', {
+        groupId: g.id,
+        cycleNumber: g.currentRound,
+        method: payMethod,
+        phone: payPhone.trim(),
+      });
+      setLastPayNote((prev) => ({
+        ...prev,
+        [g.id]: `${res.reference} · PENDING — ${res.instructions}`,
+      }));
+      setPayGroupId(null);
       notify(
-        `Pool full. Payout of $${res.autoPaidOut.netUsd.toFixed(2)} queued for ${res.autoPaidOut.recipient} (0.02% fee: $${res.autoPaidOut.feeUsd.toFixed(2)}).`,
-        'success'
+        res.gatewayConfigured
+          ? `EcoCash prompt sent (${res.reference}). Status stays PENDING until Paynow confirms.`
+          : `Saved as PENDING (${res.reference}). No money moved until Paynow keys are set on the server.`,
+        'info'
       );
-    } else {
-      notify('Your contribution has been recorded for this round.', 'success');
+      await loadMukandoGroups();
+    } catch (err: any) {
+      notify(err?.message || 'Could not start contribution payment.', 'error');
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleCheckPayment = async (g: ApiMukandoGroup) => {
+    if (!g.myReference) return;
+    setPollingRef(g.myReference);
+    try {
+      const res = await apiCall<{
+        paid: boolean;
+        status: string;
+        message?: string;
+        error?: string;
+        payoutQueued?: boolean;
+      }>('/api/contributions/poll', { reference: g.myReference });
+      if (res.paid) {
+        notify(
+          res.payoutQueued
+            ? 'Payment verified! All members paid — round payout is now queued.'
+            : 'Payment verified and recorded in your immutable ledger.',
+          'success'
+        );
+      } else {
+        notify(res.error || res.message || `Status is still ${res.status}.`, 'info');
+      }
+      await loadMukandoGroups();
+    } catch (err: any) {
+      notify(err?.message || 'Could not check payment status.', 'error');
+    } finally {
+      setPollingRef(null);
     }
   };
 
@@ -196,26 +356,57 @@ export const EcosystemScreen: React.FC = () => {
                   </Select>
                 </div>
               </div>
-              <PrimaryButton type="submit" fullWidth>
-                Create Mukando Group
+              <PrimaryButton type="submit" fullWidth disabled={creating || Boolean(mukAuthBlocked)}>
+                {creating ? 'Creating...' : 'Create Mukando Group'}
               </PrimaryButton>
             </form>
           </Card>
 
           <div className="lg:col-span-7 space-y-3">
-            {groups.length === 0 ? (
+            {mukLoading ? (
+              <Card className="space-y-3">
+                <div className="h-5 w-40 rounded animate-pulse" style={{ backgroundColor: subtleBorder }} />
+                <div className="h-14 rounded-xl animate-pulse" style={{ backgroundColor: subtleBorder }} />
+              </Card>
+            ) : mukAuthBlocked === 'signin' ? (
+              <EmptyState
+                icon={Users}
+                title="Sign in to view your Mukando groups"
+                description="Group savings and real-money contributions require your signed-in Vusani account."
+                action={<PrimaryButton onClick={() => navigate('/me')}>Sign in</PrimaryButton>}
+              />
+            ) : mukAuthBlocked === 'verify' ? (
+              <EmptyState
+                icon={ShieldCheck}
+                title="Verify your account first"
+                description="Real-money Mukando groups require a verified email or phone account before creating groups or paying contributions."
+                action={<GhostButton onClick={() => void loadMukandoGroups()}>Check again</GhostButton>}
+              />
+            ) : mukError ? (
+              <EmptyState
+                icon={RefreshCw}
+                title="Connection issue"
+                description={mukError}
+                action={
+                  <PrimaryButton onClick={() => void loadMukandoGroups()}>
+                    <RefreshCw className="w-4 h-4" /> Retry
+                  </PrimaryButton>
+                }
+              />
+            ) : groups.length === 0 ? (
               <EmptyState
                 icon={Users}
                 title="No Mukando groups yet"
-                description="Create your first group on the left to start tracking rounds and payout order."
+                description="Create your first group on the left to track verified rounds and payout order."
               />
             ) : (
               groups.map((g) => {
-                const nextRecipient = g.members[g.payoutIndex % g.members.length];
-                const fullPool = g.contributionUsd * g.members.length;
-                const feePreview = Math.max(0.01, fullPool * MUKANDO_SAFETY_FEE_RATE);
-                const netPayout = fullPool - feePreview;
-                const paidYou = g.paidThisRound.includes('You');
+                const fullPool = g.contribution * Math.max(1, g.expectedMembers);
+                const feePreview = fullPool > 0.02 ? 0.02 : Number(Math.max(0.01, fullPool * MUKANDO_SAFETY_FEE_RATE).toFixed(2));
+                const netPayout = Math.max(0, fullPool - feePreview);
+                const paidYou = g.myStatus === 'PAID';
+                const pendingYou = g.myStatus === 'PENDING';
+                const showPayForm = payGroupId === g.id;
 
                 return (
                   <Card key={g.id} className="space-y-3">
@@ -234,7 +425,7 @@ export const EcosystemScreen: React.FC = () => {
                       </div>
                       <div className="text-right">
                         <p className="text-[12px]" style={{ color: c.grey }}>
-                          Pool balance
+                          Verified pool ledger
                         </p>
                         <p className="font-mono-num text-[20px] font-bold" style={{ color: c.primary }}>
                           ${g.poolHeldUsd.toFixed(2)} / ${fullPool.toFixed(2)}
@@ -247,34 +438,102 @@ export const EcosystemScreen: React.FC = () => {
                       style={{ borderColor: subtleBorder }}
                     >
                       <p style={{ color: c.text }}>
-                        Next payout: <strong>{nextRecipient}</strong> gets{' '}
-                        <strong>${netPayout.toFixed(2)}</strong> (0.02% fee: ${feePreview.toFixed(2)})
+                        Next payout: <strong>{g.nextRecipient}</strong> gets{' '}
+                        <strong>${netPayout.toFixed(2)}</strong> (fee: ${feePreview.toFixed(2)})
                       </p>
                       <p className="text-[12px]" style={{ color: c.grey }}>
-                        Paid this {g.cycle === 'weekly' ? 'week' : 'month'}: {g.paidThisRound.length}/{g.members.length} (
-                        {g.paidThisRound.join(', ') || 'None yet'})
+                        Paid this round: {g.paidCount}/{g.expectedMembers} members · Your status:{' '}
+                        <strong>{g.myStatus}</strong>
                       </p>
+                      {lastPayNote[g.id] && (
+                        <p className="text-[12px] pt-1" style={{ color: c.primary }}>
+                          {lastPayNote[g.id]}
+                        </p>
+                      )}
                     </div>
 
-                    <PrimaryButton
-                      fullWidth
-                      disabled={paidYou}
-                      onClick={() => handleContribute(g.id)}
-                    >
-                      {paidYou ? 'Paid this round' : `Record $${g.contributionUsd} Contribution`}
-                    </PrimaryButton>
+                    {paidYou ? (
+                      <PrimaryButton fullWidth disabled>
+                        Paid & Verified (Round {g.currentRound})
+                      </PrimaryButton>
+                    ) : pendingYou && g.myReference ? (
+                      <div className="flex flex-wrap gap-2">
+                        <PrimaryButton
+                          fullWidth
+                          disabled={pollingRef === g.myReference}
+                          onClick={() => void handleCheckPayment(g)}
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                          {pollingRef === g.myReference
+                            ? 'Checking Paynow...'
+                            : `Check Payment Status (${g.myReference})`}
+                        </PrimaryButton>
+                        <GhostButton
+                          compact
+                          onClick={() => setPayGroupId(showPayForm ? null : g.id)}
+                        >
+                          Send new EcoCash prompt
+                        </GhostButton>
+                      </div>
+                    ) : !showPayForm ? (
+                      <PrimaryButton fullWidth onClick={() => setPayGroupId(g.id)}>
+                        Pay ${g.contribution.toFixed(2)} via EcoCash / Paynow
+                      </PrimaryButton>
+                    ) : null}
 
-                    {g.payoutHistory.length > 0 && (
+                    {showPayForm && !paidYou && (
+                      <div
+                        className="p-3 rounded-[14px] border space-y-3"
+                        style={{ borderColor: subtleBorder }}
+                      >
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          <Select
+                            value={payMethod}
+                            onChange={(e) =>
+                              setPayMethod(
+                                e.target.value as 'ecocash' | 'onemoney' | 'innbucks' | 'paynow'
+                              )
+                            }
+                          >
+                            <option value="ecocash">EcoCash prompt</option>
+                            <option value="onemoney">OneMoney prompt</option>
+                            <option value="innbucks">InnBucks prompt</option>
+                            <option value="paynow">Card / Paynow Web</option>
+                          </Select>
+                          {payMethod !== 'paynow' && (
+                            <Input
+                              type="tel"
+                              value={payPhone}
+                              onChange={(e) => setPayPhone(e.target.value)}
+                              placeholder="0771234567"
+                            />
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          <PrimaryButton
+                            disabled={paying}
+                            onClick={() => void handlePayContribution(g)}
+                          >
+                            {paying ? 'Sending prompt...' : `Confirm Pay $${g.contribution.toFixed(2)}`}
+                          </PrimaryButton>
+                          <GhostButton onClick={() => setPayGroupId(null)}>Cancel</GhostButton>
+                        </div>
+                      </div>
+                    )}
+
+                    {g.payouts.length > 0 && (
                       <div
                         className="pt-3 border-t text-[12px] space-y-1"
                         style={{ borderColor: subtleBorder, color: c.grey }}
                       >
                         <p className="font-semibold" style={{ color: c.text }}>
-                          Completed payouts
+                          Round payouts
                         </p>
-                        {g.payoutHistory.slice(0, 3).map((ph, idx) => (
-                          <p key={idx}>
-                            Round {ph.round}: ${ph.netUsd.toFixed(2)} to {ph.recipient} (Fee ${ph.feeUsd.toFixed(2)})
+                        {g.payouts.slice(0, 3).map((ph) => (
+                          <p key={ph.id}>
+                            Round {ph.cycleNumber}: ${Number(ph.amountUsd).toFixed(2)} net (Fee $
+                            {Number(ph.feeUsd).toFixed(2)}) · {ph.status}
+                            {ph.providerReference ? ` · Ref ${ph.providerReference}` : ''}
                           </p>
                         ))}
                       </div>
@@ -284,6 +543,43 @@ export const EcosystemScreen: React.FC = () => {
               })
             )}
           </div>
+        </ToolPanel>
+      )}
+
+      {/* 1B. WALLET (Sales money, Withdraw EcoCash) */}
+      {tab === 'wallet' && (
+        <ToolPanel panelKey="wallet">
+          <Withdraw />
+        </ToolPanel>
+      )}
+
+      {/* 1C. CREDITS */}
+      {tab === 'credits' && (
+        <ToolPanel panelKey="credits">
+          <Card className="max-w-2xl space-y-4">
+            <div className="space-y-1">
+              <p className="text-[12px] font-medium" style={{ color: c.primary }}>
+                Vusani Credits
+              </p>
+              <p className="text-[34px] font-bold tabular-nums leading-none" style={{ color: c.text }}>
+                {creditsState.balance}{' '}
+                <span className="text-[15px] font-normal" style={{ color: c.grey }}>
+                  credits
+                </span>
+              </p>
+              <p className="text-[13px]" style={{ color: c.grey }}>
+                Earn daily credits by checking in, completing tutorials, or posting helpful reels.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton onClick={() => navigate('/tutorials')}>
+                Earn via Tutorials
+              </PrimaryButton>
+              <GhostButton onClick={() => navigate('/ai')}>
+                Use in AI Partner
+              </GhostButton>
+            </div>
+          </Card>
         </ToolPanel>
       )}
 

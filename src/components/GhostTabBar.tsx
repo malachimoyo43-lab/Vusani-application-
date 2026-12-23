@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Home, ShoppingBag, Users } from 'lucide-react';
+import { Home, ShoppingBag, Store, User, Users, Video } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
+import { useAppMode } from '../lib/appMode.ts';
 import {
   LAYERS,
   MOTION,
@@ -13,21 +14,27 @@ import {
 } from '../lib/motion.ts';
 
 interface TabItem {
-  id: 'home' | 'ai' | 'marketplace' | 'mukando';
+  id: string;
   path: string;
   label: string;
   icon?: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   isAIBall?: boolean;
 }
 
-const TABS: TabItem[] = [
-  { id: 'home', path: '/', label: 'Home', icon: Home },
-  { id: 'ai', path: '/ai', label: 'AI', isAIBall: true },
-  { id: 'marketplace', path: '/market', label: 'Marketplace', icon: ShoppingBag },
+const BUYER_TABS: TabItem[] = [
+  { id: 'marketplace', path: '/', label: 'Marketplace', icon: ShoppingBag },
+  { id: 'reels', path: '/reels', label: 'Reels', icon: Video },
   { id: 'mukando', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'me', path: '/me', label: 'Me', icon: User },
 ];
 
-/** Small 3D green AI orb icon (no white box or frame). */
+const SELLER_TABS: TabItem[] = [
+  { id: 'home-ai', path: '/', label: 'Home AI', icon: Home, isAIBall: true },
+  { id: 'my-shop', path: '/market', label: 'My Shop', icon: Store },
+  { id: 'mukando', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'me', path: '/me', label: 'Me', icon: User },
+];
+
 const MiniAIBall: React.FC<{ active: boolean; compact: boolean }> = ({ active, compact }) => {
   const size = compact ? 22 : 20;
   return (
@@ -44,7 +51,6 @@ const MiniAIBall: React.FC<{ active: boolean; compact: boolean }> = ({ active, c
           : '0 2px 6px rgba(22, 163, 74, 0.38), inset 0 -1.5px 3px rgba(0, 0, 0, 0.25)',
       }}
     >
-      {/* Specular highlight */}
       <span
         className="absolute rounded-full"
         style={{
@@ -63,6 +69,7 @@ const MiniAIBall: React.FC<{ active: boolean; compact: boolean }> = ({ active, c
 
 export const GhostTabBar: React.FC = () => {
   const { theme: c, isDark } = useTheme();
+  const [mode] = useAppMode();
   const location = useLocation();
   const navigate = useNavigate();
   const keyboard = useKeyboardState();
@@ -81,13 +88,14 @@ export const GhostTabBar: React.FC = () => {
   const hidden = keyboard.open || hasOpenOverlay || isVoiceRoute;
   const effectiveCompact = isReelsRoute ? false : compact;
 
-  // Always expand cleanly when navigating to a new screen
+  // Strictly fixed 4 tabs per mode — never changes per user
+  const tabs = mode === 'selling' ? SELLER_TABS : BUYER_TABS;
+
   useEffect(() => {
     setCompact(false);
     lastScrollY.current = typeof window !== 'undefined' ? window.scrollY : 0;
   }, [pathname]);
 
-  // When keyboard closes on chat/screens, return shrunk so it stays unobtrusive
   useEffect(() => {
     if (prevKeyboardOpen.current && !keyboard.open) {
       setCompact(true);
@@ -95,36 +103,25 @@ export const GhostTabBar: React.FC = () => {
     prevKeyboardOpen.current = keyboard.open;
   }, [keyboard.open]);
 
-  // Smooth scroll-direction detection: shrink on scroll down, expand on scroll up
   useEffect(() => {
     if (typeof window === 'undefined') return;
     lastScrollY.current = window.scrollY || 0;
-
     const handleScroll = () => {
       if (rafRef.current !== null) return;
       rafRef.current = window.requestAnimationFrame(() => {
         rafRef.current = null;
         const y = window.scrollY || document.documentElement.scrollTop || 0;
         const delta = y - lastScrollY.current;
-
-        if (y <= 24) {
-          setCompact(false);
-        } else if (delta > 8 && y > 48) {
-          setCompact(true);
-        } else if (delta < -6) {
-          setCompact(false);
-        }
-
+        if (y <= 24) setCompact(false);
+        else if (delta > 8 && y > 48) setCompact(true);
+        else if (delta < -6) setCompact(false);
         lastScrollY.current = y;
       });
     };
-
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       window.removeEventListener('scroll', handleScroll);
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-      }
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
     };
   }, []);
 
@@ -147,126 +144,127 @@ export const GhostTabBar: React.FC = () => {
           className="md:hidden fixed pointer-events-none flex justify-center left-4 right-4"
           style={{
             zIndex: LAYERS.ghostTab,
-            bottom: 'max(20px, env(safe-area-inset-bottom, 20px))',
+            bottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
           }}
         >
           <motion.nav
-            aria-label="Primary Navigation"
+            aria-label={mode === 'selling' ? 'Seller navigation' : 'Buyer navigation'}
             initial={false}
             animate={{
-          maxWidth: effectiveCompact ? 228 : 420,
-          height: effectiveCompact ? 52 : 64,
-          borderRadius: effectiveCompact ? 26 : 32,
-          padding: effectiveCompact ? 5 : 6,
-        }}
-        transition={MOTION.spring}
-        className="pointer-events-auto w-full flex flex-row items-stretch overflow-hidden"
-        style={{
-          border: isReelsRoute
-            ? '1px solid rgba(255, 255, 255, 0.22)'
-            : isDark
-              ? '1px solid rgba(255, 255, 255, 0.2)'
-              : '1px solid rgba(255, 255, 255, 0.55)',
-          backgroundColor: isReelsRoute
-            ? 'rgba(10, 15, 12, 0.52)'
-            : isDark
-              ? 'rgba(18, 22, 20, 0.56)'
-              : 'rgba(255, 255, 255, 0.62)',
-          backdropFilter: 'blur(26px) saturate(190%)',
-          WebkitBackdropFilter: 'blur(26px) saturate(190%)',
-          boxShadow: isReelsRoute
-            ? '0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
-            : isDark
-              ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
-              : '0 10px 30px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.72)',
-        }}
-      >
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active =
-            tab.path === '/' ? pathname === '/' : pathname.startsWith(tab.path);
-          const pulseKey = tapPulse[tab.id] || 0;
+              maxWidth: effectiveCompact ? 236 : 420,
+              height: effectiveCompact ? 52 : 64,
+              borderRadius: effectiveCompact ? 26 : 32,
+              padding: effectiveCompact ? 5 : 6,
+            }}
+            transition={MOTION.spring}
+            className="pointer-events-auto w-full flex flex-row items-stretch overflow-hidden"
+            style={{
+              borderWidth: 1,
+              borderStyle: 'solid',
+              borderColor: isReelsRoute
+                ? 'rgba(255, 255, 255, 0.22)'
+                : isDark
+                  ? 'rgba(255, 255, 255, 0.2)'
+                  : 'rgba(255, 255, 255, 0.65)',
+              backgroundColor: isReelsRoute
+                ? 'rgba(10, 15, 12, 0.56)'
+                : isDark
+                  ? 'rgba(18, 22, 20, 0.72)'
+                  : 'rgba(255, 255, 255, 0.78)',
+              backdropFilter: 'blur(26px) saturate(190%)',
+              WebkitBackdropFilter: 'blur(26px) saturate(190%)',
+              boxShadow: isReelsRoute
+                ? '0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+                : isDark
+                  ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+                  : '0 10px 30px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8)',
+            }}
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active =
+                tab.path === '/'
+                  ? pathname === '/' || (mode === 'buying' && pathname.startsWith('/market'))
+                  : pathname.startsWith(tab.path);
+              const pulseKey = tapPulse[tab.id] || 0;
 
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleTabPress(tab)}
-              aria-current={active ? 'page' : undefined}
-              aria-label={tab.label}
-              className="relative flex-1 min-w-0 min-h-[42px] flex flex-col items-center justify-center touch-manipulation select-none cursor-pointer focus:outline-none"
-              style={{
-                borderRadius: effectiveCompact ? 21 : 26,
-                color: isReelsRoute
-                  ? active
-                    ? '#D9FF70'
-                    : 'rgba(255,255,255,0.82)'
-                  : active
-                    ? c.primary
-                    : c.grey,
-              }}
-            >
-              {/* Liquid sliding active ghost pill */}
-              {active && (
-                <motion.span
-                  layoutId="ghost-tab-active-pill"
-                  transition={MOTION.spring}
-                  aria-hidden="true"
-                  className="absolute inset-0"
+              return (
+                <button
+                  key={`${mode}-${tab.id}`}
+                  type="button"
+                  onClick={() => handleTabPress(tab)}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={tab.label}
+                  className="relative flex-1 min-w-0 min-h-[42px] flex flex-col items-center justify-center touch-manipulation select-none cursor-pointer focus:outline-none"
                   style={{
                     borderRadius: effectiveCompact ? 21 : 26,
-                    backgroundColor: isReelsRoute
-                      ? 'rgba(168, 198, 26, 0.22)'
-                      : `${c.primary}29`,
-                    borderWidth: 1,
-                    borderStyle: 'solid',
-                    borderColor: isReelsRoute
-                      ? 'rgba(168, 198, 26, 0.45)'
-                      : `${c.primary}38`,
+                    color: isReelsRoute
+                      ? active
+                        ? '#D9FF70'
+                        : 'rgba(255,255,255,0.82)'
+                      : active
+                        ? c.primary
+                        : c.grey,
                   }}
-                />
-              )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="ghost-tab-active-pill"
+                      transition={MOTION.spring}
+                      aria-hidden="true"
+                      className="absolute inset-0"
+                      style={{
+                        borderRadius: effectiveCompact ? 21 : 26,
+                        backgroundColor: isReelsRoute
+                          ? 'rgba(168, 198, 26, 0.22)'
+                          : `${c.primary}24`,
+                        borderWidth: 1,
+                        borderStyle: 'solid',
+                        borderColor: isReelsRoute
+                          ? 'rgba(168, 198, 26, 0.45)'
+                          : `${c.primary}38`,
+                      }}
+                    />
+                  )}
 
-              {/* Single bounce/scale pulse on tap */}
-              <motion.span
-                key={pulseKey}
-                initial={pulseKey > 0 ? { scale: 0.86 } : false}
-                animate={pulseKey > 0 ? { scale: [0.86, 1.22, 0.95, 1] } : { scale: 1 }}
-                transition={{ duration: 0.24, ease: MOTION.easing }}
-                className="relative z-10 flex items-center justify-center"
-              >
-                {tab.isAIBall ? (
-                  <MiniAIBall active={active} compact={effectiveCompact} />
-                ) : Icon ? (
-                  <Icon
-                    className={effectiveCompact ? 'w-[20px] h-[20px] shrink-0' : 'w-[19px] h-[19px] shrink-0'}
-                    strokeWidth={active ? 2.3 : 1.8}
-                  />
-                ) : null}
-              </motion.span>
-
-              {/* Labels always visible on Reels, smoothly hide when shrunk on other scroll screens */}
-              <AnimatePresence initial={false}>
-                {!effectiveCompact && (
                   <motion.span
-                    key="label"
-                    initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                    animate={{ opacity: 1, height: 14, marginTop: 2 }}
-                    exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                    transition={{ duration: MOTION.exit, ease: MOTION.easing }}
-                    className="relative z-10 leading-[14px] truncate max-w-full px-0.5 overflow-hidden"
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: active ? 600 : 500,
-                    }}
+                    key={pulseKey}
+                    initial={pulseKey > 0 ? { scale: 0.86 } : false}
+                    animate={pulseKey > 0 ? { scale: [0.86, 1.2, 0.96, 1] } : { scale: 1 }}
+                    transition={{ duration: 0.22, ease: MOTION.easing }}
+                    className="relative z-10 flex items-center justify-center"
                   >
-                    {tab.label}
+                    {tab.isAIBall ? (
+                      <MiniAIBall active={active} compact={effectiveCompact} />
+                    ) : Icon ? (
+                      <Icon
+                        className={effectiveCompact ? 'w-[20px] h-[20px] shrink-0' : 'w-[19px] h-[19px] shrink-0'}
+                        strokeWidth={active ? 2.3 : 1.8}
+                      />
+                    ) : null}
                   </motion.span>
-                )}
-              </AnimatePresence>
-            </button>
-          );
-        })}
+
+                  <AnimatePresence initial={false}>
+                    {!effectiveCompact && (
+                      <motion.span
+                        key="label"
+                        initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                        animate={{ opacity: 1, height: 14, marginTop: 2 }}
+                        exit={{ opacity: 0, height: 0, marginTop: 0 }}
+                        transition={{ duration: MOTION.exit, ease: MOTION.easing }}
+                        className="relative z-10 leading-[14px] truncate max-w-full px-0.5 overflow-hidden"
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: active ? 600 : 500,
+                        }}
+                      >
+                        {tab.label}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </button>
+              );
+            })}
           </motion.nav>
         </motion.div>
       )}
