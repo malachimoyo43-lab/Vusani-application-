@@ -261,6 +261,9 @@ shopRouter.patch('/marketplace/listings/:id', requireAuth, async (req: AuthReque
 shopRouter.delete('/marketplace/listings/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const listingId = Number(req.params.id);
+    if (!Number.isInteger(listingId) || listingId <= 0) {
+      return res.status(400).json({ error: 'Invalid product ID.' });
+    }
     const del = await db.execute(sql`
       DELETE FROM marketplace_listings
       WHERE id = ${listingId}
@@ -296,6 +299,9 @@ shopRouter.post('/marketplace/listings/:id/view', async (req: Request, res: Resp
 shopRouter.post('/marketplace/listings/:id/notify', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const listingId = Number(req.params.id);
+    if (!Number.isInteger(listingId) || listingId <= 0) {
+      return res.status(400).json({ error: 'Invalid product ID.' });
+    }
     await db.execute(sql`
       INSERT INTO product_alerts (user_id, listing_id)
       VALUES (${req.dbUser!.id}, ${listingId})

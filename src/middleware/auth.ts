@@ -232,6 +232,23 @@ export const requireAuth = async (
             code: 'ACCOUNT_SUSPENDED',
           });
         }
+        const supaPath = (req.path || '').toLowerCase().replace(/\/+$/, '');
+        const supaExempt =
+          supaPath === '/me' ||
+          supaPath === '/auth/logout' ||
+          supaPath === '/auth/verify-email' ||
+          supaPath === '/auth/resend-verification';
+        if (
+          process.env.REQUIRE_VERIFIED_EMAIL === 'true' &&
+          !supaResolved.user.isGuest &&
+          !supaResolved.user.emailVerified &&
+          !supaExempt
+        ) {
+          return res.status(403).json({
+            error: 'Please verify your email address to continue.',
+            code: 'EMAIL_NOT_VERIFIED',
+          });
+        }
         req.session = supaResolved.session;
         req.dbUser = supaResolved.user;
         req.authUser = supaResolved.authUser;

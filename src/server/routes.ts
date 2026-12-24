@@ -51,6 +51,8 @@ import {
   marketplaceOrders,
   marketplaceReviews,
   moderationReports,
+  mukandoContributions,
+  mukandoPayouts,
   notifications,
   paymentOrders,
   platformSettings,
@@ -174,13 +176,24 @@ async function logAdminAudit(params: {
 
 // ================= PUBLIC ENDPOINTS =================
 
-apiRouter.get('/health', (_req, res) => {
+apiRouter.get('/health', async (_req, res) => {
   const envStatus = checkEnv({ strict: false });
-  res.json({
-    status: 'ok',
-    timestamp: new Date().toISOString(),
-    aiProvider: envStatus.activeAiProvider,
-  });
+  try {
+    await db.execute(sql`SELECT 1`);
+    return res.json({
+      status: 'ok',
+      db: 'ok',
+      timestamp: new Date().toISOString(),
+      aiProvider: envStatus.activeAiProvider,
+    });
+  } catch (err) {
+    console.error('Health check DB probe failed:', err);
+    return res.status(503).json({
+      status: 'degraded',
+      db: 'error',
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 apiRouter.get('/public/catalog', async (_req, res) => {
@@ -372,10 +385,10 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Signup role must be Buyer or Seller.' });
     }
 
-    if (acceptedTerms === false) {
+    if (acceptedTerms !== true) {
       return res.status(400).json({ error: 'Please accept the Terms of Service and Privacy Policy.' });
     }
-    if (ageConfirmed === false) {
+    if (ageConfirmed !== true) {
       return res.status(400).json({ error: 'Please confirm you meet the minimum age requirement.' });
     }
 
@@ -469,6 +482,10 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
   }
 });
 
+const loginFailures = new Map<string, { count: number; resetAt: number }>();
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
 apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
     const { email, password, expectedRole } = req.body ?? {};
@@ -479,6 +496,17 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
+    const now = Date.now();
+    const failEntry = loginFailures.get(normalizedEmail);
+    if (failEntry && failEntry.resetAt > now && failEntry.count >= LOGIN_MAX_FAILURES) {
+      const retryAfterSec = Math.max(1, Math.ceil((failEntry.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many failed sign-in attempts for this account. Please wait before trying again.',
+        code: 'ACCOUNT_LOCKED_TEMP',
+      });
+    }
+
     const [found] = await db
       .select()
       .from(users)
@@ -486,8 +514,12 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       .limit(1);
 
     if (!found || !found.passwordHash || !verifyPassword(rawPassword, found.passwordHash)) {
+      const prev = failEntry && failEntry.resetAt > now ? failEntry : { count: 0, resetAt: now + LOGIN_LOCKOUT_MS };
+      loginFailures.set(normalizedEmail, { count: prev.count + 1, resetAt: prev.resetAt });
       return res.status(401).json({ error: 'Invalid Vusani account email or password.' });
     }
+
+    loginFailures.delete(normalizedEmail);
 
     if (found.isSuspended) {
       return res.status(403).json({
@@ -584,6 +616,64 @@ apiRouter.post('/auth/logout', requireAuth, async (req: AuthRequest, res: Respon
   }
   clearSessionCookie(req, res);
   res.json({ ok: true });
+});
+
+apiRouter.post('/auth/change-password', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    if (user.isGuest) {
+      return res.status(403).json({ error: 'Guest accounts do not have a password.' });
+    }
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required.' });
+    }
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'WEAK_PASSWORD' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: 'New password must be different from your current password.' });
+    }
+
+    const [row] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+
+    if (!row || !row.passwordHash || !verifyPassword(currentPassword, row.passwordHash)) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    const [updated] = await db
+      .update(users)
+      .set({
+        passwordHash: hashPassword(newPassword),
+        sessionVersion: sql`${users.sessionVersion} + 1`,
+      })
+      .where(eq(users.id, user.id))
+      .returning();
+
+    const freshToken = signSessionToken({
+      userId: updated.id,
+      uid: updated.uid,
+      isGuest: false,
+      sessionVersion: updated.sessionVersion ?? 0,
+    });
+    setSessionCookie(req, res, freshToken);
+    return res.json({
+      ok: true,
+      token: freshToken,
+      user: sanitizeUser(updated),
+      message: 'Password updated. All other active sessions have been signed out.',
+    });
+  } catch (error) {
+    console.error('Change password error:', error);
+    return res.status(500).json({ error: 'Failed to update password.' });
+  }
 });
 
 apiRouter.post('/auth/verify-email', async (req: Request, res: Response) => {
@@ -1277,7 +1367,7 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
       });
     }
 
-    const { conversationId, message, mode = 'business', businessId, customSystemPrompt, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
+    const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
     if (!message || String(message).trim().length === 0) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
     }
@@ -1338,7 +1428,6 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
       message: String(message),
       mode: mode === 'market_educator' ? 'market_educator' : 'business',
       businessContext,
-      customSystemPrompt: typeof customSystemPrompt === 'string' ? customSystemPrompt.slice(0, 4000) : undefined,
       attachmentBase64,
       attachmentMimeType,
     });
@@ -1362,7 +1451,7 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
     res.json({ conversationId: convId, reply: assistantMsg });
   } catch (error: any) {
     console.error('AI chat error:', error);
-    res.status(502).json({ error: error.message || 'AI Assistant could not respond.' });
+    res.status(502).json({ error: 'AI Assistant is temporarily unavailable. Please try again.' });
   }
 });
 
@@ -1376,7 +1465,7 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
       });
     }
 
-    const { conversationId, message, mode = 'business', businessId, customSystemPrompt, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
+    const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
     if (!message || String(message).trim().length === 0) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
     }
@@ -1445,7 +1534,6 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
         message: String(message),
         mode: mode === 'market_educator' ? 'market_educator' : 'business',
         businessContext,
-        customSystemPrompt: typeof customSystemPrompt === 'string' ? customSystemPrompt.slice(0, 4000) : undefined,
         attachmentBase64,
         attachmentMimeType,
       },
@@ -1475,10 +1563,10 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
   } catch (error: any) {
     console.error('AI stream chat error:', error);
     if (res.headersSent) {
-      res.write(`data: ${JSON.stringify({ type: 'error', error: error.message || 'Streaming failed.' })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'error', error: 'Streaming failed. Please try again.' })}\n\n`);
       res.end();
     } else {
-      res.status(502).json({ error: error.message || 'AI Assistant could not respond.' });
+      res.status(502).json({ error: 'AI Assistant is temporarily unavailable. Please try again.' });
     }
   }
 });
@@ -1569,12 +1657,12 @@ apiRouter.post('/ai/call-reply', requireAuth, async (req: AuthRequest, res: Resp
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
     }
-    const { message, history = [], customSystemPrompt } = req.body ?? {};
+    const { message, history = [] } = req.body ?? {};
     const cleanMsg = String(message || '').trim();
     if (!cleanMsg) {
       return res.status(400).json({ error: 'Message is required.' });
     }
-    const voicePrompt = `${customSystemPrompt ? `${String(customSystemPrompt).slice(0, 2400)}\n\n` : ''}PHONE CALL SPEECH RULES (CRITICAL):
+    const voicePrompt = `PHONE CALL SPEECH RULES (CRITICAL):
 - You are talking OUT LOUD on a live voice call like a real human friend and Zimbabwe business partner.
 - Reply in 2 to 4 natural, warm spoken sentences ONLY.
 - NEVER use bullet points, asterisks, hashtags, markdown, or emojis.
@@ -1597,7 +1685,7 @@ apiRouter.post('/ai/call-reply', requireAuth, async (req: AuthRequest, res: Resp
     });
   } catch (error: any) {
     console.error('AI call reply error:', error);
-    res.status(503).json({ error: error?.message || 'Voice AI unreachable.' });
+    res.status(503).json({ error: 'Voice AI is temporarily unavailable. Please try again.' });
   }
 });
 
@@ -3912,6 +4000,112 @@ apiRouter.get(
   }
 );
 
+apiRouter.get(
+  '/admin/security-summary',
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      await db.execute(sql`SELECT 1`);
+
+      const [
+        userStats,
+        pendingVideoSales,
+        pendingTutorialSales,
+        pendingWithdrawals,
+        mukandoPending,
+        mukandoRecon,
+      ] = await Promise.all([
+        db
+          .select({
+            unverifiedUsers: sql<number>`COUNT(*) FILTER (WHERE ${users.isGuest} = false AND ${users.emailVerified} = false)::int`,
+            activeAdmins: sql<number>`COUNT(*) FILTER (WHERE ${users.role} = 'admin' AND ${users.isSuspended} = false)::int`,
+            suspendedUsers: sql<number>`COUNT(*) FILTER (WHERE ${users.isSuspended} = true)::int`,
+            staleGuestAccounts: sql<number>`COUNT(*) FILTER (WHERE ${users.isGuest} = true AND ${users.createdAt} < NOW() - INTERVAL '7 days')::int`,
+          })
+          .from(users),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(videoSales)
+          .where(eq(videoSales.status, 'pending')),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(tutorialSales)
+          .where(eq(tutorialSales.status, 'pending')),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(withdrawals)
+          .where(eq(withdrawals.status, 'pending')),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(mukandoContributions)
+          .where(eq(mukandoContributions.status, 'PENDING')),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(mukandoPayouts)
+          .where(eq(mukandoPayouts.status, 'RECONCILIATION_REQUIRED')),
+      ]);
+
+      const now = Date.now();
+      let activeLockedAccounts = 0;
+      for (const entry of loginFailures.values()) {
+        if (entry.resetAt > now && entry.count >= LOGIN_MAX_FAILURES) {
+          activeLockedAccounts += 1;
+        }
+      }
+
+      let activeChunkSessions = 0;
+      let staleChunkSessions = 0;
+      if (fs.existsSync(VIDEO_CHUNKS_DIR)) {
+        for (const name of fs.readdirSync(VIDEO_CHUNKS_DIR)) {
+          const dirPath = path.resolve(VIDEO_CHUNKS_DIR, name);
+          if (!dirPath.startsWith(VIDEO_CHUNKS_DIR + path.sep)) continue;
+          try {
+            const st = fs.statSync(dirPath);
+            if (!st.isDirectory()) continue;
+            activeChunkSessions += 1;
+            if (now - st.mtimeMs > STALE_CHUNK_MAX_AGE_MS) {
+              staleChunkSessions += 1;
+            }
+          } catch {
+            // Skip transient entries
+          }
+        }
+      }
+
+      return res.json({
+        status: 'ok',
+        generatedAt: new Date().toISOString(),
+        uptimeSeconds: Math.round(process.uptime()),
+        database: 'ok',
+        auth: {
+          activeLockedAccounts,
+          unverifiedUsers: Number(userStats[0]?.unverifiedUsers || 0),
+          activeAdmins: Number(userStats[0]?.activeAdmins || 0),
+          suspendedUsers: Number(userStats[0]?.suspendedUsers || 0),
+          staleGuestAccounts: Number(userStats[0]?.staleGuestAccounts || 0),
+        },
+        finance: {
+          pendingVideoSales: Number(pendingVideoSales[0]?.count || 0),
+          pendingTutorialSales: Number(pendingTutorialSales[0]?.count || 0),
+          pendingWithdrawals: Number(pendingWithdrawals[0]?.count || 0),
+          mukandoPendingContributions: Number(mukandoPending[0]?.count || 0),
+          mukandoReconciliationRequired: Number(mukandoRecon[0]?.count || 0),
+        },
+        uploads: {
+          activeChunkSessions,
+          staleChunkSessions,
+        },
+        readinessNote:
+          'Verify live payment provider credentials, outbound email delivery, durable object storage, and shared rate limiting before real-money launch.',
+      });
+    } catch (error) {
+      console.error('Security summary error:', error);
+      return res.status(500).json({ error: 'Failed to load security summary.' });
+    }
+  }
+);
+
 apiRouter.get('/admin/overview', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
   try {
     const [allUsers, allBusinesses, allListings, allOrders, allConsultancy, allCourses, allPayments, allReports, settingsRows, inquiries] =
@@ -4630,6 +4824,57 @@ const VIDEO_CHUNKS_DIR = path.resolve(VIDEO_UPLOAD_DIR, 'chunks');
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB
 const MAX_VIDEO_DURATION_SEC = 185; // 3 minutes (5s grace for container rounding)
 const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB chunks (well below Cloud Run 32 MB request cap)
+const ALLOWED_VIDEO_UPLOAD_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v',
+  'application/octet-stream',
+]);
+const MAX_ACTIVE_CHUNK_SESSIONS_PER_USER = 3;
+const STALE_CHUNK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function cleanupStaleVideoChunks(): void {
+  try {
+    if (!fs.existsSync(VIDEO_CHUNKS_DIR)) return;
+    const cutoff = Date.now() - STALE_CHUNK_MAX_AGE_MS;
+    for (const name of fs.readdirSync(VIDEO_CHUNKS_DIR)) {
+      const dirPath = path.resolve(VIDEO_CHUNKS_DIR, name);
+      if (!dirPath.startsWith(VIDEO_CHUNKS_DIR + path.sep)) continue;
+      try {
+        const st = fs.statSync(dirPath);
+        if (st.isDirectory() && st.mtimeMs < cutoff) {
+          fs.rmSync(dirPath, { recursive: true, force: true });
+        }
+      } catch {
+        // Ignore transient filesystem races
+      }
+    }
+  } catch (err) {
+    console.warn('Stale video chunk cleanup skipped:', err);
+  }
+}
+
+function countUserActiveChunkSessions(userId: number): number {
+  if (!fs.existsSync(VIDEO_CHUNKS_DIR)) return 0;
+  let count = 0;
+  for (const name of fs.readdirSync(VIDEO_CHUNKS_DIR)) {
+    const ownerPath = path.resolve(VIDEO_CHUNKS_DIR, name, '.owner');
+    if (!ownerPath.startsWith(VIDEO_CHUNKS_DIR + path.sep)) continue;
+    try {
+      if (fs.existsSync(ownerPath)) {
+        const ownerId = Number(fs.readFileSync(ownerPath, 'utf8').trim());
+        if (ownerId === userId) count += 1;
+      }
+    } catch {
+      // Skip unreadable entries
+    }
+  }
+  return count;
+}
+
+cleanupStaleVideoChunks();
+setInterval(cleanupStaleVideoChunks, 60 * 60 * 1000).unref();
 
 interface UploadLogEntry {
   id: string;
@@ -4841,8 +5086,23 @@ apiRouter.post('/videos/upload/init', requireAuth, async (req: AuthRequest, res:
   const { fileSize, mimeType, durationSec, uploadId: existingId } = req.body ?? {};
   const sizeNum = Number(fileSize || 0);
   const durNum = Number(durationSec || 0);
-  const cleanMime = String(mimeType || 'video/mp4').slice(0, 80);
+  const cleanMime = String(mimeType || 'video/mp4').split(';')[0].trim().toLowerCase().slice(0, 80);
 
+  if (!ALLOWED_VIDEO_UPLOAD_MIMES.has(cleanMime)) {
+    await recordUploadLog({
+      userId: user.id,
+      isGuest: Boolean(user.isGuest),
+      fileSize: sizeNum,
+      mimeType: cleanMime,
+      endpoint: '/api/videos/upload/init',
+      httpStatus: 400,
+      reason: `Unsupported video MIME type: ${cleanMime}`,
+    });
+    return res.status(400).json({
+      error: 'Please upload an MP4, MOV, or WebM video file.',
+      code: 'INVALID_MIME',
+    });
+  }
   if (durNum > MAX_VIDEO_DURATION_SEC) {
     await recordUploadLog({
       userId: user.id,
@@ -4886,6 +5146,13 @@ apiRouter.post('/videos/upload/init', requireAuth, async (req: AuthRequest, res:
       return res.status(403).json({ error: 'You do not own this upload session.' });
     }
   } else {
+    cleanupStaleVideoChunks();
+    if (user.role !== 'admin' && countUserActiveChunkSessions(user.id) >= MAX_ACTIVE_CHUNK_SESSIONS_PER_USER) {
+      return res.status(429).json({
+        error: 'Too many active uploads. Please finish or wait for an existing upload to expire.',
+        code: 'UPLOAD_LIMIT',
+      });
+    }
     fs.mkdirSync(chunkDir, { recursive: true });
     fs.writeFileSync(ownerFile, String(user.id), 'utf8');
   }
@@ -4988,6 +5255,21 @@ apiRouter.post('/videos/upload/complete/:uploadId', requireAuth, async (req: Aut
     if (ownerId !== user.id && user.role !== 'admin') {
       return res.status(403).json({ error: 'You do not own this upload session.' });
     }
+  }
+
+  const lockPath = path.resolve(chunkDir, '.finalizing');
+  let lockFd: number | null = null;
+  try {
+    lockFd = fs.openSync(lockPath, 'wx');
+    fs.writeFileSync(lockFd, `${process.pid}:${Date.now()}`, 'utf8');
+  } catch (lockErr: any) {
+    if (lockErr?.code === 'EEXIST') {
+      return res.status(409).json({
+        error: 'This upload is already being finalized. Please wait a moment.',
+        code: 'ALREADY_FINALIZING',
+      });
+    }
+    return res.status(500).json({ error: 'Unable to lock upload session for assembly.' });
   }
 
   try {
@@ -5097,6 +5379,17 @@ apiRouter.post('/videos/upload/complete/:uploadId', requireAuth, async (req: Aut
       uploadId,
     });
     res.status(500).json({ error: 'Server error assembling video. Tap Retry to resume.' });
+  } finally {
+    if (lockFd !== null) {
+      try {
+        fs.closeSync(lockFd);
+      } catch {
+        // Ignore close failure
+      }
+    }
+    if (fs.existsSync(lockPath)) {
+      await fs.promises.rm(lockPath, { force: true }).catch(() => {});
+    }
   }
 });
 

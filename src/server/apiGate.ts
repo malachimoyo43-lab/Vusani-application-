@@ -7,7 +7,7 @@ const PUBLIC: [string, RegExp][] = [
   ['GET', /^\/(?:health|public\/catalog)$/],
   ['GET', /^\/videos\/media\/[^/]+$/],
   ['POST', /^\/public\/contact$/],
-  ['POST', /^\/auth\/(?:register|login|forgot-password|verify-email|reset-password)$/],
+  ['POST', /^\/auth\/(?:register|login|guest|forgot-password|verify-email|reset-password)$/],
   // Logout requires authentication.
 ];
 

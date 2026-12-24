@@ -51,3 +51,24 @@ test('F-06, F-10, F-12, F-13: AI prompt isolation, orphan-fund locking, prod COR
   const security = read('src/server/security.ts');
   assert.match(security, /process\.env\.NODE_ENV !== 'production'/);
 });
+
+test('Phase 1 roadmap: explicit consent, per-email lockout, guest route alignment, change-password, and Supabase email verification', () => {
+  const routes = read('src/server/routes.ts');
+  assert.match(routes, /if \(acceptedTerms !== true\)/);
+  assert.match(routes, /if \(ageConfirmed !== true\)/);
+  assert.match(routes, /LOGIN_MAX_FAILURES = 5/);
+  assert.match(routes, /ACCOUNT_LOCKED_TEMP/);
+  assert.match(routes, /apiRouter\.post\('\/auth\/change-password',\s*requireAuth,/);
+  assert.match(routes, /Current password is incorrect\./);
+
+  const gate = read('src/server/apiGate.ts');
+  assert.match(gate, /register\|login\|guest\|forgot-password/);
+
+  const server = read('server.ts');
+  assert.match(server, /app\.use\('\/api\/auth\/guest',\s*authLimiter\)/);
+  assert.match(server, /app\.use\('\/api\/auth\/reset-password',\s*authLimiter\)/);
+
+  const auth = read('src/middleware/auth.ts');
+  assert.match(auth, /!supaResolved\.user\.emailVerified/);
+});
+
