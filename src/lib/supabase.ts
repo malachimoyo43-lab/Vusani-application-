@@ -20,8 +20,14 @@ const isPlaceholderUrl =
   !rawSupabaseUrl ||
   rawSupabaseUrl.includes('your-project.supabase.co') ||
   !/^https?:\/\//i.test(rawSupabaseUrl);
+const isSecretKeyLeak = rawSupabaseAnonKey.startsWith('sb_secret_');
+if (isSecretKeyLeak) {
+  console.error('[SECURITY] Refusing to initialize browser Supabase client with a secret key. Use the publishable/anon key for VITE_SUPABASE_ANON_KEY.');
+}
+
 const isPlaceholderKey =
   !rawSupabaseAnonKey ||
+  isSecretKeyLeak ||
   rawSupabaseAnonKey.includes('your anon key') ||
   rawSupabaseAnonKey.length < 20;
 

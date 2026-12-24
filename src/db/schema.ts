@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -50,6 +51,7 @@ export const users = pgTable('users', {
   wishlistListingIds: jsonb('wishlist_listing_ids').$type<number[]>().default([]),
   shopfrontStyle: text('shopfront_style').notNull().default('grid'),
   aiCredits: integer('ai_credits').notNull().default(1500),
+  sessionVersion: integer('session_version').notNull().default(0),
   isSuspended: boolean('is_suspended').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -588,6 +590,7 @@ export const withdrawals = pgTable('withdrawals', {
   method: text('method').notNull().default('EcoCash'), // EcoCash | OneMoney | InnBucks
   status: text('status').notNull().default('pending'), // pending | approved | paid | rejected
   reference: text('reference').notNull().unique(),
+  providerReference: text('provider_reference'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -866,6 +869,47 @@ export const jobApplications = pgTable(
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
   (table) => [uniqueIndex('job_applications_job_user_idx').on(table.jobId, table.applicantUserId)]
+);
+
+export const authActionTokens = pgTable(
+  'auth_action_tokens',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    purpose: text('purpose').notNull(), // verify_email | reset_password
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at').notNull(),
+    consumedAt: timestamp('consumed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_auth_action_tokens_user_purpose').on(table.userId, table.purpose),
+    index('idx_auth_action_tokens_expiry').on(table.expiresAt),
+  ]
+);
+
+export const financialLedger = pgTable(
+  'financial_ledger',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    reference: text('reference').notNull(),
+    entryType: text('entry_type').notNull(),
+    direction: text('direction').$type<'credit' | 'debit'>().notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    description: text('description').notNull().default(''),
+    metadata: jsonb('metadata').notNull().default({}),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('financial_ledger_reference_type_idx').on(table.reference, table.entryType),
+    index('financial_ledger_user_created_idx').on(table.userId, table.createdAt),
+  ]
 );
 
 // Relations

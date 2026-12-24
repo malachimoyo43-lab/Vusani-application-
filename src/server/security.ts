@@ -178,7 +178,9 @@ export function isAllowedCorsOrigin(origin: string | undefined): boolean {
     const u = new URL(origin);
     if (u.protocol === 'capacitor:' || u.protocol === 'ionic:') return true;
     const host = u.hostname.toLowerCase();
-    if (host === 'localhost' || host === '127.0.0.1') return true;
+    if (process.env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1')) {
+      return true;
+    }
     const appUrl = process.env.APP_URL;
     if (appUrl && appUrl !== 'MY_APP_URL') {
       try {

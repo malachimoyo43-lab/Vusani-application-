@@ -604,8 +604,9 @@ shopRouter.post('/marketplace/orders/atomic', requireAuth, async (req: AuthReque
     }
     res.status(201).json(result);
   } catch (err: any) {
-    const status = err?.status || (err?.code === '23505' ? 409 : 500);
-    if (err?.code === '23505') {
+    const isDup = err?.code === '23505' || err?.cause?.code === '23505';
+    const status = err?.status || (isDup ? 409 : 500);
+    if (isDup) {
       const existing = await db.execute(
         sql`SELECT response_json FROM idempotency_keys WHERE key = ${idempotencyKey} AND user_id = ${userId} LIMIT 1`
       );
@@ -641,6 +642,13 @@ shopRouter.post('/credits/spend', requireAuth, async (req: AuthRequest, res: Res
         RETURNING id
       `);
       if (!ins.rows?.length) {
+        const prevEvent = await tx.execute(
+          sql`SELECT user_id FROM credit_events WHERE event_key = ${eventKey} LIMIT 1`
+        );
+        const ownerId = Number((prevEvent.rows?.[0] as any)?.user_id);
+        if (ownerId !== req.dbUser!.id) {
+          throw Object.assign(new Error('Idempotency key already used.'), { status: 409 });
+        }
         const cur = await tx.execute(sql`SELECT ai_credits FROM users WHERE id = ${req.dbUser!.id}`);
         return { duplicate: true, balance: Number((cur.rows?.[0] as any)?.ai_credits ?? 0) };
       }

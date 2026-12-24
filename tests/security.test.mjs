@@ -43,9 +43,10 @@ test('Card 6: shopRoutes.ts scopes idempotency receipt reads in 23505 branch to 
   assert.doesNotMatch(shop, /WHERE key = \$\{idempotencyKey\}\s+LIMIT 1/);
 });
 
-test('Card 7: routes.ts gates -480.mp4 video variants against the canonical .mp4 record', () => {
+test('Card 7: routes.ts gates -480.mp4 and -poster.jpg variants against the canonical .mp4 record', () => {
   const routes = read('src/server/routes.ts');
-  assert.match(routes, /safeName\.replace\(\/-480\\\.mp4\$\/i,\s*'\.mp4'\)/);
+  assert.match(routes, /safeName\s*\.replace\(\/-480\\\.mp4\$\/i,\s*'\.mp4'\)/);
+  assert.match(routes, /\.replace\(\/-poster\\\.jpg\$\/i,\s*'\.mp4'\)/);
 });
 
 test('Card 8: ReelFactoryTool.tsx checks numeric spend.balance', () => {

@@ -53,6 +53,11 @@ export const env = {
   SUPABASE_URL: readEnv('SUPABASE_URL') || readEnv('VITE_SUPABASE_URL'),
   SUPABASE_ANON_KEY: readEnv('SUPABASE_ANON_KEY') || readEnv('VITE_SUPABASE_ANON_KEY'),
 
+  // Auth Email & Verification
+  RESEND_API_KEY: readEnv('RESEND_API_KEY'),
+  AUTH_EMAIL_FROM: readEnv('AUTH_EMAIL_FROM'),
+  REQUIRE_VERIFIED_EMAIL: readEnv('REQUIRE_VERIFIED_EMAIL') === 'true',
+
   // App
   APP_URL: readEnv('APP_URL'),
 } as const;

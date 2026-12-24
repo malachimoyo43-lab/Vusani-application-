@@ -1,14 +1,15 @@
 const TOKEN_STORAGE_KEY = 'vusani_session_token';
 
-function readStoredToken(): string | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_STORAGE_KEY) : null;
-  } catch {
-    return null;
+// Purge legacy session tokens from localStorage; web sessions rely on HttpOnly cookies + in-memory token.
+try {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
   }
+} catch {
+  // ignore storage restriction
 }
 
-let inMemoryToken: string | null = readStoredToken();
+let inMemoryToken: string | null = null;
 let backendOfflineFlag = false;
 const offlineListeners = new Set<(offline: boolean) => void>();
 
@@ -79,8 +80,7 @@ export function setAuthToken(token: string | null) {
   inMemoryToken = token;
   try {
     if (typeof localStorage !== 'undefined') {
-      if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-      else localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
     // ignore storage restriction
@@ -88,9 +88,6 @@ export function setAuthToken(token: string | null) {
 }
 
 export function getAuthToken(): string | null {
-  if (!inMemoryToken) {
-    inMemoryToken = readStoredToken();
-  }
   return inMemoryToken;
 }
 

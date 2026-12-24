@@ -2,12 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { apiFetch, isBackendUnavailableError, setAuthToken } from '../lib/api.ts';
 import {
   createDefaultUserProfile,
-  enqueueSync,
-  findLocalAccount,
   flushSyncQueue,
   getLocalWorkspace,
+  purgeLegacyAuthArtifacts,
   readJson,
-  saveLocalAccount,
   saveLocalWorkspace,
   STORAGE_KEYS,
   writeJson,
@@ -93,6 +91,8 @@ interface AuthContextValue {
     role: string;
   }) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<string>;
+  verifyEmail: (token: string) => Promise<string>;
+  resendVerificationEmail: () => Promise<string>;
   logout: () => Promise<void>;
   toast: { message: string; type: 'success' | 'error' | 'info' } | null;
   notify: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -213,6 +213,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // and silently sync queued offline actions when online.
   useEffect(() => {
     let mounted = true;
+    purgeLegacyAuthArtifacts();
     const authMode = readJson<string | null>(STORAGE_KEYS.AUTH_MODE, null);
     const localWs = getLocalWorkspace();
 
@@ -269,76 +270,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         method: 'POST',
         body: JSON.stringify({ email: cleanEmail, password, expectedRole }),
       });
+      purgeLegacyAuthArtifacts();
       setAuthToken(res.token);
       writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
       writeJson(STORAGE_KEYS.ONBOARDED, 'true');
-      saveLocalAccount({
-        uid: res.user.uid,
-        email: cleanEmail.toLowerCase(),
-        password,
-        displayName: res.user.displayName || 'Founder',
-        role: res.user.role || expectedRole || 'buyer',
-        createdAt: new Date().toISOString(),
-      });
       await refreshWorkspace();
       await flushSyncQueue();
       notify(`Welcome back, ${res.user.displayName || 'Founder'}.`, 'success');
     } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        setAuthToken(null);
-        throw err;
+      if (isBackendUnavailableError(err)) {
+        throw new Error('Internet connection required to sign in to your Vusani account.');
       }
-
-      const localAcc = findLocalAccount(cleanEmail, password);
-      if (localAcc) {
-        const localIsSeller =
-          localAcc.role === 'seller' ||
-          localAcc.role === 'business_owner' ||
-          localAcc.role === 'service_provider';
-        if (expectedRole === 'seller' && localAcc.role !== 'admin' && !localIsSeller) {
-          throw new Error('This email is registered as a Buyer account. Switch to Buyer login to continue.');
-        }
-        if (expectedRole === 'buyer' && localAcc.role !== 'admin' && localIsSeller) {
-          throw new Error('This email is registered as a Seller account. Switch to Seller login to continue.');
-        }
-        const localUser = createDefaultUserProfile({
-          uid: localAcc.uid,
-          email: localAcc.email,
-          displayName: localAcc.displayName,
-          role: localAcc.role,
-          isGuest: false,
-        });
-        writeJson(STORAGE_KEYS.AUTH_MODE, 'local');
-        writeJson(STORAGE_KEYS.ONBOARDED, 'true');
-        const ws = saveLocalWorkspace({ user: localUser });
-        applyWorkspaceState(ws);
-        notify(`Signed in locally as ${localAcc.displayName}.`, 'info');
-        return;
-      }
-
-      // If no matching local account yet, allow instant local sign-in on device with selected role
-      const fallbackName = cleanEmail.split('@')[0] || 'Founder';
-      const createdLocal = {
-        uid: `local-${Date.now()}`,
-        email: cleanEmail.toLowerCase(),
-        password,
-        displayName: fallbackName,
-        role: expectedRole || 'buyer',
-        createdAt: new Date().toISOString(),
-      };
-      saveLocalAccount(createdLocal);
-      const localUser = createDefaultUserProfile({
-        uid: createdLocal.uid,
-        email: createdLocal.email,
-        displayName: createdLocal.displayName,
-        role: createdLocal.role,
-        isGuest: false,
-      });
-      writeJson(STORAGE_KEYS.AUTH_MODE, 'local');
-      writeJson(STORAGE_KEYS.ONBOARDED, 'true');
-      const ws = saveLocalWorkspace({ user: localUser });
-      applyWorkspaceState(ws);
-      notify(`Signed in offline as ${createdLocal.displayName} — saved locally.`, 'info');
+      setAuthToken(null);
+      throw err;
     }
   };
 
@@ -356,7 +300,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanName = input.displayName.trim() || 'Founder';
     const cleanRef = input.referralCode?.trim();
     try {
-      const res = await apiFetch<{ token: string; user: UserProfile }>('/api/auth/register', {
+      const res = await apiFetch<{
+        token: string;
+        user: UserProfile;
+        verificationRequired?: boolean;
+        verificationEmailSent?: boolean;
+      }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
           ...input,
@@ -368,56 +317,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           marketingOptIn: input.marketingOptIn,
         }),
       });
+      purgeLegacyAuthArtifacts();
       setAuthToken(res.token);
       writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
       writeJson(STORAGE_KEYS.ONBOARDED, 'true');
-      saveLocalAccount({
-        uid: res.user.uid,
-        email: cleanEmail.toLowerCase(),
-        password: input.password,
-        displayName: cleanName,
-        role: res.user.role || input.role,
-        referralCode: cleanRef,
-        createdAt: new Date().toISOString(),
-      });
       await refreshWorkspace();
-      notify('Vusani Account created cleanly.', 'success');
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        setAuthToken(null);
-        throw err;
+      if (res.verificationRequired) {
+        notify(
+          res.verificationEmailSent
+            ? 'Account created. Please check your email to verify your address.'
+            : 'Account created. Email verification is pending.',
+          'info'
+        );
+      } else {
+        notify('Vusani Account created cleanly.', 'success');
       }
-
-      // Offline / APK fallback: create local account & queue sync for when online
-      const uid = `local-${Date.now()}`;
-      saveLocalAccount({
-        uid,
-        email: cleanEmail.toLowerCase(),
-        password: input.password,
-        displayName: cleanName,
-        role: input.role,
-        referralCode: cleanRef,
-        createdAt: new Date().toISOString(),
-      });
-      const localUser = createDefaultUserProfile({
-        uid,
-        email: cleanEmail.toLowerCase(),
-        displayName: cleanName,
-        role: input.role,
-        isGuest: false,
-      });
-      localStorage.setItem(STORAGE_KEYS.AUTH_MODE, 'local');
-      localStorage.setItem(STORAGE_KEYS.ONBOARDED, 'true');
-      const ws = saveLocalWorkspace({ user: localUser });
-      enqueueSync('POST', '/api/auth/register', {
-        displayName: cleanName,
-        email: cleanEmail,
-        password: input.password,
-        role: input.role,
-        referralCode: cleanRef,
-      });
-      applyWorkspaceState(ws);
-      notify('Saved locally — will sync when online.', 'info');
+    } catch (err) {
+      if (isBackendUnavailableError(err)) {
+        throw new Error('Internet connection required to create a Vusani account.');
+      }
+      setAuthToken(null);
+      throw err;
     }
   };
 
@@ -472,52 +392,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanEmail = input.email.trim();
     const cleanName = input.displayName.trim() || 'Founder';
     try {
-      const res = await apiFetch<{ token: string; user: UserProfile }>('/api/auth/upgrade-guest', {
+      const res = await apiFetch<{
+        token: string;
+        user: UserProfile;
+        verificationRequired?: boolean;
+        verificationEmailSent?: boolean;
+      }>('/api/auth/upgrade-guest', {
         method: 'POST',
         body: JSON.stringify({ ...input, displayName: cleanName, email: cleanEmail }),
       });
+      purgeLegacyAuthArtifacts();
       setAuthToken(res.token);
       localStorage.setItem(STORAGE_KEYS.AUTH_MODE, 'cloud');
-      saveLocalAccount({
-        uid: res.user.uid,
-        email: cleanEmail.toLowerCase(),
-        password: input.password,
-        displayName: cleanName,
-        role: input.role,
-        createdAt: new Date().toISOString(),
-      });
       await refreshWorkspace();
-      notify('Guest workspace saved to your permanent Vusani Account (+50 XP).', 'success');
+      notify(
+        res.verificationRequired && res.verificationEmailSent
+          ? 'Workspace upgraded (+50 XP). Please check your email to verify your address.'
+          : 'Guest workspace saved to your permanent Vusani Account (+50 XP).',
+        'success'
+      );
     } catch (err) {
-      if (!isBackendUnavailableError(err)) throw err;
-      const ws = getLocalWorkspace();
-      const upgraded = normalizeUser({
-        ...(ws.user || {}),
-        displayName: cleanName,
-        email: cleanEmail.toLowerCase(),
-        role: input.role,
-        isGuest: false,
-        emailVerified: true,
-        xp: (ws.user?.xp ?? 50) + 50,
-      });
-      saveLocalAccount({
-        uid: upgraded.uid,
-        email: cleanEmail.toLowerCase(),
-        password: input.password,
-        displayName: cleanName,
-        role: input.role,
-        createdAt: new Date().toISOString(),
-      });
-      localStorage.setItem(STORAGE_KEYS.AUTH_MODE, 'local');
-      const nextWs = saveLocalWorkspace({ ...ws, user: upgraded });
-      enqueueSync('POST', '/api/auth/register', {
-        displayName: cleanName,
-        email: cleanEmail,
-        password: input.password,
-        role: input.role,
-      });
-      applyWorkspaceState(nextWs);
-      notify('Workspace upgraded locally (+50 XP) — will sync when online.', 'success');
+      if (isBackendUnavailableError(err)) {
+        throw new Error('Internet connection required to upgrade your guest workspace.');
+      }
+      throw err;
     }
   };
 
@@ -531,13 +429,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return res.message;
     } catch (err) {
       if (isBackendUnavailableError(err)) {
-        const msg = 'Password reset request queued locally — will submit when online.';
-        enqueueSync('POST', '/api/auth/forgot-password', { email: email.trim() });
-        notify(msg, 'info');
-        return msg;
+        throw new Error('Internet connection required to request a password reset.');
       }
       throw err;
     }
+  };
+
+  const verifyEmail = async (token: string) => {
+    const res = await apiFetch<{ ok: boolean; message: string }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+    await refreshWorkspace().catch(() => {});
+    notify(res.message, 'success');
+    return res.message;
+  };
+
+  const resendVerificationEmail = async () => {
+    const res = await apiFetch<{ ok: boolean; message?: string }>('/api/auth/resend-verification', {
+      method: 'POST',
+    });
+    const msg = res.message || 'Verification email requested.';
+    notify(msg, 'info');
+    return msg;
   };
 
   const logout = async () => {
@@ -553,6 +467,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore
     }
     setAuthToken(null);
+    purgeLegacyAuthArtifacts();
     try {
       localStorage.removeItem(STORAGE_KEYS.USER);
       localStorage.removeItem(STORAGE_KEYS.AUTH_MODE);
@@ -589,6 +504,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         continueAsGuest,
         upgradeGuestAccount,
         requestPasswordReset,
+        verifyEmail,
+        resendVerificationEmail,
         logout,
         toast,
         notify,

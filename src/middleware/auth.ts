@@ -19,6 +19,10 @@ let cachedSupabaseClient: { url: string; anonKey: string; client: SupabaseClient
 
 function getServerSupabaseClient(): SupabaseClient | null {
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null;
+  if (env.SUPABASE_ANON_KEY.startsWith('sb_secret_')) {
+    console.error('[SECURITY] SUPABASE_ANON_KEY must be the publishable/anon key, never an sb_secret_ key.');
+    return null;
+  }
   let parsedBase: URL;
   try {
     parsedBase = new URL(env.SUPABASE_URL);
@@ -73,8 +77,9 @@ export function setSessionCookie(req: Request, res: Response, token: string) {
     httpOnly: true,
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    partitioned: isHttps,
     path: '/',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge: 24 * 60 * 60 * 1000,
   });
 }
 
@@ -88,6 +93,7 @@ export function clearSessionCookie(req: Request, res: Response) {
     httpOnly: true,
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    partitioned: isHttps,
     path: '/',
   });
 }
@@ -142,6 +148,7 @@ async function resolveSupabaseUser(bearerToken: string): Promise<{
         userId: found.id,
         uid: found.uid,
         isGuest: found.isGuest,
+        sv: found.sessionVersion ?? 0,
         exp: Date.now() + 3600 * 1000,
       },
       user: sanitizeUser(found),
@@ -171,7 +178,13 @@ export async function resolveOptionalAuthUser(req: Request): Promise<SafeUser | 
         .from(users)
         .where(and(eq(users.id, payload.userId), eq(users.uid, payload.uid)))
         .limit(1);
-      if (found && !found.isSuspended) return sanitizeUser(found);
+      if (
+        found &&
+        !found.isSuspended &&
+        payload.sv === (found.sessionVersion ?? 0)
+      ) {
+        return sanitizeUser(found);
+      }
     } catch {
       return null;
     }
@@ -214,7 +227,10 @@ export const requireAuth = async (
       const supaResolved = await resolveSupabaseUser(bearerToken);
       if (supaResolved) {
         if (supaResolved.user.isSuspended) {
-          return res.status(403).json({ error: 'Account is suspended by an administrator.' });
+          return res.status(403).json({
+            error: 'Account is suspended by an administrator.',
+            code: 'ACCOUNT_SUSPENDED',
+          });
         }
         req.session = supaResolved.session;
         req.dbUser = supaResolved.user;
@@ -244,8 +260,36 @@ export const requireAuth = async (
         code: 'INVALID_SESSION',
       });
     }
+    if (payload.sv !== (found.sessionVersion ?? 0)) {
+      clearSessionCookie(req, res);
+      return res.status(401).json({
+        error: 'Session revoked. Please sign in again.',
+        code: 'SESSION_REVOKED',
+      });
+    }
     if (found.isSuspended) {
-      return res.status(403).json({ error: 'Account is suspended by an administrator.' });
+      return res.status(403).json({
+        error: 'Account is suspended by an administrator.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
+    }
+
+    const reqPath = (req.path || '').toLowerCase().replace(/\/+$/, '');
+    const emailVerificationExempt =
+      reqPath === '/me' ||
+      reqPath === '/auth/logout' ||
+      reqPath === '/auth/verify-email' ||
+      reqPath === '/auth/resend-verification';
+    if (
+      process.env.REQUIRE_VERIFIED_EMAIL === 'true' &&
+      !found.isGuest &&
+      !found.emailVerified &&
+      !emailVerificationExempt
+    ) {
+      return res.status(403).json({
+        error: 'Please verify your email address to continue.',
+        code: 'EMAIL_NOT_VERIFIED',
+      });
     }
 
     req.session = payload;

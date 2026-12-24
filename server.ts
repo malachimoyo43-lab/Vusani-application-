@@ -41,7 +41,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Idempotency-Key');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Idempotency-Key, X-Idempotency-Key, Stripe-Signature');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     }
     if (req.method === 'OPTIONS') {
@@ -57,7 +57,16 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '6mb' }));
+  app.use(
+    express.json({
+      limit: '6mb',
+      verify: (req, _res, buf) => {
+        if ((req.url || '').split('?')[0].replace(/\/+$/, '') === '/api/payments/webhook') {
+          (req as any).rawBody = Buffer.from(buf);
+        }
+      },
+    })
+  );
   app.use(blockPrototypePollution);
 
   // Rate limits (keyed by platform-trusted IP via trust proxy=1)

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
-import { apiCall, apiFetch, isBackendUnavailableError } from '../lib/api.ts';
+import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { Btn, Row } from './CleanUI.tsx';
 
 interface WithdrawalRecord {
@@ -40,6 +40,7 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const withdrawalKeyRef = useRef<string | null>(null);
 
   const loadWallet = useCallback(async () => {
     setLoading(true);
@@ -97,15 +98,25 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
 
     setSubmitting(true);
     try {
-      const res = await apiCall<{
+      if (!withdrawalKeyRef.current) {
+        withdrawalKeyRef.current = crypto.randomUUID();
+      }
+      const res = await apiFetch<{
         withdrawal: WithdrawalRecord;
         realBalanceUsd: number;
         message: string;
       }>('/api/withdrawals', {
-        phone: cleanPhone,
-        amount: numericAmount,
-        method,
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': withdrawalKeyRef.current,
+        },
+        body: JSON.stringify({
+          phone: cleanPhone,
+          amount: numericAmount,
+          method,
+        }),
       });
+      withdrawalKeyRef.current = null;
 
       const updatedBal = Number(res.realBalanceUsd ?? 0);
       setBalance(updatedBal);
@@ -173,7 +184,10 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               </label>
               <select
                 value={method}
-                onChange={(e) => setMethod(e.target.value as 'EcoCash' | 'OneMoney' | 'InnBucks')}
+                onChange={(e) => {
+                  withdrawalKeyRef.current = null;
+                  setMethod(e.target.value as 'EcoCash' | 'OneMoney' | 'InnBucks');
+                }}
                 style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
                 className="w-full h-12 rounded-[16px] border px-4 text-[16px] focus:outline-none"
               >
@@ -189,7 +203,10 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               <input
                 type="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  withdrawalKeyRef.current = null;
+                  setPhone(e.target.value);
+                }}
                 placeholder="0771234567"
                 style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
                 className="w-full h-12 rounded-[16px] border px-4 text-[16px] tabular-nums focus:outline-none"
@@ -205,7 +222,10 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               {balance >= 1 && (
                 <button
                   type="button"
-                  onClick={() => setAmount(balance.toFixed(2))}
+                  onClick={() => {
+                    withdrawalKeyRef.current = null;
+                    setAmount(balance.toFixed(2));
+                  }}
                   style={{ color: c.primary }}
                   className="text-[14px] font-semibold hover:underline cursor-pointer"
                 >
@@ -218,7 +238,10 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               min={1}
               step="0.5"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                withdrawalKeyRef.current = null;
+                setAmount(e.target.value);
+              }}
               placeholder="Minimum $1"
               style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
               className="w-full h-12 rounded-[16px] border px-4 text-[16px] font-semibold tabular-nums focus:outline-none"
@@ -245,6 +268,7 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
               variant="subtle"
               label="Cancel"
               onPress={() => {
+                withdrawalKeyRef.current = null;
                 setShowForm(false);
                 setErrorMsg(null);
               }}

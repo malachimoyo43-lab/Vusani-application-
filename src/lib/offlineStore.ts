@@ -39,7 +39,6 @@ export const STORAGE_KEYS = {
 export interface LocalAccountRecord {
   uid: string;
   email: string;
-  password: string;
   displayName: string;
   role: string;
   referralCode?: string;
@@ -263,29 +262,45 @@ export async function flushSyncQueue(): Promise<number> {
   return syncedCount;
 }
 
-// ================= LOCAL ACCOUNTS =================
+// ================= LEGACY AUTH CLEANUP =================
+
+export function purgeLegacyAuthArtifacts(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(STORAGE_KEYS.LOCAL_ACCOUNTS);
+
+    const rawMode = localStorage.getItem(STORAGE_KEYS.AUTH_MODE);
+    if (rawMode === 'local' || rawMode === '"local"') {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_MODE);
+    }
+
+    const queue = getSyncQueue();
+    if (Array.isArray(queue) && queue.length > 0) {
+      const sanitizedQueue = queue.filter((item) => {
+        const path = String(item?.path || '').toLowerCase();
+        return !path.startsWith('/api/auth/');
+      });
+      if (sanitizedQueue.length !== queue.length) {
+        writeJson(STORAGE_KEYS.SYNC_QUEUE, sanitizedQueue);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getLocalAccounts(): LocalAccountRecord[] {
-  const list = readJson<LocalAccountRecord[]>(STORAGE_KEYS.LOCAL_ACCOUNTS, []);
-  return Array.isArray(list) ? list : [];
+  return [];
 }
 
-export function saveLocalAccount(account: LocalAccountRecord): LocalAccountRecord[] {
-  const list = getLocalAccounts().filter(
-    (a) => a.email.toLowerCase() !== account.email.toLowerCase()
-  );
-  const next = [account, ...list];
-  writeJson(STORAGE_KEYS.LOCAL_ACCOUNTS, next);
-  return next;
+export function saveLocalAccount(_account: LocalAccountRecord): LocalAccountRecord[] {
+  purgeLegacyAuthArtifacts();
+  return [];
 }
 
-export function findLocalAccount(email: string, password: string): LocalAccountRecord | null {
-  const norm = email.trim().toLowerCase();
-  return (
-    getLocalAccounts().find(
-      (a) => a.email.toLowerCase() === norm && a.password === password
-    ) || null
-  );
+export function findLocalAccount(_email: string, _password?: string): LocalAccountRecord | null {
+  purgeLegacyAuthArtifacts();
+  return null;
 }
 
 // ================= FINANCE LOCAL STORE =================

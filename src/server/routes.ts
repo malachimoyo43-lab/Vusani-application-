@@ -4,16 +4,22 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 const execFileAsync = promisify(execFile);
 import { db, isTransientDbConnectionError, withDbRetry } from '../db/index.ts';
 import {
+  isPaynowPaidStatus,
+  isValidPaymentReference,
   parsePaynowFormResponse,
   parseSafePaynowPollUrl,
   signPaynowFields,
+  verifyExactUsdAmount,
+  verifyPaymentAmount,
   verifyPaynowSignature,
+  verifyStripeWebhookSignature,
 } from './paynow.ts';
+import { recordFinancialEntry } from './ledger.ts';
 import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
 import {
   academyCourses,
@@ -22,6 +28,8 @@ import {
   adminAuditLogs,
   aiConversations,
   aiMessages,
+  authActionTokens,
+  blockedUsers,
   businesses,
   businessIdeas,
   businessPlans,
@@ -30,11 +38,14 @@ import {
   consultancyRequests,
   consultancyServices,
   contactInquiries,
+  creditEvents,
   creativeAssets,
   deliveryTracking,
   financialBudgets,
+  financialLedger,
   financialTransactions,
   generatedDocuments,
+  idempotencyKeys,
   invoices,
   marketplaceListings,
   marketplaceOrders,
@@ -51,6 +62,7 @@ import {
   videos,
   videoSales,
   virtualTrades,
+  walletLedger,
   withdrawals,
 } from '../db/schema.ts';
 import {
@@ -59,9 +71,13 @@ import {
   touchUserLoginActivity,
 } from '../db/users.ts';
 import {
+  createOpaqueToken,
+  hashActionToken,
   hashPassword,
+  needsPasswordRehash,
   sanitizeUser,
   signSessionToken,
+  validatePassword,
   verifyPassword,
 } from '../lib/session.ts';
 import {
@@ -213,6 +229,113 @@ apiRouter.post('/public/contact', async (req: Request, res: Response) => {
 // ================= VUSANI & GUEST AUTHENTICATION =================
 
 const ALLOWED_SIGNUP_ROLES = ['buyer', 'seller'];
+const VERIFY_EMAIL_TTL_MS = 24 * 60 * 60 * 1000;
+const RESET_PASSWORD_TTL_MS = 60 * 60 * 1000;
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getSafeAppBaseUrl(req: Request): string {
+  if (env.APP_URL) {
+    try {
+      const parsed = new URL(env.APP_URL);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  const proto = req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'https' : 'http';
+  const host = String(req.get('host') || 'localhost:3000').replace(/[^a-zA-Z0-9.:-]/g, '');
+  return `${proto}://${host}`;
+}
+
+async function issueAuthActionToken(
+  userId: number,
+  purpose: 'verify_email' | 'reset_password',
+  ttlMs: number
+): Promise<string> {
+  const rawToken = createOpaqueToken(32);
+  const tokenHash = hashActionToken(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ttlMs);
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(authActionTokens)
+      .set({ consumedAt: now })
+      .where(
+        and(
+          eq(authActionTokens.userId, userId),
+          eq(authActionTokens.purpose, purpose),
+          isNull(authActionTokens.consumedAt)
+        )
+      );
+    await tx.insert(authActionTokens).values({
+      userId,
+      purpose,
+      tokenHash,
+      expiresAt,
+    });
+  });
+
+  return rawToken;
+}
+
+async function sendAuthEmail(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ delivered: boolean; reason?: string }> {
+  if (!env.RESEND_API_KEY || !env.AUTH_EMAIL_FROM) {
+    return { delivered: false, reason: 'EMAIL_NOT_CONFIGURED' };
+  }
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: env.AUTH_EMAIL_FROM,
+        to: [params.to],
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      }),
+    });
+    if (!response.ok) {
+      console.error('[AUTH_EMAIL] Resend rejected email delivery:', response.status);
+      return { delivered: false, reason: 'PROVIDER_ERROR' };
+    }
+    return { delivered: true };
+  } catch (error) {
+    console.error('[AUTH_EMAIL] Email dispatch failed:', error);
+    return { delivered: false, reason: 'NETWORK_ERROR' };
+  }
+}
+
+async function sendVerificationEmail(req: Request, userId: number, email: string, displayName: string) {
+  const rawToken = await issueAuthActionToken(userId, 'verify_email', VERIFY_EMAIL_TTL_MS);
+  const link = `${getSafeAppBaseUrl(req)}/?verify_token=${encodeURIComponent(rawToken)}`;
+  const safeName = escapeHtmlAttr(displayName || 'Founder');
+  const safeLink = escapeHtmlAttr(link);
+  return sendAuthEmail({
+    to: email,
+    subject: 'Verify your Vusani account email',
+    text: `Hello ${displayName || 'Founder'}, verify your Vusani email within 24 hours: ${link}`,
+    html: `<p>Hello ${safeName},</p><p>Please verify your Vusani account email within 24 hours:</p><p><a href="${safeLink}">Verify Email Address</a></p><p>If you did not create this account, you can safely ignore this message.</p>`,
+  });
+}
 
 apiRouter.post('/auth/register', async (req: Request, res: Response) => {
   try {
@@ -232,15 +355,16 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Please enter a full name between 2 and 52 characters.' });
     }
     const cleanName = rawName;
-    const rawPassword = String(password || '');
+    const rawPassword = typeof password === 'string' ? password : '';
     if (isReservedName(cleanName)) {
       return res.status(400).json({ error: 'That display name is reserved. Please choose another name.' });
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
-    if (rawPassword.length < 6 || rawPassword.length > 128) {
-      return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    const passwordError = validatePassword(rawPassword);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'WEAK_PASSWORD' });
     }
 
     const requestedRole = String(role || 'buyer').trim().toLowerCase();
@@ -304,6 +428,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
         passwordHash: hashPassword(rawPassword),
         isGuest: false,
         emailVerified: false,
+        sessionVersion: 0,
         role: assignedRole,
         lastActiveDate: today,
         xp: 50,
@@ -322,14 +447,22 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
       });
     }
 
+    const emailResult = await sendVerificationEmail(req, created.id, normalizedEmail, cleanName);
+
     const token = signSessionToken({
       userId: created.id,
       uid: created.uid,
       isGuest: false,
+      sessionVersion: created.sessionVersion ?? 0,
     });
 
     setSessionCookie(req, res, token);
-    res.status(201).json({ token, user: sanitizeUser(created) });
+    res.status(201).json({
+      token,
+      user: sanitizeUser(created),
+      verificationRequired: true,
+      verificationEmailSent: emailResult.delivered,
+    });
   } catch (error) {
     console.error('Vusani register error:', error);
     res.status(500).json({ error: 'Failed to create Vusani account.' });
@@ -340,7 +473,7 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
     const { email, password, expectedRole } = req.body ?? {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    const rawPassword = String(password || '');
+    const rawPassword = typeof password === 'string' ? password : '';
 
     if (!normalizedEmail || !rawPassword) {
       return res.status(400).json({ error: 'Email and password are required.' });
@@ -357,7 +490,10 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
     }
 
     if (found.isSuspended) {
-      return res.status(403).json({ error: 'Account is suspended by an administrator.' });
+      return res.status(403).json({
+        error: 'Account is suspended by an administrator.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
     }
 
     const userRole = String(found.role || 'buyer');
@@ -374,11 +510,19 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       });
     }
 
+    if (needsPasswordRehash(found.passwordHash)) {
+      await db
+        .update(users)
+        .set({ passwordHash: hashPassword(rawPassword) })
+        .where(eq(users.id, found.id));
+    }
+
     const activeUser = (await touchUserLoginActivity(found.id)) || found;
     const token = signSessionToken({
       userId: activeUser.id,
       uid: activeUser.uid,
       isGuest: false,
+      sessionVersion: activeUser.sessionVersion ?? 0,
     });
 
     setSessionCookie(req, res, token);
@@ -404,6 +548,7 @@ apiRouter.post('/auth/guest', async (req: Request, res: Response) => {
         passwordHash: null,
         isGuest: true,
         emailVerified: false,
+        sessionVersion: 0,
         role: 'entrepreneur',
         lastActiveDate: today,
         xp: 50,
@@ -415,6 +560,7 @@ apiRouter.post('/auth/guest', async (req: Request, res: Response) => {
       userId: created.id,
       uid: created.uid,
       isGuest: true,
+      sessionVersion: created.sessionVersion ?? 0,
     });
 
     setSessionCookie(req, res, token);
@@ -425,9 +571,109 @@ apiRouter.post('/auth/guest', async (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/auth/logout', (req: Request, res: Response) => {
+apiRouter.post('/auth/logout', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (req.dbUser?.id) {
+      await db
+        .update(users)
+        .set({ sessionVersion: sql`${users.sessionVersion} + 1` })
+        .where(eq(users.id, req.dbUser.id));
+    }
+  } catch (error) {
+    console.error('Vusani logout session revocation error:', error);
+  }
   clearSessionCookie(req, res);
   res.json({ ok: true });
+});
+
+apiRouter.post('/auth/verify-email', async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (rawToken.length < 20 || rawToken.length > 256) {
+      return res.status(400).json({
+        error: 'Verification link is invalid or has expired.',
+        code: 'INVALID_ACTION_TOKEN',
+      });
+    }
+
+    const tokenHash = hashActionToken(rawToken);
+    const now = new Date();
+
+    const verifiedUserId = await db.transaction(async (tx) => {
+      const [consumed] = await tx
+        .update(authActionTokens)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(authActionTokens.tokenHash, tokenHash),
+            eq(authActionTokens.purpose, 'verify_email'),
+            isNull(authActionTokens.consumedAt),
+            gt(authActionTokens.expiresAt, now)
+          )
+        )
+        .returning({ userId: authActionTokens.userId });
+
+      if (!consumed) return null;
+
+      await tx
+        .update(users)
+        .set({ emailVerified: true })
+        .where(eq(users.id, consumed.userId));
+
+      await tx
+        .update(authActionTokens)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(authActionTokens.userId, consumed.userId),
+            eq(authActionTokens.purpose, 'verify_email'),
+            isNull(authActionTokens.consumedAt)
+          )
+        );
+
+      return consumed.userId;
+    });
+
+    if (!verifiedUserId) {
+      return res.status(400).json({
+        error: 'Verification link is invalid or has expired.',
+        code: 'INVALID_ACTION_TOKEN',
+      });
+    }
+
+    return res.json({ ok: true, message: 'Your email address has been verified.' });
+  } catch (error) {
+    console.error('Verify email error:', error);
+    return res.status(500).json({ error: 'Unable to verify email address.' });
+  }
+});
+
+apiRouter.post('/auth/resend-verification', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const current = req.dbUser!;
+    if (current.isGuest) {
+      return res.status(400).json({ error: 'Guest sessions do not have a verifiable email address.' });
+    }
+    if (current.emailVerified) {
+      return res.json({ ok: true, alreadyVerified: true, verificationEmailSent: false });
+    }
+    const emailResult = await sendVerificationEmail(
+      req,
+      current.id,
+      current.email,
+      current.displayName || 'Founder'
+    );
+    return res.json({
+      ok: true,
+      verificationEmailSent: emailResult.delivered,
+      message: emailResult.delivered
+        ? 'Verification link sent. Please check your email.'
+        : 'Email delivery is currently unavailable. Please try again later.',
+    });
+  } catch (error) {
+    console.error('Resend verification error:', error);
+    return res.status(500).json({ error: 'Unable to send verification email.' });
+  }
 });
 
 apiRouter.post('/auth/forgot-password', async (req: Request, res: Response) => {
@@ -436,13 +682,120 @@ apiRouter.post('/auth/forgot-password', async (req: Request, res: Response) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
+
+    const [found] = await db
+      .select({
+        id: users.id,
+        email: users.email,
+        displayName: users.displayName,
+        isSuspended: users.isSuspended,
+      })
+      .from(users)
+      .where(and(sql`lower(${users.email}) = ${normalizedEmail}`, eq(users.isGuest, false)))
+      .limit(1);
+
+    if (found && !found.isSuspended) {
+      const rawToken = await issueAuthActionToken(found.id, 'reset_password', RESET_PASSWORD_TTL_MS);
+      const link = `${getSafeAppBaseUrl(req)}/?reset_token=${encodeURIComponent(rawToken)}`;
+      const safeName = escapeHtmlAttr(found.displayName || 'Founder');
+      const safeLink = escapeHtmlAttr(link);
+      await sendAuthEmail({
+        to: found.email,
+        subject: 'Reset your Vusani password',
+        text: `Hello ${found.displayName || 'Founder'}, reset your Vusani password within 1 hour: ${link}`,
+        html: `<p>Hello ${safeName},</p><p>Use the link below to reset your Vusani password (valid for 1 hour):</p><p><a href="${safeLink}">Reset Password</a></p><p>If you did not request a password reset, you can safely ignore this email.</p>`,
+      });
+    }
+
     res.json({
       message:
-        'If a Vusani account matches that email, password recovery instructions have been queued with Vusani Support.',
+        'If a Vusani account matches that email, password recovery instructions have been sent.',
     });
   } catch (error) {
     console.error('Forgot password error:', error);
     res.status(500).json({ error: 'Failed to process password recovery request.' });
+  }
+});
+
+apiRouter.post('/auth/reset-password', async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const newPassword =
+      typeof req.body?.newPassword === 'string'
+        ? req.body.newPassword
+        : typeof req.body?.password === 'string'
+          ? req.body.password
+          : '';
+
+    if (rawToken.length < 20 || rawToken.length > 256) {
+      return res.status(400).json({
+        error: 'Password reset link is invalid or has expired.',
+        code: 'INVALID_ACTION_TOKEN',
+      });
+    }
+
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'WEAK_PASSWORD' });
+    }
+
+    const tokenHash = hashActionToken(rawToken);
+    const now = new Date();
+    const newHash = hashPassword(newPassword);
+
+    const resetUserId = await db.transaction(async (tx) => {
+      const [consumed] = await tx
+        .update(authActionTokens)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(authActionTokens.tokenHash, tokenHash),
+            eq(authActionTokens.purpose, 'reset_password'),
+            isNull(authActionTokens.consumedAt),
+            gt(authActionTokens.expiresAt, now)
+          )
+        )
+        .returning({ userId: authActionTokens.userId });
+
+      if (!consumed) return null;
+
+      await tx
+        .update(users)
+        .set({
+          passwordHash: newHash,
+          sessionVersion: sql`${users.sessionVersion} + 1`,
+        })
+        .where(eq(users.id, consumed.userId));
+
+      await tx
+        .update(authActionTokens)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(authActionTokens.userId, consumed.userId),
+            eq(authActionTokens.purpose, 'reset_password'),
+            isNull(authActionTokens.consumedAt)
+          )
+        );
+
+      return consumed.userId;
+    });
+
+    if (!resetUserId) {
+      return res.status(400).json({
+        error: 'Password reset link is invalid or has expired.',
+        code: 'INVALID_ACTION_TOKEN',
+      });
+    }
+
+    clearSessionCookie(req, res);
+    return res.json({
+      ok: true,
+      message: 'Your password has been updated. Please sign in with your new password.',
+    });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    return res.status(500).json({ error: 'Unable to reset password.' });
   }
 });
 
@@ -456,7 +809,7 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
     const { displayName, email, password, role } = req.body ?? {};
     const normalizedEmail = String(email || '').trim().toLowerCase().slice(0, 180);
     const cleanName = normalizeUserText(displayName, 52);
-    const rawPassword = String(password || '');
+    const rawPassword = typeof password === 'string' ? password : '';
 
     if (cleanName.length < 2 || cleanName.length > 52) {
       return res.status(400).json({ error: 'Please enter a full name between 2 and 52 characters.' });
@@ -467,8 +820,9 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
-    if (rawPassword.length < 6 || rawPassword.length > 128) {
-      return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    const passwordError = validatePassword(rawPassword);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'WEAK_PASSWORD' });
     }
 
     const existing = await db
@@ -498,6 +852,7 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
         passwordHash: hashPassword(rawPassword),
         isGuest: false,
         emailVerified: false,
+        sessionVersion: sql`${users.sessionVersion} + 1`,
         role: assignedRole,
       })
       .where(eq(users.id, current.id))
@@ -509,14 +864,22 @@ apiRouter.post('/auth/upgrade-guest', requireAuth, async (req: AuthRequest, res:
       description: 'Upgraded a Guest workspace into a permanent Vusani Account.',
     });
 
+    const emailResult = await sendVerificationEmail(req, updated.id, normalizedEmail, cleanName);
+
     const token = signSessionToken({
       userId: updated.id,
       uid: updated.uid,
       isGuest: false,
+      sessionVersion: updated.sessionVersion ?? 0,
     });
 
     setSessionCookie(req, res, token);
-    res.json({ token, user: sanitizeUser(updated) });
+    res.json({
+      token,
+      user: sanitizeUser(updated),
+      verificationRequired: true,
+      verificationEmailSent: emailResult.delivered,
+    });
   } catch (error) {
     console.error('Upgrade guest error:', error);
     res.status(500).json({ error: 'Failed to upgrade guest workspace.' });
@@ -660,6 +1023,7 @@ apiRouter.delete('/me', requireAuth, async (req: AuthRequest, res: Response) => 
         city: '',
         country: '',
         isSuspended: true,
+        sessionVersion: sql`${users.sessionVersion} + 1`,
         wishlistListingIds: [],
         registrationSteps: { _marketingOptIn: false } as any,
       })
@@ -1137,21 +1501,16 @@ apiRouter.post('/chat', requireAuth, async (req: AuthRequest, res: Response) => 
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
     }
-    const { message, history = [], mode = 'business', customSystemPrompt, system, attachmentBase64, attachmentMimeType } = req.body ?? {};
+    const { message, history = [], mode = 'business', attachmentBase64, attachmentMimeType } = req.body ?? {};
     const cleanMsg = String(message || '').trim();
     if (!cleanMsg) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
     }
-    const sysPrompt = typeof customSystemPrompt === 'string'
-      ? customSystemPrompt.slice(0, 4000)
-      : typeof system === 'string'
-        ? system.slice(0, 4000)
-        : undefined;
+    // Ignore untrusted client-supplied system prompts; derive behavior strictly from server allowlisted mode.
     const replyText = await generateChatResponse({
       history: Array.isArray(history) ? history.slice(-8) : [],
       message: cleanMsg,
       mode: mode === 'market_educator' ? 'market_educator' : 'business',
-      customSystemPrompt: sysPrompt,
       attachmentBase64: typeof attachmentBase64 === 'string' ? attachmentBase64 : undefined,
       attachmentMimeType: typeof attachmentMimeType === 'string' ? attachmentMimeType : undefined,
     });
@@ -2082,6 +2441,9 @@ apiRouter.post('/marketplace/listings/:id/boost', requireAuth, async (req: AuthR
       });
     }
     const listingId = Number(req.params.id);
+    if (!Number.isInteger(listingId) || listingId <= 0) {
+      return res.status(400).json({ error: 'Invalid listing ID.' });
+    }
     const [existing] = await db
       .select()
       .from(marketplaceListings)
@@ -2145,22 +2507,14 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
       .where(eq(marketplaceListings.id, parsedListingId))
       .limit(1);
     if (!listing) return res.status(404).json({ error: 'Product not found.' });
+    if (listing.sellerUserId === req.dbUser!.id) {
+      return res.status(400).json({ error: 'You cannot purchase your own listing.' });
+    }
 
     if (listing.stock < qty) {
       return res.status(409).json({
         error: listing.stock <= 0 ? 'This product is out of stock.' : `Only ${listing.stock} left in stock.`,
       });
-    }
-
-    // Atomic conditional stock decrement prevents negative stock and double-tap overselling
-    const [reserved] = await db
-      .update(marketplaceListings)
-      .set({ stock: sql`${marketplaceListings.stock} - ${qty}` })
-      .where(and(eq(marketplaceListings.id, listing.id), sql`${marketplaceListings.stock} >= ${qty}`))
-      .returning();
-
-    if (!reserved) {
-      return res.status(409).json({ error: 'Stock changed — please refresh and try again.' });
     }
 
     // Server-authoritative split: NEVER trust price/fees/status sent by the client.
@@ -2181,35 +2535,50 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
 
     const secureRef = `VUS-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
-    const [created] = await db
-      .insert(marketplaceOrders)
-      .values({
-        buyerUserId: req.dbUser!.id,
-        sellerUserId: listing.sellerUserId,
-        listingId: listing.id,
-        orderType: 'order',
-        quantity: qty,
-        amountUsd,
-        deliveryFeeUsd,
-        sellerDeliveryBonusUsd,
-        vusaniDeliveryKeepUsd,
-        totalUsd,
-        buyerLat: parsedBuyerLat,
-        buyerLng: parsedBuyerLng,
-        deliveryAddress: normalizeUserText(deliveryAddress, 240),
-        note: normalizeUserText(note, 500),
-        status: 'awaiting_payment', // Never mark 'paid' until server confirms payment gateway
-        paymentMethod: normalizeUserText(paymentMethod || 'paynow', 40),
-        paymentRef: secureRef,
-      })
-      .returning();
+    // Atomic transaction ensures failed order inserts roll back stock decrement
+    const created = await db.transaction(async (tx) => {
+      const [reserved] = await tx
+        .update(marketplaceListings)
+        .set({ stock: sql`${marketplaceListings.stock} - ${qty}` })
+        .where(and(eq(marketplaceListings.id, listing.id), sql`${marketplaceListings.stock} >= ${qty}`))
+        .returning();
 
-    // Seed initial pickup coordinate in delivery_tracking if product has lat/lng
-    if (listing.lat !== null && listing.lng !== null) {
-      await db
-        .insert(deliveryTracking)
-        .values({ orderId: created.id, lat: listing.lat, lng: listing.lng })
-        .onConflictDoNothing();
+      if (!reserved) return null;
+
+      const [ord] = await tx
+        .insert(marketplaceOrders)
+        .values({
+          buyerUserId: req.dbUser!.id,
+          sellerUserId: listing.sellerUserId,
+          listingId: listing.id,
+          orderType: 'order',
+          quantity: qty,
+          amountUsd,
+          deliveryFeeUsd,
+          sellerDeliveryBonusUsd,
+          vusaniDeliveryKeepUsd,
+          totalUsd,
+          buyerLat: parsedBuyerLat,
+          buyerLng: parsedBuyerLng,
+          deliveryAddress: normalizeUserText(deliveryAddress, 240),
+          note: normalizeUserText(note, 500),
+          status: 'awaiting_payment', // Never mark 'paid' until server confirms payment gateway
+          paymentMethod: normalizeUserText(paymentMethod || 'paynow', 40),
+          paymentRef: secureRef,
+        })
+        .returning();
+
+      if (listing.lat !== null && listing.lng !== null) {
+        await tx
+          .insert(deliveryTracking)
+          .values({ orderId: ord.id, lat: listing.lat, lng: listing.lng })
+          .onConflictDoNothing();
+      }
+      return ord;
+    });
+
+    if (!created) {
+      return res.status(409).json({ error: 'Stock changed — please refresh and try again.' });
     }
 
     res.status(201).json({ order: created });
@@ -2224,6 +2593,9 @@ apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthR
     const userId = req.dbUser!.id;
     const isAdmin = req.dbUser!.role === 'admin';
     const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
     const { status } = req.body ?? {};
     const requested = String(status || '').trim();
 
@@ -2253,8 +2625,8 @@ apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthR
 
     let allowed = false;
     if (isAdmin && adminAllowed.includes(requested)) allowed = true;
-    else if (isSeller && sellerAllowed.includes(requested)) allowed = true;
-    else if (isBuyer && buyerAllowed.includes(requested) && ['new', 'paid', 'preparing'].includes(order.status)) {
+    else if (isSeller && sellerAllowed.includes(requested) && ['paid', 'preparing'].includes(order.status)) allowed = true;
+    else if (isBuyer && buyerAllowed.includes(requested) && ['new', 'awaiting_payment', 'paid', 'preparing'].includes(order.status)) {
       allowed = true;
     }
 
@@ -2282,6 +2654,9 @@ apiRouter.get('/marketplace/orders/:id/tracking', requireAuth, async (req: AuthR
     const userId = req.dbUser!.id;
     const isAdmin = req.dbUser!.role === 'admin';
     const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
 
     const [order] = await db
       .select()
@@ -2341,6 +2716,9 @@ apiRouter.get('/marketplace/orders/:id/tracking', requireAuth, async (req: AuthR
 apiRouter.post('/admin/orders/:id/tracking', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
     const { lat, lng, status } = req.body ?? {};
     if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
       return res.status(400).json({ error: 'Valid rider lat and lng are required.' });
@@ -2390,29 +2768,44 @@ apiRouter.post('/admin/orders/:id/tracking', requireAuth, requireAdmin, async (r
 apiRouter.post('/marketplace/reviews', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { listingId, rating, comment } = req.body ?? {};
-    const numRating = Math.min(5, Math.max(1, Number(rating || 5)));
-    if (!listingId || !comment) return res.status(400).json({ error: 'Rating and comment required.' });
+    const parsedListingId = Number(listingId);
+    if (!Number.isInteger(parsedListingId) || parsedListingId <= 0) {
+      return res.status(400).json({ error: 'Valid listingId is required.' });
+    }
+    const cleanComment = String(comment || '').trim().slice(0, 800);
+    if (!cleanComment) return res.status(400).json({ error: 'Rating and comment required.' });
+    const numRating = Math.min(5, Math.max(1, Math.round(Number(rating || 5))));
+
+    const [listing] = await db
+      .select({ id: marketplaceListings.id, sellerUserId: marketplaceListings.sellerUserId })
+      .from(marketplaceListings)
+      .where(eq(marketplaceListings.id, parsedListingId))
+      .limit(1);
+    if (!listing) return res.status(404).json({ error: 'Listing not found.' });
+    if (listing.sellerUserId === req.dbUser!.id) {
+      return res.status(403).json({ error: 'You cannot review your own listing.' });
+    }
 
     const [created] = await db
       .insert(marketplaceReviews)
       .values({
-        listingId: Number(listingId),
+        listingId: parsedListingId,
         userId: req.dbUser!.id,
         authorName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0],
         rating: numRating,
-        comment: String(comment),
+        comment: cleanComment,
       })
       .returning();
 
     const allReviews = await db
       .select()
       .from(marketplaceReviews)
-      .where(eq(marketplaceReviews.listingId, Number(listingId)));
+      .where(eq(marketplaceReviews.listingId, parsedListingId));
     const avg = allReviews.reduce((s, r) => s + r.rating, 0) / allReviews.length;
     await db
       .update(marketplaceListings)
       .set({ ratingAvg: Number(avg.toFixed(1)), reviewCount: allReviews.length })
-      .where(eq(marketplaceListings.id, Number(listingId)));
+      .where(eq(marketplaceListings.id, parsedListingId));
 
     res.status(201).json({ review: created });
   } catch (error) {
@@ -2425,13 +2818,14 @@ apiRouter.post('/marketplace/reviews', requireAuth, async (req: AuthRequest, res
 
 apiRouter.get('/connect', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const userBiz = await db
-      .select({ name: businesses.name })
-      .from(businesses)
-      .where(eq(businesses.userId, req.dbUser!.id));
+    const [userBiz, blockedRows] = await Promise.all([
+      db.select({ name: businesses.name }).from(businesses).where(eq(businesses.userId, req.dbUser!.id)),
+      db.select({ blockedUserId: blockedUsers.blockedUserId }).from(blockedUsers).where(eq(blockedUsers.blockerUserId, req.dbUser!.id)),
+    ]);
     const myBizNames = userBiz.map((b) => b.name).filter(Boolean);
+    const blockedSet = new Set(blockedRows.map((b) => b.blockedUserId));
 
-    const [posts, messages] = await Promise.all([
+    const [allPosts, messages] = await Promise.all([
       db.select().from(connectPosts).where(eq(connectPosts.isFlagged, false)).orderBy(desc(connectPosts.createdAt)),
       myBizNames.length > 0
         ? db
@@ -2445,6 +2839,7 @@ apiRouter.get('/connect', requireAuth, async (req: AuthRequest, res: Response) =
             .where(eq(connectMessages.senderUserId, req.dbUser!.id))
             .orderBy(desc(connectMessages.createdAt)),
     ]);
+    const posts = allPosts.filter((p) => !blockedSet.has(p.userId));
     res.json({ posts, messages });
   } catch (error) {
     console.error('Connect fetch error:', error);
@@ -2455,7 +2850,10 @@ apiRouter.get('/connect', requireAuth, async (req: AuthRequest, res: Response) =
 apiRouter.post('/connect/posts', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { businessName, postType, title, content, location } = req.body ?? {};
-    if (!businessName || !title || !content) {
+    const cleanBiz = String(businessName || '').trim().slice(0, 120);
+    const cleanTitle = String(title || '').trim().slice(0, 140);
+    const cleanContent = String(content || '').trim().slice(0, 2000);
+    if (!cleanBiz || cleanTitle.length < 3 || cleanContent.length < 5) {
       return res.status(400).json({ error: 'Business name, title, and content are required.' });
     }
     const [created] = await db
@@ -2463,13 +2861,13 @@ apiRouter.post('/connect/posts', requireAuth, async (req: AuthRequest, res: Resp
       .values({
         userId: req.dbUser!.id,
         authorName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0],
-        businessName: String(businessName),
+        businessName: cleanBiz,
         postType: ['announcement', 'collaboration', 'partnership', 'youth_story'].includes(postType)
           ? postType
           : 'collaboration',
-        title: String(title),
-        content: String(content),
-        location: String(location || 'Harare, Zimbabwe'),
+        title: cleanTitle,
+        content: cleanContent,
+        location: String(location || 'Harare, Zimbabwe').trim().slice(0, 120),
       })
       .returning();
     await awardUserXp(req.dbUser!.id, 50);
@@ -2480,13 +2878,47 @@ apiRouter.post('/connect/posts', requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
+apiRouter.delete('/connect/posts/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const postId = Number(req.params.id);
+    if (!Number.isInteger(postId) || postId <= 0) {
+      return res.status(400).json({ error: 'Invalid post ID.' });
+    }
+    const [existing] = await db.select().from(connectPosts).where(eq(connectPosts.id, postId)).limit(1);
+    if (!existing) return res.status(404).json({ error: 'Post not found.' });
+    if (req.dbUser!.role !== 'admin' && existing.userId !== req.dbUser!.id) {
+      return res.status(403).json({ error: 'You do not have permission to delete this post.' });
+    }
+    await db.delete(connectPosts).where(eq(connectPosts.id, postId));
+    if (req.dbUser!.role === 'admin' && existing.userId !== req.dbUser!.id) {
+      await logAdminAudit({
+        adminUserId: req.dbUser!.id,
+        action: 'admin_delete_connect_post',
+        targetType: 'connect_post',
+        targetId: postId,
+        detailsJson: { title: existing.title, authorUserId: existing.userId },
+      });
+    }
+    res.json({ deleted: true, id: postId });
+  } catch (error) {
+    console.error('Delete connect post error:', error);
+    res.status(500).json({ error: 'Failed to delete post.' });
+  }
+});
+
 apiRouter.post('/connect/messages', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { recipientBusiness, subject, body, voiceDataUrl, voiceDurationSec } = req.body ?? {};
-    const cleanVoice = voiceDataUrl ? String(voiceDataUrl).slice(0, 2000000) : '';
+    const rawVoice = voiceDataUrl ? String(voiceDataUrl).trim() : '';
+    if (rawVoice && !/^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(rawVoice)) {
+      return res.status(400).json({ error: 'Invalid voice note format.' });
+    }
+    const cleanVoice = rawVoice.slice(0, 2000000);
     const cleanDuration = Math.min(60, Math.max(0, Number(voiceDurationSec || 0)));
-    const finalBody = String(body || (cleanVoice ? `Voice note (${cleanDuration}s)` : '')).trim();
-    if (!recipientBusiness || !subject || (!finalBody && !cleanVoice)) {
+    const cleanRecipient = String(recipientBusiness || '').trim().slice(0, 120);
+    const cleanSubject = String(subject || '').trim().slice(0, 140);
+    const finalBody = String(body || (cleanVoice ? `Voice note (${cleanDuration}s)` : '')).trim().slice(0, 2000);
+    if (!cleanRecipient || !cleanSubject || (!finalBody && !cleanVoice)) {
       return res.status(400).json({ error: 'Recipient, subject, and message or voice note required.' });
     }
     const [created] = await db
@@ -2494,8 +2926,8 @@ apiRouter.post('/connect/messages', requireAuth, async (req: AuthRequest, res: R
       .values({
         senderUserId: req.dbUser!.id,
         senderName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0],
-        recipientBusiness: String(recipientBusiness),
-        subject: String(subject),
+        recipientBusiness: cleanRecipient,
+        subject: cleanSubject,
         body: finalBody,
         voiceDataUrl: cleanVoice,
         voiceDurationSec: cleanDuration,
@@ -2508,19 +2940,30 @@ apiRouter.post('/connect/messages', requireAuth, async (req: AuthRequest, res: R
   }
 });
 
+const ALLOWED_REPORT_TARGETS = new Set(['connect_post', 'connect_message', 'listing', 'video', 'user', 'job']);
+
 apiRouter.post('/moderation/reports', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { targetType, targetId, reason } = req.body ?? {};
-    if (!targetType || !targetId || !reason) {
-      return res.status(400).json({ error: 'Target and reason required.' });
+    const cleanType = String(targetType || '').trim();
+    const parsedTargetId = Number(targetId);
+    const cleanReason = String(reason || '').trim().slice(0, 500);
+    if (!ALLOWED_REPORT_TARGETS.has(cleanType)) {
+      return res.status(400).json({ error: 'Unsupported report target type.' });
+    }
+    if (!Number.isInteger(parsedTargetId) || parsedTargetId <= 0) {
+      return res.status(400).json({ error: 'Valid numeric targetId is required.' });
+    }
+    if (cleanReason.length < 3) {
+      return res.status(400).json({ error: 'Please provide a clear report reason.' });
     }
     const [created] = await db
       .insert(moderationReports)
       .values({
         reporterUserId: req.dbUser!.id,
-        targetType: String(targetType),
-        targetId: Number(targetId),
-        reason: String(reason),
+        targetType: cleanType,
+        targetId: parsedTargetId,
+        reason: cleanReason,
       })
       .returning();
     res.status(201).json({ report: created });
@@ -3112,104 +3555,245 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
   }
 });
 
-// Server-side webhook verification endpoint (Paynow / Card Gateways)
-apiRouter.post('/payments/webhook', async (req: Request, res: Response) => {
-  try {
-    const signature = req.headers['x-gateway-signature'] as string | undefined;
-    const secret = env.PAYNOW_INTEGRATION_KEY || env.STRIPE_WEBHOOK_SECRET;
-    if (!secret || !signature) {
-      return res.status(400).json({ error: 'Gateway webhook secret or signature missing.' });
-    }
+// Documented provider webhook verification (Stripe HMAC-SHA256 on raw body, or Paynow SHA-512 form hash)
+apiRouter.post(
+  '/payments/webhook',
+  express.urlencoded({ extended: false }),
+  async (req: Request, res: Response) => {
+    try {
+      const stripeSig = req.headers['stripe-signature'] as string | undefined;
+      const body = (req.body || {}) as Record<string, any>;
 
-    const expected = crypto
-      .createHmac('sha256', secret)
-      .update(JSON.stringify(req.body))
-      .digest('hex');
+      let provider: 'stripe' | 'paynow' | null = null;
+      let reference = '';
+      let isPaidFinal = false;
+      let isFailedFinal = false;
+      let paidAmountUsd: number | null = null;
+      let providerEventNote = '';
 
-    if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
-      return res.status(401).json({ error: 'Invalid webhook signature.' });
-    }
+      let providerCurrency = '';
+      if (stripeSig) {
+        const stripeSecret = env.STRIPE_WEBHOOK_SECRET;
+        if (!stripeSecret) {
+          return res.status(503).json({ error: 'Stripe webhook secret is not configured.' });
+        }
+        const rawBody = (req as any).rawBody as Buffer | undefined;
+        if (!rawBody || !Buffer.isBuffer(rawBody)) {
+          return res.status(400).json({ error: 'Raw request body unavailable for Stripe signature check.' });
+        }
+        if (!verifyStripeWebhookSignature(rawBody, stripeSig, stripeSecret)) {
+          return res.status(401).json({ error: 'Invalid Stripe webhook signature.' });
+        }
+        provider = 'stripe';
+        const eventType = String(body.type || '');
+        const obj = (body.data?.object || {}) as Record<string, any>;
+        providerCurrency = String(obj.currency || '').trim().toUpperCase();
+        reference = String(
+          obj.metadata?.reference ||
+            obj.client_reference_id ||
+            obj.payment_intent_data?.metadata?.reference ||
+            ''
+        ).trim();
+        if (eventType === 'checkout.session.completed') {
+          isPaidFinal = String(obj.payment_status || '').toLowerCase() === 'paid';
+          if (typeof obj.amount_total === 'number') {
+            paidAmountUsd = obj.amount_total / 100;
+          }
+        } else if (eventType === 'payment_intent.succeeded') {
+          isPaidFinal = true;
+          if (typeof obj.amount_received === 'number') {
+            paidAmountUsd = obj.amount_received / 100;
+          } else if (typeof obj.amount === 'number') {
+            paidAmountUsd = obj.amount / 100;
+          }
+        } else if (
+          eventType === 'payment_intent.payment_failed' ||
+          eventType === 'checkout.session.expired'
+        ) {
+          isFailedFinal = true;
+        } else {
+          return res.json({ received: true, ignored: true });
+        }
+        providerEventNote = `Stripe webhook verified event: ${eventType}`;
+      } else if (typeof body.hash === 'string') {
+        const paynowKey = env.PAYNOW_INTEGRATION_KEY;
+        if (!paynowKey) {
+          return res.status(503).json({ error: 'Paynow integration key is not configured.' });
+        }
+        if (!verifyPaynowSignature(body, paynowKey)) {
+          return res.status(401).json({ error: 'Invalid Paynow webhook signature.' });
+        }
+        provider = 'paynow';
+        reference = String(body.reference || '').trim();
+        providerCurrency = String(body.currency || '').trim().toUpperCase();
+        const pnStatus = String(body.status || '').trim().toLowerCase();
+        isPaidFinal = isPaynowPaidStatus(pnStatus);
+        isFailedFinal = pnStatus === 'cancelled' || pnStatus === 'failed';
+        if (body.amount !== undefined) {
+          paidAmountUsd = Number(body.amount);
+        }
+        providerEventNote = `Paynow webhook verified status: ${pnStatus || 'unknown'}`;
+      } else {
+        return res.status(400).json({
+          error: 'Unsupported webhook format. Provide a verified Stripe-Signature header or Paynow signed form payload.',
+        });
+      }
 
-    const { reference, status, amount } = req.body ?? {};
-    if (!reference) return res.status(400).json({ error: 'Missing transaction reference.' });
+      if (!isValidPaymentReference(reference)) {
+        return res.status(400).json({ error: 'Invalid or missing transaction reference.' });
+      }
 
-    const [existing] = await db
-      .select()
-      .from(paymentOrders)
-      .where(eq(paymentOrders.reference, String(reference)))
-      .limit(1);
+      const [existing] = await db
+        .select()
+        .from(paymentOrders)
+        .where(eq(paymentOrders.reference, reference))
+        .limit(1);
 
-    if (!existing) return res.status(404).json({ error: 'Order reference not found.' });
-    if (existing.status === 'verified') {
-      return res.json({ verified: true, duplicate: true, order: existing });
-    }
+      if (!existing) return res.status(404).json({ error: 'Order reference not found.' });
+      if (
+        existing.status === 'verified' ||
+        existing.status === 'refund_requested' ||
+        existing.status === 'refunded'
+      ) {
+        return res.json({ verified: true, duplicate: true, provider, order: existing });
+      }
 
-    if (amount !== undefined && Math.round(Number(amount) * 100) !== Math.round(Number(existing.amountUsd) * 100)) {
-      return res.status(400).json({ error: 'Webhook amount does not match order amount.' });
-    }
+      if (!isPaidFinal && !isFailedFinal) {
+        return res.json({ verified: false, ignored: true, provider, status: existing.status });
+      }
 
-    const nextStatus = status === 'paid' ? 'verified' : 'failed';
-    const updated = await db.transaction(async (tx) => {
-      const [row] = await tx
-        .update(paymentOrders)
-        .set({
-          status: nextStatus,
-          gatewayNotice: `Gateway webhook verified status: ${nextStatus}`,
-        })
-        .where(and(eq(paymentOrders.id, existing.id), ne(paymentOrders.status, 'verified')))
-        .returning();
-
-      if (!row) return existing;
-
-      // Upgrade subscription tier entitlement atomically only after verified webhook payment
-      if (nextStatus === 'verified') {
-        const svc = String(row.serviceType || '').toLowerCase();
-        const targetTier =
-          svc === 'subscription_business' || svc === 'business'
-            ? 'business'
-            : svc === 'subscription_professional' || svc === 'professional'
-              ? 'professional'
-              : null;
-        if (targetTier) {
-          await tx
-            .update(users)
-            .set({ subscriptionTier: targetTier })
-            .where(eq(users.id, row.userId));
+      if (isPaidFinal) {
+        if (provider === 'stripe' && providerCurrency !== 'USD') {
+          return res.status(400).json({ error: 'Webhook currency must be USD.' });
+        }
+        if (provider === 'paynow' && providerCurrency && providerCurrency !== 'USD') {
+          return res.status(400).json({ error: 'Paynow webhook currency must be USD.' });
+        }
+        if (paidAmountUsd === null || !verifyExactUsdAmount(paidAmountUsd, existing.amountUsd)) {
+          return res.status(400).json({ error: 'Webhook amount does not match order amount.' });
         }
       }
-      return row;
-    });
 
-    res.json({ verified: true, order: updated });
-  } catch (error) {
-    console.error('Webhook error:', error);
-    res.status(500).json({ error: 'Webhook verification failed.' });
+      const nextStatus = isPaidFinal ? 'verified' : 'failed';
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(paymentOrders)
+          .set({
+            status: nextStatus,
+            gatewayNotice: providerEventNote,
+          })
+          .where(and(eq(paymentOrders.id, existing.id), eq(paymentOrders.status, 'pending')))
+          .returning();
+
+        if (!row) return existing;
+
+        // Upgrade subscription tier entitlement atomically only after verified provider payment
+        if (nextStatus === 'verified') {
+          const svc = String(row.serviceType || '').toLowerCase();
+          const targetTier =
+            svc === 'subscription_business' || svc === 'business'
+              ? 'business'
+              : svc === 'subscription_professional' || svc === 'professional'
+                ? 'professional'
+                : null;
+          if (targetTier) {
+            await tx
+              .update(users)
+              .set({ subscriptionTier: targetTier })
+              .where(eq(users.id, row.userId));
+          }
+        }
+        return row;
+      });
+
+      res.json({ verified: nextStatus === 'verified', provider, order: updated });
+    } catch (error) {
+      console.error('Webhook error:', error);
+      res.status(500).json({ error: 'Webhook verification failed.' });
+    }
   }
-});
+);
 
 apiRouter.post('/payments/:id/refund-request', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid payment order ID.' });
+    }
     const [existing] = await db
       .select()
       .from(paymentOrders)
-      .where(and(eq(paymentOrders.id, Number(req.params.id)), eq(paymentOrders.userId, req.dbUser!.id)))
+      .where(and(eq(paymentOrders.id, orderId), eq(paymentOrders.userId, req.dbUser!.id)))
       .limit(1);
     if (!existing) return res.status(404).json({ error: 'Payment order not found.' });
     if (existing.status !== 'verified') {
-      return res.status(400).json({ error: 'Only verified settled payments are eligible for a refund.' });
+      return res.status(400).json({ error: 'Only verified settled payments are eligible for a refund request.' });
     }
     const [updated] = await db
       .update(paymentOrders)
       .set({
-        status: 'refunded',
-        gatewayNotice: 'Refund requested and queued for merchant settlement reversal.',
+        status: 'refund_requested',
+        gatewayNotice: 'Refund requested — awaiting administrator and payment gateway review.',
       })
-      .where(eq(paymentOrders.id, existing.id))
+      .where(and(eq(paymentOrders.id, existing.id), eq(paymentOrders.status, 'verified')))
       .returning();
+    if (!updated) return res.status(409).json({ error: 'Refund already requested or processed.' });
+
+    await createNotification({
+      userId: req.dbUser!.id,
+      category: 'payment',
+      title: 'Refund request submitted',
+      body: `We received your refund request for payment ${existing.reference} ($${existing.amountUsd.toFixed(2)}).`,
+    });
     res.json({ order: updated });
   } catch (error) {
     console.error('Refund error:', error);
     res.status(500).json({ error: 'Failed to process refund request.' });
+  }
+});
+
+apiRouter.patch('/admin/payments/:id/refund', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid payment order ID.' });
+    }
+    const decision = String(req.body?.decision || '').trim();
+    if (decision !== 'approve' && decision !== 'decline') {
+      return res.status(400).json({ error: 'Decision must be approve or decline.' });
+    }
+    const nextStatus = decision === 'approve' ? 'refunded' : 'verified';
+    const [updated] = await db
+      .update(paymentOrders)
+      .set({
+        status: nextStatus,
+        gatewayNotice:
+          decision === 'approve'
+            ? 'Refund approved by administrator.'
+            : 'Refund request declined by administrator.',
+      })
+      .where(and(eq(paymentOrders.id, orderId), eq(paymentOrders.status, 'refund_requested')))
+      .returning();
+    if (!updated) {
+      return res.status(409).json({ error: 'Payment order not found or not awaiting refund review.' });
+    }
+    await logAdminAudit({
+      adminUserId: req.dbUser!.id,
+      action: `admin_${decision}_refund`,
+      targetType: 'payment_order',
+      targetId: orderId,
+      detailsJson: { reference: updated.reference, amountUsd: updated.amountUsd, status: nextStatus },
+    });
+    await createNotification({
+      userId: updated.userId,
+      category: 'payment',
+      title: decision === 'approve' ? 'Refund approved' : 'Refund declined',
+      body: `Your refund request for ${updated.reference} ($${updated.amountUsd.toFixed(2)}) was ${decision === 'approve' ? 'approved' : 'declined'}.`,
+    });
+    res.json({ order: updated });
+  } catch (error) {
+    console.error('Admin refund decision error:', error);
+    res.status(500).json({ error: 'Failed to update refund request.' });
   }
 });
 
@@ -3238,6 +3822,95 @@ apiRouter.get('/gamification/leaderboard', requireAuth, async (_req: AuthRequest
 });
 
 // ================= ADMIN PANEL =================
+
+apiRouter.get(
+  '/admin/wallet-reconciliation',
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const [
+        walletBalances,
+        ledgerSummary,
+        pendingVideoSales,
+        pendingTutorialSales,
+        pendingWithdrawals,
+      ] = await Promise.all([
+        db
+          .select({
+            usersWithBalance: sql<number>`
+              COUNT(*) FILTER (
+                WHERE ${users.realBalanceUsd} <> 0
+              )::int
+            `,
+            totalWalletBalanceUsd: sql<number>`
+              COALESCE(SUM(${users.realBalanceUsd}), 0)::float
+            `,
+          })
+          .from(users),
+        db
+          .select({
+            type: walletLedger.type,
+            direction: walletLedger.direction,
+            entries: sql<number>`COUNT(*)::int`,
+            totalUsd: sql<number>`
+              COALESCE(SUM(${walletLedger.amountUsd}), 0)::float
+            `,
+          })
+          .from(walletLedger)
+          .groupBy(walletLedger.type, walletLedger.direction),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(videoSales)
+          .where(eq(videoSales.status, 'pending')),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(tutorialSales)
+          .where(eq(tutorialSales.status, 'pending')),
+        db
+          .select({ count: sql<number>`COUNT(*)::int` })
+          .from(withdrawals)
+          .where(eq(withdrawals.status, 'pending')),
+      ]);
+
+      return res.json({
+        generatedAt: new Date().toISOString(),
+        reconciliationStatus: 'REVIEW_REQUIRED',
+        wallet: {
+          usersWithNonZeroBalance:
+            Number(walletBalances[0]?.usersWithBalance || 0),
+          totalRealBalanceUsd:
+            Number(Number(walletBalances[0]?.totalWalletBalanceUsd || 0).toFixed(2)),
+        },
+        ledger: {
+          entriesByTypeAndDirection: ledgerSummary.map((entry) => ({
+            type: entry.type,
+            direction: entry.direction,
+            entries: Number(entry.entries || 0),
+            totalUsd: Number(Number(entry.totalUsd || 0).toFixed(2)),
+          })),
+          warning:
+            'The existing wallet ledger is not yet a complete record of all real-wallet credits and debits. Do not use its total as the authoritative wallet balance.',
+        },
+        outstanding: {
+          pendingVideoSales:
+            Number(pendingVideoSales[0]?.count || 0),
+          pendingTutorialSales:
+            Number(pendingTutorialSales[0]?.count || 0),
+          pendingWithdrawals:
+            Number(pendingWithdrawals[0]?.count || 0),
+        },
+        nextStep:
+          'Complete transaction coverage and historical reconciliation before making the ledger authoritative.',
+      });
+    } catch (error) {
+      console.error('Wallet reconciliation report error:', error);
+      return res.status(500).json({
+        error: 'Failed to generate wallet reconciliation report.',
+      });
+    }
+  }
+);
 
 apiRouter.get('/admin/overview', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
   try {
@@ -3297,16 +3970,63 @@ apiRouter.patch('/admin/users/:id', requireAuth, requireAdmin, async (req: AuthR
     if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
       return res.status(400).json({ error: 'Invalid user ID.' });
     }
-    const [updated] = await db
-      .update(users)
-      .set({
-        role: nextRole,
-        subscriptionTier: nextTier,
-        isSuspended: isSuspended !== undefined ? Boolean(isSuspended) : undefined,
-      })
-      .where(eq(users.id, targetUserId))
-      .returning();
-    if (!updated) return res.status(404).json({ error: 'User not found.' });
+    const isSelf = targetUserId === req.dbUser!.id;
+    if (isSelf && nextRole !== undefined && nextRole !== 'admin') {
+      return res.status(400).json({ error: 'Administrators cannot remove their own admin role.' });
+    }
+    if (isSelf && isSuspended === true) {
+      return res.status(400).json({ error: 'Administrators cannot suspend their own account.' });
+    }
+
+    const txResult = await db.transaction(async (tx) => {
+      const [target] = await tx
+        .select()
+        .from(users)
+        .where(eq(users.id, targetUserId))
+        .for('update')
+        .limit(1);
+      if (!target) return { notFound: true as const };
+
+      const removingAdminPrivilege =
+        target.role === 'admin' &&
+        !target.isSuspended &&
+        ((nextRole !== undefined && nextRole !== 'admin') || isSuspended === true);
+
+      if (removingAdminPrivilege) {
+        const [{ activeAdmins }] = await tx
+          .select({ activeAdmins: sql<number>`COUNT(*)::int` })
+          .from(users)
+          .where(and(eq(users.role, 'admin'), eq(users.isSuspended, false)));
+        if (Number(activeAdmins || 0) <= 1) {
+          return { lastAdmin: true as const };
+        }
+      }
+
+      const roleChanged = nextRole !== undefined && nextRole !== target.role;
+      const suspensionChanged =
+        isSuspended !== undefined && Boolean(isSuspended) !== Boolean(target.isSuspended);
+
+      const [updated] = await tx
+        .update(users)
+        .set({
+          role: nextRole,
+          subscriptionTier: nextTier,
+          isSuspended: isSuspended !== undefined ? Boolean(isSuspended) : undefined,
+          ...(roleChanged || suspensionChanged
+            ? { sessionVersion: sql`${users.sessionVersion} + 1` }
+            : {}),
+        })
+        .where(eq(users.id, targetUserId))
+        .returning();
+
+      return { updated };
+    });
+
+    if ('notFound' in txResult) return res.status(404).json({ error: 'User not found.' });
+    if ('lastAdmin' in txResult) {
+      return res.status(409).json({ error: 'Cannot remove or suspend the last active administrator.' });
+    }
+    const updated = txResult.updated!;
     await logAdminAudit({
       adminUserId: req.dbUser!.id,
       action: 'admin_update_user',
@@ -3469,18 +4189,29 @@ apiRouter.patch('/admin/withdrawals/:id', requireAuth, requireAdmin, async (req:
     }
 
     const updated = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(withdrawals)
+        .where(eq(withdrawals.id, id))
+        .for('update')
+        .limit(1);
+
+      if (!current || current.status !== 'pending') {
+        return null;
+      }
+
       const [row] = await tx
         .update(withdrawals)
         .set({
           status,
-          reference: confirmRef || undefined,
+          providerReference: status === 'sent' ? confirmRef : null,
         })
         .where(and(eq(withdrawals.id, id), eq(withdrawals.status, 'pending')))
         .returning();
 
       if (!row) return null;
 
-      // Atomically refund balance on rejection (never double-refunds due to pending guard)
+      // Atomically refund balance and append immutable ledger credit once on rejection
       if (status === 'rejected') {
         await tx
           .update(users)
@@ -3488,6 +4219,34 @@ apiRouter.patch('/admin/withdrawals/:id', requireAuth, requireAdmin, async (req:
             realBalanceUsd: sql`ROUND((${users.realBalanceUsd} + ${row.amountUsd})::numeric, 2)::real`,
           })
           .where(eq(users.id, row.userId));
+
+        // Do not ignore conflicts: a ledger conflict must roll back the refund transaction.
+        await tx.insert(walletLedger).values({
+          userId: row.userId,
+          groupId: null,
+          cycleNumber: null,
+          type: 'WITHDRAWAL_REFUND',
+          direction: 'CREDIT',
+          amountUsd: Number(row.amountUsd.toFixed(2)),
+          reference: `${row.reference}-REFUND`,
+          metadataJson: {
+            source: 'admin_withdrawal_rejection',
+            withdrawalId: row.id,
+          },
+        });
+
+        await recordFinancialEntry(tx, {
+          userId: row.userId,
+          reference: row.reference,
+          entryType: 'withdrawal_refund',
+          direction: 'credit',
+          amountUsd: Number(row.amountUsd),
+          description: 'Rejected withdrawal refund.',
+          metadata: {
+            withdrawalId: row.id,
+            adminUserId: req.dbUser!.id,
+          },
+        });
       }
       return row;
     });
@@ -3519,6 +4278,60 @@ apiRouter.patch('/admin/withdrawals/:id', requireAuth, requireAdmin, async (req:
     res.status(500).json({ error: 'Failed to update withdrawal.' });
   }
 });
+
+apiRouter.get(
+  '/admin/payments/reconciliation',
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const [videoRows, tutorialRows] = await Promise.all([
+        db
+          .select({
+            id: videoSales.id,
+            reference: videoSales.reference,
+            amountUsd: videoSales.amountUsd,
+            buyerUserId: videoSales.buyerUserId,
+            sellerUserId: videoSales.sellerUserId,
+            status: videoSales.status,
+            createdAt: videoSales.createdAt,
+          })
+          .from(videoSales)
+          .where(eq(videoSales.status, 'pending'))
+          .orderBy(desc(videoSales.createdAt))
+          .limit(100),
+        db
+          .select({
+            id: tutorialSales.id,
+            reference: tutorialSales.reference,
+            amountUsd: tutorialSales.amountUsd,
+            buyerUserId: tutorialSales.buyerUserId,
+            sellerUserId: tutorialSales.sellerUserId,
+            status: tutorialSales.status,
+            createdAt: tutorialSales.createdAt,
+          })
+          .from(tutorialSales)
+          .where(eq(tutorialSales.status, 'pending'))
+          .orderBy(desc(tutorialSales.createdAt))
+          .limit(100),
+      ]);
+
+      const payments = [
+        ...videoRows.map((row) => ({ ...row, type: 'video' as const })),
+        ...tutorialRows.map((row) => ({ ...row, type: 'tutorial' as const })),
+      ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+      return res.json({
+        totalPending: payments.length,
+        payments,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error('Payment reconciliation listing failed:', error);
+      return res.status(500).json({ error: 'Unable to retrieve pending payments.' });
+    }
+  }
+);
 
 // ================= IN-APP NOTIFICATIONS (CARD 19) =================
 
@@ -3696,30 +4509,103 @@ const ALLOWED_VIDEO_MIME_EXT: Record<string, string> = {
 
 // Shared Paynow signing and verification helpers imported from ./paynow.ts.
 
-async function settlePaidVideoSale(reference: string) {
+async function settlePaidVideoSale(reference: string, paidAmountUsd: number) {
   return db.transaction(async (tx) => {
+    const [sale] = await tx
+      .select()
+      .from(videoSales)
+      .where(eq(videoSales.reference, reference))
+      .for('update')
+      .limit(1);
+
+    if (!sale) {
+      return { outcome: 'not_found' as const };
+    }
+    if (sale.status === 'paid') {
+      return { outcome: 'already_paid' as const };
+    }
+    if (sale.status !== 'pending') {
+      return { outcome: 'not_pending' as const };
+    }
+    if (!verifyExactUsdAmount(paidAmountUsd, sale.amountUsd)) {
+      return { outcome: 'amount_mismatch' as const };
+    }
+
+    const [seller] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, sale.sellerUserId))
+      .limit(1);
+    const [video] = await tx
+      .select({ id: videos.id })
+      .from(videos)
+      .where(eq(videos.id, sale.videoId))
+      .limit(1);
+    if (!seller || !video) {
+      throw new Error('Payment settlement failed: seller or video missing.');
+    }
+
     const [paidSale] = await tx
       .update(videoSales)
       .set({ status: 'paid' })
-      .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')))
+      .where(and(eq(videoSales.id, sale.id), eq(videoSales.status, 'pending')))
       .returning();
 
-    if (!paidSale) return null;
+    if (!paidSale) {
+      return { outcome: 'already_paid' as const };
+    }
 
     await tx
       .update(videos)
       .set({ sales: sql`${videos.sales} + 1` })
       .where(eq(videos.id, paidSale.videoId));
 
-    await tx
+    const [creditedSeller] = await tx
       .update(users)
-      .set({ realBalanceUsd: sql`${users.realBalanceUsd} + ${paidSale.sellerEarningsUsd}` })
-      .where(eq(users.id, paidSale.sellerUserId));
+      .set({
+        realBalanceUsd: sql`ROUND((${users.realBalanceUsd} + ${paidSale.sellerEarningsUsd})::numeric, 2)::real`,
+      })
+      .where(eq(users.id, paidSale.sellerUserId))
+      .returning({ id: users.id });
+
+    if (!creditedSeller) {
+      throw new Error('Video seller account not found.');
+    }
+
+    // Do not ignore conflicts: a ledger conflict must roll back the settlement transaction.
+    await tx.insert(walletLedger).values({
+      userId: paidSale.sellerUserId,
+      groupId: null,
+      cycleNumber: null,
+      type: 'VIDEO_SALE',
+      direction: 'CREDIT',
+      amountUsd: Number(paidSale.sellerEarningsUsd.toFixed(2)),
+      reference: paidSale.reference,
+      metadataJson: {
+        source: 'video_marketplace',
+        videoId: paidSale.videoId,
+        buyerUserId: paidSale.buyerUserId,
+      },
+    });
+
+    await recordFinancialEntry(tx, {
+      userId: paidSale.sellerUserId,
+      reference: paidSale.reference,
+      entryType: 'video_sale_earning',
+      direction: 'credit',
+      amountUsd: Number(paidSale.sellerEarningsUsd),
+      description: 'Earnings from a Vusani video sale.',
+      metadata: {
+        videoId: paidSale.videoId,
+        buyerUserId: paidSale.buyerUserId,
+      },
+    });
 
     const [orphanSetting] = await tx
       .select()
       .from(platformSettings)
       .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+      .for('update')
       .limit(1);
 
     const prevOrphanTotal = Number((orphanSetting?.value as any)?.totalUsd || 0);
@@ -3736,7 +4622,7 @@ async function settlePaidVideoSale(reference: string) {
         set: { value: { totalUsd: nextOrphanTotal }, updatedAt: new Date() },
       });
 
-    return paidSale;
+    return { outcome: 'paid' as const, sale: paidSale };
   });
 }
 
@@ -4288,7 +5174,10 @@ apiRouter.get('/videos/media/:filename', async (req: Request, res: Response) => 
 
   // Gate paid reel videos behind server-verified ownership/purchase
   try {
-    const mediaUrl = `/api/videos/media/${safeName.replace(/-480\.mp4$/i, '.mp4')}`;
+    const canonicalName = safeName
+      .replace(/-480\.mp4$/i, '.mp4')
+      .replace(/-poster\.jpg$/i, '.mp4');
+    const mediaUrl = `/api/videos/media/${canonicalName}`;
     const [vid] = await db.select().from(videos).where(eq(videos.videoUrl, mediaUrl)).limit(1);
     if (vid && vid.forSale && Number(vid.priceUsd) > 0) {
       const resolvedUser = await resolveOptionalAuthUser(req);
@@ -4586,43 +5475,86 @@ apiRouter.post('/paynow', requireAuth, async (req: AuthRequest, res: Response) =
       status: 'Message',
       ...(isMobileExpress ? { phone: cleanPhone, method: payMethod } : {}),
     };
+    // Create pending video sale BEFORE contacting Paynow so fast callbacks find the record.
+    const [pendingSale] = await db
+      .insert(videoSales)
+      .values({
+        videoId: video.id,
+        buyerUserId: buyer.id,
+        sellerUserId: video.sellerUserId,
+        reference,
+        method: payMethod,
+        phone: cleanPhone,
+        amountUsd: price,
+        sellerEarningsUsd: sellerEarnings,
+        orphanShareUsd: orphanShare,
+        pollUrl: '',
+        status: 'pending',
+      })
+      .returning();
+
+    if (!pendingSale) {
+      return res.status(500).json({
+        success: false,
+        error: 'Unable to create payment order.',
+      });
+    }
+
     const hash = signPaynowFields(payloadFields, integrationKey);
     const bodyParams = new URLSearchParams({ ...payloadFields, hash });
 
-    const pnRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: bodyParams.toString(),
-    });
-    const rawText = await pnRes.text();
-    const parsed = parsePaynowFormResponse(rawText);
+    let parsed: Record<string, string>;
+    try {
+      const pnRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: bodyParams.toString(),
+      });
+      const rawText = await pnRes.text();
+      parsed = parsePaynowFormResponse(rawText);
+    } catch (fetchErr) {
+      // Ambiguous network error or timeout: keep order pending for reconciliation.
+      console.error('Paynow video initiation ambiguous failure (kept pending):', fetchErr);
+      return res.status(504).json({
+        success: false,
+        status: 'pending_reconciliation',
+        reference,
+        error: 'Paynow response timed out or was ambiguous. Your order remains pending for reconciliation.',
+      });
+    }
 
     if ((parsed.status || '').toLowerCase() !== 'ok') {
+      await db
+        .update(videoSales)
+        .set({ status: 'failed' })
+        .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')));
       return res.status(400).json({
         success: false,
         error: parsed.error || 'Payment failed - Paynow rejected transaction. No money moved.',
       });
     }
 
-    await db.insert(videoSales).values({
-      videoId: video.id,
-      buyerUserId: buyer.id,
-      sellerUserId: video.sellerUserId,
-      reference,
-      method: payMethod,
-      phone: cleanPhone,
-      amountUsd: price,
-      sellerEarningsUsd: sellerEarnings,
-      orphanShareUsd: orphanShare,
-      pollUrl: parsed.pollurl || '',
-      status: 'pending',
-    });
+    if (!parsed.pollurl || !parseSafePaynowPollUrl(parsed.pollurl)) {
+      await db
+        .update(videoSales)
+        .set({ status: 'failed' })
+        .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')));
+      return res.status(502).json({
+        success: false,
+        error: 'Paynow did not return a valid polling URL.',
+      });
+    }
+
+    await db
+      .update(videoSales)
+      .set({ pollUrl: parsed.pollurl })
+      .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')));
 
     res.json({
       success: true,
       status: 'pending_confirmation',
       reference,
-      pollUrl: parsed.pollurl || null,
+      pollUrl: parsed.pollurl,
       browserUrl: parsed.browserurl || null,
       instructions: parsed.instructions || `Approve the $${price.toFixed(2)} prompt on your phone, then click Check Payment Status.`,
     });
@@ -4636,8 +5568,8 @@ apiRouter.post('/paynow/poll', requireAuth, async (req: AuthRequest, res: Respon
   try {
     const buyer = req.dbUser!;
     const reference = String(req.body?.reference || '').trim();
-    if (!reference) {
-      return res.status(400).json({ paid: false, error: 'Transaction reference is required.' });
+    if (!isValidPaymentReference(reference)) {
+      return res.status(400).json({ paid: false, error: 'Valid transaction reference is required.' });
     }
 
     const [sale] = await db
@@ -4667,17 +5599,54 @@ apiRouter.post('/paynow/poll', requireAuth, async (req: AuthRequest, res: Respon
     const fields = parsePaynowFormResponse(rawPoll);
     const pnStatus = (fields.status || '').toLowerCase();
 
-    if (pnStatus === 'paid' || pnStatus === 'awaiting delivery') {
-      await settlePaidVideoSale(sale.reference);
+    if (pnStatus === 'awaiting delivery') {
+      return res.json({
+        paid: false,
+        status: 'awaiting_delivery',
+        message: 'Payment is awaiting final confirmation.',
+      });
+    }
+
+    if (pnStatus === 'paid') {
+      const key = env.PAYNOW_INTEGRATION_KEY;
+      if (!key || !verifyPaynowSignature(fields, key)) {
+        return res.status(502).json({
+          paid: false,
+          error: 'Paynow response signature verification failed.',
+        });
+      }
+      if (!verifyExactUsdAmount(fields.amount, sale.amountUsd)) {
+        return res.status(409).json({
+          paid: false,
+          status: 'amount_mismatch',
+          error: 'Payment amount does not match the order.',
+        });
+      }
+      const result = await settlePaidVideoSale(sale.reference, Number(fields.amount));
+      if (
+        result.outcome === 'amount_mismatch' ||
+        result.outcome === 'not_found' ||
+        result.outcome === 'not_pending'
+      ) {
+        return res.status(409).json({
+          paid: false,
+          status: result.outcome,
+        });
+      }
       return res.json({
         paid: true,
         status: 'paid',
+        duplicate: result.outcome === 'already_paid',
+        sellerEarningsUsd: sale.sellerEarningsUsd,
         message: `Payment verified! Seller earned $${sale.sellerEarningsUsd.toFixed(2)} (90%) and $${sale.orphanShareUsd.toFixed(2)} (10%) went to Vusani Orphans.`,
       });
     }
 
     if (pnStatus === 'cancelled' || pnStatus === 'failed') {
-      await db.update(videoSales).set({ status: 'failed' }).where(eq(videoSales.id, sale.id));
+      await db
+        .update(videoSales)
+        .set({ status: 'failed' })
+        .where(and(eq(videoSales.id, sale.id), eq(videoSales.status, 'pending')));
       return res.json({ paid: false, status: 'failed', error: 'Payment cancelled or failed - no money moved.' });
     }
 
@@ -4698,41 +5667,78 @@ apiRouter.post('/paynow/result', express.urlencoded({ extended: false }), async 
       return res.status(401).send('Invalid signature');
     }
 
-    const reference = String(body.reference || '');
-    const status = String(body.status || '').toLowerCase();
-    if (reference.startsWith('VUSANI-')) {
-      const paidAmountUsd = body.amount !== undefined ? Number(body.amount) : undefined;
-      const result = await settleMukandoContribution({
-        reference,
-        paidAmountUsd,
-        providerStatus: status,
-        rawPayload: body,
-      });
-      if (result.outcome === 'amount_mismatch') {
-        return res.status(400).send('Amount mismatch');
-      }
-      return res.send('OK');
+    const reference = String(body.reference || '').trim();
+    const status = String(body.status || '').trim().toLowerCase();
+    if (!isValidPaymentReference(reference)) {
+      return res.status(400).send('Invalid reference');
     }
-    if (reference && (status === 'paid' || status === 'awaiting delivery')) {
-      if (reference.startsWith('VUSTUT-')) {
-        await settlePaidTutorialSale(reference);
-      } else {
-        await settlePaidVideoSale(reference);
+
+    if (status === 'awaiting delivery') {
+      return res.send('Payment pending final confirmation.');
+    }
+
+    // Do not credit funds for "awaiting delivery"; require final "paid" status.
+    if (isPaynowPaidStatus(status)) {
+      const callbackCurrency = String(body.currency || '').trim().toUpperCase();
+      if (callbackCurrency && callbackCurrency !== 'USD') {
+        return res.status(400).send('Invalid payment currency.');
       }
-    } else if (reference && (status === 'cancelled' || status === 'failed')) {
+      const paidAmountUsd = Number(body.amount);
+      if (body.amount === undefined || !Number.isFinite(paidAmountUsd) || paidAmountUsd <= 0) {
+        return res.status(400).send('Missing or invalid payment amount.');
+      }
+
+      if (reference.startsWith('VUSANI-')) {
+        const result = await settleMukandoContribution({
+          reference,
+          paidAmountUsd,
+          providerStatus: status,
+          rawPayload: body,
+        });
+        if (result.outcome === 'amount_mismatch' || result.outcome === 'not_found') {
+          return res.status(400).send('Payment verification failed');
+        }
+        return res.send('OK');
+      }
       if (reference.startsWith('VUSTUT-')) {
-        await db
-          .update(tutorialSales)
-          .set({ status: 'failed' })
-          .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
-      } else {
+        const result = await settlePaidTutorialSale(reference, paidAmountUsd);
+        if (result.outcome === 'amount_mismatch' || result.outcome === 'not_found') {
+          return res.status(400).send('Tutorial payment verification failed.');
+        }
+        return res.send('OK');
+      }
+      if (reference.startsWith('VUSVID-')) {
+        const result = await settlePaidVideoSale(reference, paidAmountUsd);
+        if (result.outcome === 'amount_mismatch' || result.outcome === 'not_found') {
+          return res.status(400).send('Video payment verification failed.');
+        }
+        return res.send('OK');
+      }
+      return res.status(404).send('Unknown payment reference.');
+    }
+
+    if (status === 'cancelled' || status === 'failed') {
+      if (reference.startsWith('VUSVID-')) {
         await db
           .update(videoSales)
           .set({ status: 'failed' })
           .where(and(eq(videoSales.reference, reference), eq(videoSales.status, 'pending')));
+      } else if (reference.startsWith('VUSTUT-')) {
+        await db
+          .update(tutorialSales)
+          .set({ status: 'failed' })
+          .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
+      } else if (reference.startsWith('VUSANI-')) {
+        await settleMukandoContribution({
+          reference,
+          providerStatus: status,
+          rawPayload: body,
+        });
       }
+      return res.send('OK');
     }
-    res.send('OK');
+
+    res.send('Payment not settled');
   } catch (error) {
     console.error('Paynow result callback error:', error);
     res.status(500).send('Error');
@@ -4788,8 +5794,19 @@ apiRouter.post('/videos/:id/comments', requireAuth, async (req: AuthRequest, res
       return res.status(400).json({ error: 'Comment text cannot be empty.' });
     }
 
-    const [vid] = await db.select({ id: videos.id }).from(videos).where(eq(videos.id, videoId)).limit(1);
+    const [vid] = await db
+      .select({ id: videos.id, status: videos.status, sellerUserId: videos.sellerUserId })
+      .from(videos)
+      .where(eq(videos.id, videoId))
+      .limit(1);
     if (!vid) return res.status(404).json({ error: 'Video not found.' });
+    if (
+      ['hidden', 'review_pending', 'processing'].includes(vid.status) &&
+      user.role !== 'admin' &&
+      vid.sellerUserId !== user.id
+    ) {
+      return res.status(403).json({ error: 'Comments are unavailable for this video.' });
+    }
 
     const [created] = await db
       .insert(videoComments)
@@ -4845,6 +5862,111 @@ apiRouter.get('/wallet', requireAuth, async (req: AuthRequest, res: Response) =>
   } catch (error) {
     console.error('Load wallet error:', error);
     res.status(500).json({ error: 'Failed to load wallet.' });
+  }
+});
+
+// Immutable financial ledger history (personal earnings, withdrawal holds & refunds)
+apiRouter.get('/wallet/financial-ledger', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.dbUser!.id;
+    const rows = await db
+      .select({
+        id: financialLedger.id,
+        reference: financialLedger.reference,
+        entryType: financialLedger.entryType,
+        direction: financialLedger.direction,
+        amountCents: financialLedger.amountCents,
+        currency: financialLedger.currency,
+        description: financialLedger.description,
+        createdAt: financialLedger.createdAt,
+      })
+      .from(financialLedger)
+      .where(eq(financialLedger.userId, userId))
+      .orderBy(desc(financialLedger.createdAt))
+      .limit(100);
+
+    const aggRes = await db.execute(sql`
+      SELECT COALESCE(
+        SUM(CASE WHEN direction = 'credit' THEN amount_cents ELSE -amount_cents END),
+        0
+      ) AS balance_cents
+      FROM financial_ledger
+      WHERE user_id = ${userId}
+    `);
+    const balanceCents = Number((aggRes.rows?.[0] as any)?.balance_cents || 0);
+
+    return res.json({
+      readOnly: true,
+      ledgerBalanceUsd: Number((balanceCents / 100).toFixed(2)),
+      transactions: rows.map((row) => ({
+        ...row,
+        amountUsd: Number((row.amountCents / 100).toFixed(2)),
+      })),
+    });
+  } catch (error) {
+    console.error('Financial ledger error:', error);
+    return res.status(500).json({ error: 'Unable to load transaction history.' });
+  }
+});
+
+// Server-side Wallet & Credits Reconciliation (read-only)
+apiRouter.get('/wallet/reconciliation', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.dbUser!;
+    const [freshUser, paidVidSales, paidTutSales, userWithdrawals, recentCredits, ledgerAgg] = await Promise.all([
+      db.select({ realBalanceUsd: users.realBalanceUsd, aiCredits: users.aiCredits }).from(users).where(eq(users.id, user.id)).limit(1),
+      db.select().from(videoSales).where(and(eq(videoSales.sellerUserId, user.id), eq(videoSales.status, 'paid'))).orderBy(desc(videoSales.createdAt)),
+      db.select().from(tutorialSales).where(and(eq(tutorialSales.sellerUserId, user.id), eq(tutorialSales.status, 'paid'))).orderBy(desc(tutorialSales.createdAt)),
+      db.select().from(withdrawals).where(eq(withdrawals.userId, user.id)).orderBy(desc(withdrawals.createdAt)),
+      db.select().from(creditEvents).where(eq(creditEvents.userId, user.id)).orderBy(desc(creditEvents.createdAt)).limit(50),
+      db.execute(sql`
+        SELECT
+          COUNT(*)::int AS entry_count,
+          COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_cents ELSE -amount_cents END), 0)::bigint AS balance_cents
+        FROM financial_ledger
+        WHERE user_id = ${user.id}
+      `),
+    ]);
+
+    const videoEarnedUsd = Number(paidVidSales.reduce((s, r) => s + Number(r.sellerEarningsUsd || 0), 0).toFixed(2));
+    const tutorialEarnedUsd = Number(paidTutSales.reduce((s, r) => s + Number(r.sellerEarningsUsd || 0), 0).toFixed(2));
+    const withdrawnOrPendingUsd = Number(
+      userWithdrawals
+        .filter((w) => w.status === 'pending' || w.status === 'sent')
+        .reduce((s, w) => s + Number(w.amountUsd || 0), 0)
+        .toFixed(2)
+    );
+    const expectedBalanceUsd = Number((videoEarnedUsd + tutorialEarnedUsd - withdrawnOrPendingUsd).toFixed(2));
+    const realBalanceUsd = Number(freshUser[0]?.realBalanceUsd ?? 0);
+    const discrepancyUsd = Number((realBalanceUsd - expectedBalanceUsd).toFixed(2));
+
+    const ledgerRow = (ledgerAgg.rows?.[0] || {}) as Record<string, unknown>;
+    const ledgerEntryCount = Number(ledgerRow.entry_count || 0);
+    const ledgerBalanceUsd = Number((Number(ledgerRow.balance_cents || 0) / 100).toFixed(2));
+    const ledgerDiscrepancyUsd = Number((realBalanceUsd - ledgerBalanceUsd).toFixed(2));
+
+    res.json({
+      realBalanceUsd,
+      expectedBalanceUsd,
+      discrepancyUsd,
+      ledgerBalanceUsd,
+      ledgerDiscrepancyUsd,
+      ledgerEntryCount,
+      ledgerReadyToMigrate: Math.abs(ledgerDiscrepancyUsd) < 0.01 && Math.abs(discrepancyUsd) < 0.01,
+      totals: {
+        videoEarnedUsd,
+        tutorialEarnedUsd,
+        withdrawnOrPendingUsd,
+      },
+      aiCredits: Number(freshUser[0]?.aiCredits ?? 0),
+      videoSales: paidVidSales.slice(0, 25),
+      tutorialSales: paidTutSales.slice(0, 25),
+      withdrawals: userWithdrawals.slice(0, 25),
+      creditEvents: recentCredits,
+    });
+  } catch (error) {
+    console.error('Wallet reconciliation error:', error);
+    res.status(500).json({ error: 'Failed to load wallet reconciliation.' });
   }
 });
 
@@ -4926,20 +6048,100 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
   try {
     const user = req.dbUser!;
     const rawAmount = Number(req.body?.amount);
-    const cleanPhone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
-    const cleanMethod = ['EcoCash', 'OneMoney', 'InnBucks'].includes(String(req.body?.method))
+    const cleanPhone = String(req.body?.phone || '')
+      .replace(/[^\d+]/g, '')
+      .slice(0, 20);
+    const cleanMethod = ['EcoCash', 'OneMoney', 'InnBucks'].includes(
+      String(req.body?.method)
+    )
       ? String(req.body.method)
       : 'EcoCash';
+    const idempotencyKey = String(req.get('Idempotency-Key') || '').trim();
 
+    if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) {
+      return res.status(400).json({
+        error: 'A valid Idempotency-Key header is required.',
+      });
+    }
     if (cleanPhone.length < 9) {
-      return res.status(400).json({ error: 'Enter your EcoCash / mobile number (e.g. 0771234567).' });
+      return res.status(400).json({
+        error: 'Enter your EcoCash / mobile number (e.g. 0771234567).',
+      });
     }
     if (!Number.isFinite(rawAmount) || rawAmount < 1) {
-      return res.status(400).json({ error: 'Minimum withdraw is $1.00 USD.' });
+      return res.status(400).json({
+        error: 'Minimum withdrawal is $1.00 USD.',
+      });
     }
     const cleanAmount = Number(rawAmount.toFixed(2));
+    const fingerprint = JSON.stringify({
+      amount: cleanAmount,
+      phone: cleanPhone,
+      method: cleanMethod,
+    });
 
     const result = await db.transaction(async (tx) => {
+      // Reserve this key first. The primary key prevents concurrent duplicate withdrawals.
+      const [reserved] = await tx
+        .insert(idempotencyKeys)
+        .values({
+          key: idempotencyKey,
+          userId: user.id,
+          action: 'withdrawal',
+          responseJson: {
+            state: 'PROCESSING',
+            fingerprint,
+          },
+        })
+        .onConflictDoNothing()
+        .returning({ key: idempotencyKeys.key });
+
+      if (!reserved) {
+        const [existing] = await tx
+          .select()
+          .from(idempotencyKeys)
+          .where(eq(idempotencyKeys.key, idempotencyKey))
+          .limit(1);
+
+        if (
+          !existing ||
+          existing.userId !== user.id ||
+          existing.action !== 'withdrawal'
+        ) {
+          return {
+            statusCode: 409,
+            body: { error: 'This request key cannot be reused.' },
+            replayed: true,
+          };
+        }
+
+        const saved = existing.responseJson as any;
+        if (saved?.fingerprint !== fingerprint) {
+          return {
+            statusCode: 409,
+            body: {
+              error: 'Request details changed. Submit a new withdrawal request.',
+            },
+            replayed: true,
+          };
+        }
+        if (saved?.state === 'PROCESSING') {
+          return {
+            statusCode: 409,
+            body: {
+              error: 'This withdrawal request is still being processed. Retry shortly using the same key.',
+            },
+            replayed: true,
+          };
+        }
+
+        return {
+          statusCode: Number(saved.statusCode || 200),
+          body: saved.body,
+          replayed: true,
+        };
+      }
+
       const [debited] = await tx
         .update(users)
         .set({
@@ -4954,10 +6156,28 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
           .from(users)
           .where(eq(users.id, user.id))
           .limit(1);
-        return { insufficient: true, balance: Number(curr?.realBalanceUsd || 0) };
+        const body = {
+          error: `You only have $${Number(curr?.realBalanceUsd || 0).toFixed(2)}. You cannot withdraw more than you earned.`,
+        };
+        await tx
+          .update(idempotencyKeys)
+          .set({
+            responseJson: {
+              state: 'COMPLETED',
+              fingerprint,
+              statusCode: 400,
+              body,
+            },
+          })
+          .where(eq(idempotencyKeys.key, idempotencyKey));
+        return {
+          statusCode: 400,
+          body,
+          replayed: false,
+        };
       }
 
-      const reference = `VUSWDR-${user.id}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const reference = `VUSWDR-${user.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
       const [created] = await tx
         .insert(withdrawals)
         .values({
@@ -4970,57 +6190,179 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
         })
         .returning();
 
-      return { insufficient: false, withdrawal: created, balance: Number(debited.realBalanceUsd) };
+      // Do not ignore conflicts: a ledger conflict must roll back the debit and withdrawal.
+      await tx.insert(walletLedger).values({
+        userId: user.id,
+        groupId: null,
+        cycleNumber: null,
+        type: 'WITHDRAWAL',
+        direction: 'DEBIT',
+        amountUsd: cleanAmount,
+        reference,
+        metadataJson: {
+          source: 'withdrawal_request',
+          withdrawalId: created.id,
+          method: cleanMethod,
+          phone: cleanPhone,
+        },
+      });
+
+      await recordFinancialEntry(tx, {
+        userId: user.id,
+        reference,
+        entryType: 'withdrawal_hold',
+        direction: 'debit',
+        amountUsd: cleanAmount,
+        description: 'Funds reserved for withdrawal.',
+        metadata: {
+          withdrawalId: created.id,
+          method: cleanMethod,
+        },
+      });
+
+      const body = {
+        withdrawal: created,
+        realBalanceUsd: Number(debited.realBalanceUsd),
+        message: `Withdraw request for $${cleanAmount.toFixed(2)} to ${cleanPhone} sent! Vusani team will send via ${cleanMethod} soon.`,
+      };
+
+      await tx
+        .update(idempotencyKeys)
+        .set({
+          responseJson: {
+            state: 'COMPLETED',
+            fingerprint,
+            statusCode: 201,
+            body,
+          },
+        })
+        .where(eq(idempotencyKeys.key, idempotencyKey));
+
+      return {
+        statusCode: 201,
+        body,
+        replayed: false,
+      };
     });
 
-    if (result.insufficient) {
-      return res.status(400).json({
-        error: `You only have $${result.balance.toFixed(2)}. You cannot withdraw more than you earned.`,
+    // Only create a notification for the original successful request.
+    if (
+      !result.replayed &&
+      result.statusCode === 201 &&
+      result.body?.withdrawal
+    ) {
+      await createNotification({
+        userId: user.id,
+        category: 'withdrawal',
+        title: 'Withdrawal request submitted',
+        body: `We received your $${cleanAmount.toFixed(2)} ${cleanMethod} withdrawal to ${cleanPhone}${result.body.withdrawal?.reference ? ` (Ref: ${result.body.withdrawal.reference})` : ''}.`,
       });
     }
 
-    await createNotification({
-      userId: user.id,
-      category: 'withdrawal',
-      title: 'Withdrawal request submitted',
-      body: `We received your $${cleanAmount.toFixed(2)} ${cleanMethod} withdrawal to ${cleanPhone}${result.withdrawal?.reference ? ` (Ref: ${result.withdrawal.reference})` : ''}.`,
-    });
-
-    res.status(201).json({
-      withdrawal: result.withdrawal,
-      realBalanceUsd: result.balance,
-      message: `Withdraw request for $${cleanAmount.toFixed(2)} to ${cleanPhone} sent! Vusani team will send via ${cleanMethod} soon.`,
-    });
+    return res.status(result.statusCode).json(result.body);
   } catch (error) {
     console.error('Create withdrawal error:', error);
     res.status(500).json({ error: 'Failed to submit withdrawal request.' });
   }
 });
 
-async function settlePaidTutorialSale(reference: string) {
+async function settlePaidTutorialSale(reference: string, paidAmountUsd: number) {
   return db.transaction(async (tx) => {
+    const [sale] = await tx
+      .select()
+      .from(tutorialSales)
+      .where(eq(tutorialSales.reference, reference))
+      .for('update')
+      .limit(1);
+
+    if (!sale) {
+      return { outcome: 'not_found' as const };
+    }
+    if (sale.status === 'paid') {
+      return { outcome: 'already_paid' as const };
+    }
+    if (sale.status !== 'pending') {
+      return { outcome: 'not_pending' as const };
+    }
+    if (!verifyExactUsdAmount(paidAmountUsd, sale.amountUsd)) {
+      return { outcome: 'amount_mismatch' as const };
+    }
+
+    const [seller] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, sale.sellerUserId))
+      .limit(1);
+    const [tut] = await tx
+      .select({ id: tutorials.id })
+      .from(tutorials)
+      .where(eq(tutorials.id, sale.tutorialId))
+      .limit(1);
+    if (!seller || !tut) {
+      throw new Error('Payment settlement failed: seller or tutorial missing.');
+    }
+
     const [paidSale] = await tx
       .update(tutorialSales)
       .set({ status: 'paid' })
-      .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')))
+      .where(and(eq(tutorialSales.id, sale.id), eq(tutorialSales.status, 'pending')))
       .returning();
 
-    if (!paidSale) return null;
+    if (!paidSale) {
+      return { outcome: 'already_paid' as const };
+    }
 
     await tx
       .update(tutorials)
       .set({ sales: sql`${tutorials.sales} + 1` })
       .where(eq(tutorials.id, paidSale.tutorialId));
 
-    await tx
+    const [creditedSeller] = await tx
       .update(users)
-      .set({ realBalanceUsd: sql`${users.realBalanceUsd} + ${paidSale.sellerEarningsUsd}` })
-      .where(eq(users.id, paidSale.sellerUserId));
+      .set({
+        realBalanceUsd: sql`ROUND((${users.realBalanceUsd} + ${paidSale.sellerEarningsUsd})::numeric, 2)::real`,
+      })
+      .where(eq(users.id, paidSale.sellerUserId))
+      .returning({ id: users.id });
+
+    if (!creditedSeller) {
+      throw new Error('Tutorial seller account not found.');
+    }
+
+    // Do not ignore conflicts: a ledger conflict must roll back the settlement transaction.
+    await tx.insert(walletLedger).values({
+      userId: paidSale.sellerUserId,
+      groupId: null,
+      cycleNumber: null,
+      type: 'TUTORIAL_SALE',
+      direction: 'CREDIT',
+      amountUsd: Number(paidSale.sellerEarningsUsd.toFixed(2)),
+      reference: paidSale.reference,
+      metadataJson: {
+        source: 'tutorial_marketplace',
+        tutorialId: paidSale.tutorialId,
+        buyerUserId: paidSale.buyerUserId,
+      },
+    });
+
+    await recordFinancialEntry(tx, {
+      userId: paidSale.sellerUserId,
+      reference: paidSale.reference,
+      entryType: 'tutorial_sale_earning',
+      direction: 'credit',
+      amountUsd: Number(paidSale.sellerEarningsUsd),
+      description: 'Earnings from a Vusani tutorial sale.',
+      metadata: {
+        tutorialId: paidSale.tutorialId,
+        buyerUserId: paidSale.buyerUserId,
+      },
+    });
 
     const [orphanSetting] = await tx
       .select()
       .from(platformSettings)
       .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+      .for('update')
       .limit(1);
 
     const prevOrphanTotal = Number((orphanSetting?.value as any)?.totalUsd || 0);
@@ -5037,7 +6379,7 @@ async function settlePaidTutorialSale(reference: string) {
         set: { value: { totalUsd: nextOrphanTotal }, updatedAt: new Date() },
       });
 
-    return paidSale;
+    return { outcome: 'paid' as const, sale: paidSale };
   });
 }
 
@@ -5341,37 +6683,80 @@ apiRouter.post('/tutorials/paynow', requireAuth, async (req: AuthRequest, res: R
       status: 'Message',
       ...(isMobileExpress ? { phone: cleanPhone, method: payMethod } : {}),
     };
+    // Create pending tutorial sale BEFORE contacting Paynow so fast callbacks find the record.
+    const [pendingSale] = await db
+      .insert(tutorialSales)
+      .values({
+        tutorialId: tut.id,
+        buyerUserId: buyer.id,
+        sellerUserId: tut.sellerUserId,
+        reference,
+        method: payMethod,
+        phone: cleanPhone,
+        amountUsd: price,
+        sellerEarningsUsd: sellerEarnings,
+        orphanShareUsd: orphanShare,
+        pollUrl: '',
+        status: 'pending',
+      })
+      .returning();
+
+    if (!pendingSale) {
+      return res.status(500).json({
+        success: false,
+        error: 'Unable to create tutorial payment order.',
+      });
+    }
+
     const hash = signPaynowFields(payloadFields, integrationKey);
     const bodyParams = new URLSearchParams({ ...payloadFields, hash });
 
-    const pnRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: bodyParams.toString(),
-    });
-    const rawText = await pnRes.text();
-    const parsed = parsePaynowFormResponse(rawText);
+    let parsed: Record<string, string>;
+    try {
+      const pnRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: bodyParams.toString(),
+      });
+      const rawText = await pnRes.text();
+      parsed = parsePaynowFormResponse(rawText);
+    } catch (fetchErr) {
+      // Ambiguous network error or timeout: keep order pending for reconciliation.
+      console.error('Paynow tutorial initiation ambiguous failure (kept pending):', fetchErr);
+      return res.status(504).json({
+        success: false,
+        status: 'pending_reconciliation',
+        reference,
+        error: 'Paynow response timed out or was ambiguous. Your order remains pending for reconciliation.',
+      });
+    }
 
     if ((parsed.status || '').toLowerCase() !== 'ok') {
+      await db
+        .update(tutorialSales)
+        .set({ status: 'failed' })
+        .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
       return res.status(400).json({
         success: false,
         error: parsed.error || 'Payment failed - Paynow rejected transaction. No money moved.',
       });
     }
 
-    await db.insert(tutorialSales).values({
-      tutorialId: tut.id,
-      buyerUserId: buyer.id,
-      sellerUserId: tut.sellerUserId,
-      reference,
-      method: payMethod,
-      phone: cleanPhone,
-      amountUsd: price,
-      sellerEarningsUsd: sellerEarnings,
-      orphanShareUsd: orphanShare,
-      pollUrl: parsed.pollurl || '',
-      status: 'pending',
-    });
+    if (!parsed.pollurl || !parseSafePaynowPollUrl(parsed.pollurl)) {
+      await db
+        .update(tutorialSales)
+        .set({ status: 'failed' })
+        .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
+      return res.status(502).json({
+        success: false,
+        error: 'Paynow did not return a valid polling URL.',
+      });
+    }
+
+    await db
+      .update(tutorialSales)
+      .set({ pollUrl: parsed.pollurl })
+      .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
 
     res.json({
       success: true,
@@ -5389,8 +6774,8 @@ apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, r
   try {
     const buyer = req.dbUser!;
     const reference = String(req.body?.reference || '').trim();
-    if (!reference) {
-      return res.status(400).json({ paid: false, error: 'Transaction reference is required.' });
+    if (!isValidPaymentReference(reference)) {
+      return res.status(400).json({ paid: false, error: 'Valid transaction reference is required.' });
     }
 
     const [sale] = await db
@@ -5419,25 +6804,53 @@ apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, r
     const fields = parsePaynowFormResponse(rawPoll);
     const pnStatus = (fields.status || '').toLowerCase();
 
-    if (pnStatus === 'paid' || pnStatus === 'awaiting delivery') {
-      const paidAmt = fields.amount !== undefined ? Number(fields.amount) : null;
-      if (paidAmt !== null && (!Number.isFinite(paidAmt) || Math.abs(paidAmt - sale.amountUsd) > 0.01)) {
+    if (pnStatus === 'awaiting delivery') {
+      return res.json({
+        paid: false,
+        status: 'awaiting_delivery',
+        message: 'Payment is awaiting final confirmation.',
+      });
+    }
+
+    if (pnStatus === 'paid') {
+      const key = env.PAYNOW_INTEGRATION_KEY;
+      if (!key || !verifyPaynowSignature(fields, key)) {
+        return res.status(502).json({
+          paid: false,
+          error: 'Paynow response signature verification failed.',
+        });
+      }
+      if (!verifyExactUsdAmount(fields.amount, sale.amountUsd)) {
         return res.status(409).json({
           paid: false,
           status: 'amount_mismatch',
-          error: 'Paid amount did not match tutorial price. Contact support.',
+          error: 'Provider amount does not match the tutorial price.',
         });
       }
-      await settlePaidTutorialSale(sale.reference);
+      const result = await settlePaidTutorialSale(sale.reference, Number(fields.amount));
+      if (
+        result.outcome === 'amount_mismatch' ||
+        result.outcome === 'not_found' ||
+        result.outcome === 'not_pending'
+      ) {
+        return res.status(409).json({
+          paid: false,
+          status: result.outcome,
+        });
+      }
       return res.json({
         paid: true,
         status: 'paid',
+        duplicate: result.outcome === 'already_paid',
         message: 'Payment verified! Full tutorial unlocked.',
       });
     }
 
     if (pnStatus === 'cancelled' || pnStatus === 'failed') {
-      await db.update(tutorialSales).set({ status: 'failed' }).where(eq(tutorialSales.id, sale.id));
+      await db
+        .update(tutorialSales)
+        .set({ status: 'failed' })
+        .where(and(eq(tutorialSales.id, sale.id), eq(tutorialSales.status, 'pending')));
       return res.json({ paid: false, status: 'failed', error: 'Payment cancelled or failed - no money moved.' });
     }
 
