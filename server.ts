@@ -10,6 +10,8 @@ import { jobsRouter } from './src/server/jobsRoutes.ts';
 import { apiGate } from './src/server/apiGate.ts';
 import { handleAppleCallback, handleGoogleCallback } from './src/server/socialAuth.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
+import { assertRequiredSchema } from './src/db/index.ts';
+import { getSessionSecret } from './src/lib/session.ts';
 import {
   blockPrototypePollution,
   createRateLimiter,
@@ -20,7 +22,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
+  getSessionSecret();
   await ensureMarketplaceSchema();
+  await assertRequiredSchema();
   const app = express();
   const PORT = 3000;
 
@@ -28,10 +32,21 @@ async function startServer() {
   app.disable('x-powered-by');
 
   // Security headers (no X-Frame-Options so AI Studio preview iframe works cleanly)
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
+    const isProd = process.env.NODE_ENV === 'production';
+    const scriptSrc = isProd
+      ? "script-src 'self' 'unsafe-inline' https:"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:";
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'self'; object-src 'none'; base-uri 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; ${scriptSrc}; connect-src 'self' https: wss:`
+    );
+    if (isProd && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
 

@@ -1,4 +1,4 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
   index,
@@ -510,25 +510,33 @@ export const platformSettings = pgTable('platform_settings', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
-export const videos = pgTable('videos', {
-  id: serial('id').primaryKey(),
-  sellerUserId: integer('seller_user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  creatorName: text('creator_name').notNull(),
-  creatorCity: text('creator_city').notNull().default('Harare'),
-  title: text('title').notNull(),
-  category: text('category').notNull().default('Business Tips'),
-  description: text('description').default(''),
-  videoUrl: text('video_url').notNull(),
-  priceUsd: real('price_usd').notNull().default(0),
-  forSale: boolean('for_sale').notNull().default(false),
-  agreedToSell: boolean('agreed_to_sell').notNull().default(false),
-  status: text('status').notNull().default('listed'), // listed | free | hidden
-  views: integer('views').notNull().default(0),
-  sales: integer('sales').notNull().default(0),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const videos = pgTable(
+  'videos',
+  {
+    id: serial('id').primaryKey(),
+    sellerUserId: integer('seller_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    creatorName: text('creator_name').notNull(),
+    creatorCity: text('creator_city').notNull().default('Harare'),
+    title: text('title').notNull(),
+    category: text('category').notNull().default('Business Tips'),
+    description: text('description').default(''),
+    videoUrl: text('video_url').notNull(),
+    priceUsd: real('price_usd').notNull().default(0),
+    forSale: boolean('for_sale').notNull().default(false),
+    agreedToSell: boolean('agreed_to_sell').notNull().default(false),
+    status: text('status').notNull().default('listed'), // listed | free | hidden
+    views: integer('views').notNull().default(0),
+    sales: integer('sales').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('videos_unique_media_url_idx')
+      .on(table.videoUrl)
+      .where(sql`${table.videoUrl} IS NOT NULL AND ${table.videoUrl} <> ''`),
+  ]
+);
 
 export const videoSales = pgTable('video_sales', {
   id: serial('id').primaryKey(),

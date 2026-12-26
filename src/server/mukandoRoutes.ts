@@ -1,11 +1,13 @@
+import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
-import { desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   mukandoContributions,
   mukandoGroupMembers,
   mukandoGroups,
   mukandoPayouts,
+  platformSettings,
   walletLedger,
 } from '../db/schema.ts';
 import {
@@ -321,6 +323,134 @@ router.post('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: R
     return res.status(500).json({
       error: 'Unable to create Mukando group',
     });
+  }
+});
+
+// Owner generates a single-use invite token to link an invited member slot to a real account (Claude H2).
+router.post('/groups/:groupId/invites', ...requireVerifiedMember, async (req: AuthRequest, res: Response) => {
+  const dbUserId = req.dbUser!.id;
+  const groupIdNum = Number(req.params.groupId);
+  const memberRef = String(req.body?.memberRef || '').trim();
+  if (!Number.isInteger(groupIdNum) || groupIdNum <= 0 || !memberRef) {
+    return res.status(400).json({ error: 'Valid groupId and memberRef are required.' });
+  }
+
+  try {
+    const [group] = await db
+      .select()
+      .from(mukandoGroups)
+      .where(and(eq(mukandoGroups.id, groupIdNum), eq(mukandoGroups.ownerUserId, dbUserId)))
+      .limit(1);
+    if (!group) {
+      return res.status(404).json({ error: 'Mukando group not found or you are not the owner.' });
+    }
+
+    const [slot] = await db
+      .select()
+      .from(mukandoGroupMembers)
+      .where(
+        and(
+          eq(mukandoGroupMembers.groupId, group.id),
+          eq(mukandoGroupMembers.memberRef, memberRef),
+          isNull(mukandoGroupMembers.memberUserId)
+        )
+      )
+      .limit(1);
+    if (!slot) {
+      return res.status(404).json({ error: 'Pending unlinked member slot not found.' });
+    }
+
+    const rawToken = crypto.randomBytes(24).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+
+    await db.insert(platformSettings).values({
+      key: `mukando_invite:${tokenHash}`,
+      value: {
+        groupId: group.id,
+        memberSlotId: slot.id,
+        memberRef: slot.memberRef,
+        createdBy: dbUserId,
+        expiresAt,
+        consumedAt: null,
+      },
+    });
+
+    return res.status(201).json({
+      ok: true,
+      inviteToken: rawToken,
+      expiresAt: new Date(expiresAt).toISOString(),
+      memberRef: slot.memberRef,
+    });
+  } catch (err) {
+    console.error('Create Mukando invite error:', err);
+    return res.status(500).json({ error: 'Unable to create group invite.' });
+  }
+});
+
+// Verified invited user redeems a single-use invite token to link their account (Claude H2).
+router.post('/invites/accept', ...requireVerifiedMember, async (req: AuthRequest, res: Response) => {
+  const dbUserId = req.dbUser!.id;
+  const rawToken = String(req.body?.inviteToken || '').trim();
+  if (rawToken.length < 20 || rawToken.length > 128) {
+    return res.status(400).json({ error: 'Invalid invite token.' });
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
+  const inviteKey = `mukando_invite:${tokenHash}`;
+
+  try {
+    const linked = await db.transaction(async (tx): Promise<
+      | { ok: false; error: string; status: 404 | 409 }
+      | { ok: true; groupId: number; slot: typeof mukandoGroupMembers.$inferSelect }
+    > => {
+      const [row] = await tx
+        .select()
+        .from(platformSettings)
+        .where(eq(platformSettings.key, inviteKey))
+        .limit(1);
+      if (!row) return { ok: false, error: 'Invite not found or expired.', status: 404 };
+
+      const val = (row.value || {}) as {
+        groupId?: number;
+        memberSlotId?: number;
+        expiresAt?: number;
+        consumedAt?: string | null;
+      };
+      if (val.consumedAt || !val.expiresAt || val.expiresAt <= Date.now() || !val.groupId || !val.memberSlotId) {
+        return { ok: false, error: 'Invite has already been used or expired.', status: 409 };
+      }
+
+      const [updatedSlot] = await tx
+        .update(mukandoGroupMembers)
+        .set({ memberUserId: dbUserId })
+        .where(
+          and(
+            eq(mukandoGroupMembers.id, val.memberSlotId),
+            eq(mukandoGroupMembers.groupId, val.groupId),
+            isNull(mukandoGroupMembers.memberUserId)
+          )
+        )
+        .returning();
+      if (!updatedSlot) {
+        return { ok: false, error: 'Member slot is already linked to an account.', status: 409 };
+      }
+
+      await tx
+        .update(platformSettings)
+        .set({ value: { ...val, consumedAt: new Date().toISOString(), consumedBy: dbUserId } })
+        .where(eq(platformSettings.key, inviteKey));
+
+      return { ok: true, groupId: val.groupId, slot: updatedSlot };
+    });
+
+    if (!linked.ok) {
+      return res.status(linked.status).json({ error: linked.error });
+    }
+    return res.json({ ok: true, groupId: linked.groupId, memberRef: linked.slot.memberRef });
+  } catch (err) {
+    console.error('Accept Mukando invite error:', err);
+    return res.status(500).json({ error: 'Unable to accept invite.' });
   }
 });
 

@@ -167,6 +167,13 @@ export async function resolveOptionalAuthUser(req: Request): Promise<SafeUser | 
       ? authHeader.slice('Bearer '.length).trim()
       : null;
   const cookieToken = extractCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
+  if (bearerToken && cookieToken && bearerToken !== cookieToken) {
+    const bPayload = verifySessionToken(bearerToken);
+    const cPayload = verifySessionToken(cookieToken);
+    if (!bPayload || !cPayload || bPayload.userId !== cPayload.userId || bPayload.uid !== cPayload.uid) {
+      return null;
+    }
+  }
   const token = bearerToken || cookieToken;
   if (!token) return null;
 
@@ -212,6 +219,21 @@ export const requireAuth = async (
       : null;
 
   const cookieToken = extractCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
+  if (bearerToken && cookieToken && bearerToken !== cookieToken) {
+    const bearerPayload = verifySessionToken(bearerToken);
+    const cookiePayload = verifySessionToken(cookieToken);
+    if (
+      !bearerPayload ||
+      !cookiePayload ||
+      bearerPayload.userId !== cookiePayload.userId ||
+      bearerPayload.uid !== cookiePayload.uid
+    ) {
+      return res.status(401).json({
+        error: 'Conflicting session credentials. Please sign in again.',
+        code: 'CONFLICTING_CREDENTIALS',
+      });
+    }
+  }
   const token = bearerToken || cookieToken;
 
   if (!token) {

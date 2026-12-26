@@ -3,6 +3,7 @@ import express, { Router, type Request, type Response } from 'express';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
+  adminAuditLogs,
   mukandoContributions,
   mukandoGroupMembers,
   mukandoGroups,
@@ -899,6 +900,10 @@ router.post(
 
       const providerBody = (await providerRes.json().catch(() => ({}))) as Record<string, unknown>;
       const providerRef = String(providerBody.providerReference || providerBody.reference || providerBody.id || '').trim();
+      const providerStatusRaw = String(providerBody.status || '').trim().toLowerCase();
+      const confirmedPaidStatuses = new Set(['paid', 'sent', 'succeeded', 'completed']);
+      const reportedAmount = providerBody.amountUsd ?? providerBody.amount;
+      const reportedPhone = providerBody.receiverPhone ?? providerBody.phone ?? providerBody.recipient;
 
       if (!providerRes.ok || !providerRef) {
         const errMsg = String(providerBody.error || `Provider HTTP ${providerRes.status}`).slice(0, 240);
@@ -912,9 +917,64 @@ router.post(
           })
           .where(eq(mukandoPayouts.id, sending.id));
 
+        await db
+          .insert(adminAuditLogs)
+          .values({
+            adminUserId: req.dbUser!.id,
+            action: 'mukando_payout_failed',
+            targetType: 'mukando_payout',
+            targetId: String(sending.id),
+            detailsJson: { from: 'SENDING', to: 'FAILED', reason: errMsg },
+          })
+          .catch(() => {});
+
         return res.status(502).json({
           status: 'FAILED',
           error: 'Payout provider failed. Retry later; payout was NOT marked sent.',
+        });
+      }
+
+      // Card 07.2: Verify explicit final status, exact amount, and recipient before marking SENT.
+      const amountMismatch =
+        reportedAmount !== undefined &&
+        !verifyExactUsdAmount(reportedAmount, sending.amountUsd);
+      const phoneMismatch =
+        reportedPhone !== undefined &&
+        normalizeZimPhone(reportedPhone) !== receiverPhone;
+      const statusUnconfirmed = !confirmedPaidStatuses.has(providerStatusRaw);
+
+      if (statusUnconfirmed || amountMismatch || phoneMismatch) {
+        const reason = amountMismatch
+          ? 'Provider returned mismatched payout amount.'
+          : phoneMismatch
+            ? 'Provider returned mismatched recipient phone.'
+            : `Provider status "${providerStatusRaw || 'missing'}" is not final paid.`;
+        await db
+          .update(mukandoPayouts)
+          .set({
+            status: 'RECONCILIATION_REQUIRED',
+            receiverPhone,
+            providerReference: providerRef,
+            lastError: reason,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(mukandoPayouts.id, sending.id), eq(mukandoPayouts.status, 'SENDING')));
+
+        await db
+          .insert(adminAuditLogs)
+          .values({
+            adminUserId: req.dbUser!.id,
+            action: 'mukando_payout_reconciliation_required',
+            targetType: 'mukando_payout',
+            targetId: String(sending.id),
+            detailsJson: { from: 'SENDING', to: 'RECONCILIATION_REQUIRED', providerRef, reason },
+          })
+          .catch(() => {});
+
+        return res.status(202).json({
+          status: 'RECONCILIATION_REQUIRED',
+          providerReference: providerRef,
+          error: `${reason} Payout held for manual reconciliation.`,
         });
       }
 
@@ -962,6 +1022,14 @@ router.post(
             },
           ])
           .onConflictDoNothing();
+
+        await tx.insert(adminAuditLogs).values({
+          adminUserId: req.dbUser!.id,
+          action: 'mukando_payout_sent',
+          targetType: 'mukando_payout',
+          targetId: String(sending.id),
+          detailsJson: { from: 'SENDING', to: 'SENT', providerRef, amountUsd: roundMoneyUsd(sending.amountUsd) },
+        });
       });
 
       return res.json({
@@ -1006,26 +1074,28 @@ router.get('/wallet/ledger', requireAuth, async (req: AuthRequest, res: Response
       conditions.push(eq(walletLedger.groupId, requestedGroupId));
     }
 
-    const rows =
-      conditions.length > 0
-        ? await db
-            .select()
-            .from(walletLedger)
-            .where(and(...conditions))
-            .orderBy(desc(walletLedger.createdAt))
-            .limit(200)
-        : await db
-            .select()
-            .from(walletLedger)
-            .orderBy(desc(walletLedger.createdAt))
-            .limit(200);
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const rows = whereClause
+      ? await db
+          .select()
+          .from(walletLedger)
+          .where(whereClause)
+          .orderBy(desc(walletLedger.createdAt))
+          .limit(200)
+      : await db
+          .select()
+          .from(walletLedger)
+          .orderBy(desc(walletLedger.createdAt))
+          .limit(200);
 
-    const balanceUsd = roundMoneyUsd(
-      rows.reduce(
-        (sum, r) => sum + (r.direction === 'CREDIT' ? Number(r.amountUsd) : -Number(r.amountUsd)),
-        0
-      )
-    );
+    // Card 07.1: Always compute balance from the FULL ledger in SQL, never from the 200-row page.
+    const aggQuery = db
+      .select({
+        netBalance: sql<number>`COALESCE(SUM(CASE WHEN ${walletLedger.direction} = 'CREDIT' THEN ${walletLedger.amountUsd} ELSE -${walletLedger.amountUsd} END), 0)::float`,
+      })
+      .from(walletLedger);
+    const [agg] = whereClause ? await aggQuery.where(whereClause) : await aggQuery;
+    const balanceUsd = roundMoneyUsd(Number(agg?.netBalance || 0));
 
     return res.json({
       readOnly: true,

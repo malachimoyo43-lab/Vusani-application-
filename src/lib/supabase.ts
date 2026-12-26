@@ -69,6 +69,22 @@ async function issueBackendGuestSession(): Promise<string | null> {
 }
 
 /**
+ * Identity note (Phase 01 / Card 01.2):
+ * The canonical Vusani backend identity is `users.id` (server-resolved `req.dbUser`),
+ * authenticated via the signed Vusani session token (HttpOnly cookie + in-memory Bearer).
+ * Supabase Auth remains active for optional OAuth/Storage until full migration is verified.
+ */
+function isRegisteredCloudMode(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem('vusani_auth_mode');
+    return raw === 'cloud' || raw === '"cloud"';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Gets the active access token (Supabase session token if configured, else Vusani session token).
  */
 export async function getAuthToken(): Promise<string | null> {
@@ -93,6 +109,11 @@ export async function getAuthToken(): Promise<string | null> {
 export async function ensureSession(): Promise<string | null> {
   const existing = await getAuthToken();
   if (existing) return existing;
+
+  // Never silently mint a guest session while the user is in a registered cloud session.
+  if (isRegisteredCloudMode()) {
+    return null;
+  }
 
   if (pendingEnsurePromise) return pendingEnsurePromise;
 
@@ -125,8 +146,12 @@ export async function ensureSession(): Promise<string | null> {
 
 /**
  * Refreshes an expired or rejected session once and returns the fresh token if available.
+ * Never silently downgrades an expired registered account session to a guest session.
  */
-export async function refreshAuthSession(): Promise<string | null> {
+export async function refreshAuthSession(opts?: {
+  allowGuestFallback?: boolean;
+}): Promise<string | null> {
+  const allowGuest = opts?.allowGuestFallback ?? !isRegisteredCloudMode();
   if (pendingRefreshPromise) return pendingRefreshPromise;
 
   pendingRefreshPromise = (async () => {
@@ -138,16 +163,21 @@ export async function refreshAuthSession(): Promise<string | null> {
             setAuthToken(fresh.session.access_token);
             return fresh.session.access_token;
           }
-          const { data: guest, error: anonErr } = await supabase.auth.signInAnonymously();
-          if (!anonErr && guest.session?.access_token) {
-            setAuthToken(guest.session.access_token);
-            return guest.session.access_token;
+          if (allowGuest) {
+            const { data: guest, error: anonErr } = await supabase.auth.signInAnonymously();
+            if (!anonErr && guest.session?.access_token) {
+              setAuthToken(guest.session.access_token);
+              return guest.session.access_token;
+            }
           }
         } catch {
-          // Fall back to Vusani guest session
+          // Fall through only when guest fallback is explicitly allowed
         }
       }
       setAuthToken(null);
+      if (!allowGuest) {
+        return null;
+      }
       return await issueBackendGuestSession();
     } finally {
       pendingRefreshPromise = null;

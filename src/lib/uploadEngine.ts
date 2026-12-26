@@ -108,12 +108,18 @@ async function getAuthToken(): Promise<string> {
 
 export async function uploadFile(
   file: File,
-  userId: string,
+  _userId: string,
   onProgress?: (progress: UploadProgress) => void
 ): Promise<UploadResult> {
   const client = getSupabaseClient();
+  const { data: sessionData, error: sessionErr } = await client.auth.getSession();
+  const authedOwnerId = sessionData?.session?.user?.id;
+  if (sessionErr || !authedOwnerId) {
+    throw new Error('Please sign in before uploading.');
+  }
+  // Always derive the storage folder prefix from the authenticated session, never client input.
   const isVideo = validateFile(file);
-  const path = createFilePath(userId, file);
+  const path = createFilePath(authedOwnerId, file);
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('No internet connection. Reconnect and try again.');

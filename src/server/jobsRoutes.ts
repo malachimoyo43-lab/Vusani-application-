@@ -1,7 +1,7 @@
 import { Router, type Response } from 'express';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { adminAuditLogs, jobApplications, jobs, notifications } from '../db/schema.ts';
+import { adminAuditLogs, jobApplications, jobs, moderationReports, notifications } from '../db/schema.ts';
 import { requireAdmin, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 
 export const jobsRouter = Router();
@@ -314,24 +314,63 @@ jobsRouter.patch('/jobs/:id', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
-// Report suspicious job listing
+// Report suspicious job listing (Claude M1: one report per user per job)
 jobsRouter.post('/jobs/:id/flag', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const user = req.dbUser!;
     const jobId = parsePositiveInt(req.params.id);
     if (!jobId) return res.status(400).json({ error: 'Invalid job ID.' });
 
-    const [updated] = await db
-      .update(jobs)
-      .set({
-        scamFlagsCount: sql`${jobs.scamFlagsCount} + 1`,
-        status: sql`CASE WHEN ${jobs.scamFlagsCount} + 1 >= 3 THEN 'flagged' ELSE ${jobs.status} END`,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(jobs.id, jobId), ne(jobs.status, 'removed')))
-      .returning({ id: jobs.id, scamFlagsCount: jobs.scamFlagsCount, status: jobs.status });
+    const reason = String(req.body?.reason || 'Suspicious listing').trim().slice(0, 300) || 'Suspicious listing';
 
-    if (!updated) return res.status(404).json({ error: 'Job not found.' });
-    res.json({ job: updated });
+    const outcome = await db.transaction(async (tx) => {
+      const [existingJob] = await tx
+        .select({ id: jobs.id, status: jobs.status })
+        .from(jobs)
+        .where(and(eq(jobs.id, jobId), ne(jobs.status, 'removed')))
+        .limit(1);
+      if (!existingJob) return { status: 404 as const, error: 'Job not found.' };
+
+      const [existingReport] = await tx
+        .select({ id: moderationReports.id })
+        .from(moderationReports)
+        .where(
+          and(
+            eq(moderationReports.reporterUserId, user.id),
+            eq(moderationReports.targetType, 'job'),
+            eq(moderationReports.targetId, jobId)
+          )
+        )
+        .limit(1);
+      if (existingReport) {
+        return { status: 409 as const, error: 'You have already reported this job listing.' };
+      }
+
+      await tx.insert(moderationReports).values({
+        reporterUserId: user.id,
+        targetType: 'job',
+        targetId: jobId,
+        reason,
+        status: 'open',
+      });
+
+      const [updated] = await tx
+        .update(jobs)
+        .set({
+          scamFlagsCount: sql`${jobs.scamFlagsCount} + 1`,
+          status: sql`CASE WHEN ${jobs.scamFlagsCount} + 1 >= 3 THEN 'flagged' ELSE ${jobs.status} END`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(jobs.id, jobId), ne(jobs.status, 'removed')))
+        .returning({ id: jobs.id, scamFlagsCount: jobs.scamFlagsCount, status: jobs.status });
+
+      return { status: 200 as const, job: updated };
+    });
+
+    if ('error' in outcome) {
+      return res.status(outcome.status).json({ error: outcome.error });
+    }
+    res.json({ job: outcome.job });
   } catch (err) {
     console.error('Flag job error:', err);
     res.status(500).json({ error: 'Failed to report listing.' });

@@ -38,10 +38,43 @@ export async function withDbRetry<T>(fn: () => Promise<T>, retries = 2, delayMs 
 export function sqlSsl() {
   const ca = process.env.SQL_CA_CERT?.replace(/\\n/g, '\n');
   if (ca) return { ca, rejectUnauthorized: true };
+  const host = String(process.env.SQL_HOST || '').trim();
+  const isUnixSocket = host.startsWith('/') || host.startsWith('/cloudsql/');
+  if (
+    process.env.REQUIRE_DB_TLS === 'true' ||
+    (process.env.NODE_ENV === 'production' && host && !isUnixSocket && process.env.ALLOW_INSECURE_DB_TLS !== 'true')
+  ) {
+    throw new Error('SQL_CA_CERT is required for encrypted production database connections.');
+  }
   if (process.env.NODE_ENV === 'production') {
     console.warn('[SECURITY] SQL_CA_CERT is not set: database traffic is not encrypted.');
   }
   return undefined;
+}
+
+const REQUIRED_SCHEMA_TABLES = [
+  'users',
+  'marketplace_listings',
+  'marketplace_orders',
+  'payment_orders',
+  'wallet_ledger',
+  'mukando_groups',
+  'mukando_group_members',
+  'mukando_contributions',
+  'mukando_payouts',
+  'auth_action_tokens',
+] as const;
+
+export async function assertRequiredSchema(): Promise<void> {
+  const pool = createPool();
+  const res = await pool.query<{ table_name: string }>(
+    `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
+  );
+  const existing = new Set(res.rows.map((r) => r.table_name));
+  const missing = REQUIRED_SCHEMA_TABLES.filter((t) => !existing.has(t));
+  if (missing.length > 0) {
+    throw new Error(`Required database tables missing: ${missing.join(', ')}. Run migrations before starting.`);
+  }
 }
 
 export const createPool = () => {

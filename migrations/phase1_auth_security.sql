@@ -1,21 +1,26 @@
--- Phase 1 Auth Security Migration (Reference SQL for external/production databases)
--- Matches Drizzle schema in src/db/schema.ts
+-- Phase 01 (Cards 01.3 & 01.5): Authentication Security Migration
+-- Run against a backed-up database during a maintenance window.
+-- DO NOT run blindly if duplicate registered emails exist — run the preflight query first.
 
-ALTER TABLE users
-  ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0;
+-- 1. Preflight check: must return 0 rows before creating the partial unique index.
+SELECT lower(email) AS normalized_email, COUNT(*) AS duplicate_count
+FROM users
+WHERE is_guest = false
+GROUP BY lower(email)
+HAVING COUNT(*) > 1;
 
-CREATE TABLE IF NOT EXISTS auth_action_tokens (
-  id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  purpose TEXT NOT NULL CHECK (purpose IN ('verify_email', 'reset_password')),
-  token_hash TEXT NOT NULL UNIQUE,
-  expires_at TIMESTAMPTZ NOT NULL,
-  consumed_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- 2. Partial unique index preventing duplicate case-variant registered accounts.
+CREATE UNIQUE INDEX IF NOT EXISTS users_registered_lower_email_idx
+  ON users (lower(email))
+  WHERE is_guest = false;
+
+-- 3. Shared DB-backed auth login attempt tracking (replaces per-instance in-memory Map).
+CREATE TABLE IF NOT EXISTS auth_login_attempts (
+  key_hash text PRIMARY KEY,
+  failure_count integer NOT NULL DEFAULT 0,
+  window_reset_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_auth_action_tokens_user_purpose
-  ON auth_action_tokens (user_id, purpose);
-
-CREATE INDEX IF NOT EXISTS idx_auth_action_tokens_expiry
-  ON auth_action_tokens (expires_at);
+CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_reset
+  ON auth_login_attempts (window_reset_at);

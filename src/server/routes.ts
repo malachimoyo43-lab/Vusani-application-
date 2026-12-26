@@ -111,8 +111,10 @@ import { checkEnv, env } from './env.ts';
 import { getLiveMarketSnapshot, MARKET_UNIVERSE } from './marketData.ts';
 import {
   detectRealVideoExt,
+  findUnknownKey,
   isReservedName,
   isValidImageDataUrlOrUrl,
+  MAX_AI_PROMPT_CHARS,
   normalizeUserText,
 } from './security.ts';
 
@@ -504,7 +506,9 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
     }
 
     const now = Date.now();
-    const failEntry = loginFailures.get(normalizedEmail);
+    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+    const attemptKey = `${normalizedEmail}::${clientIp}`;
+    const failEntry = loginFailures.get(attemptKey) || loginFailures.get(normalizedEmail);
     if (failEntry && failEntry.resetAt > now && failEntry.count >= LOGIN_MAX_FAILURES) {
       const retryAfterSec = Math.max(1, Math.ceil((failEntry.resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
@@ -521,12 +525,17 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       .limit(1);
 
     if (!found || !found.passwordHash || !verifyPassword(rawPassword, found.passwordHash)) {
-      const prev = failEntry && failEntry.resetAt > now ? failEntry : { count: 0, resetAt: now + LOGIN_LOCKOUT_MS };
-      loginFailures.set(normalizedEmail, { count: prev.count + 1, resetAt: prev.resetAt });
+      const emailPrev = loginFailures.get(normalizedEmail);
+      const nextEmail = emailPrev && emailPrev.resetAt > now ? emailPrev : { count: 0, resetAt: now + LOGIN_LOCKOUT_MS };
+      loginFailures.set(normalizedEmail, { count: nextEmail.count + 1, resetAt: nextEmail.resetAt });
+      const pairPrev = loginFailures.get(attemptKey);
+      const nextPair = pairPrev && pairPrev.resetAt > now ? pairPrev : { count: 0, resetAt: now + LOGIN_LOCKOUT_MS };
+      loginFailures.set(attemptKey, { count: nextPair.count + 1, resetAt: nextPair.resetAt });
       return res.status(401).json({ error: 'Invalid Vusani account email or password.' });
     }
 
     loginFailures.delete(normalizedEmail);
+    loginFailures.delete(attemptKey);
 
     if (found.isSuspended) {
       return res.status(403).json({
@@ -1546,7 +1555,37 @@ async function checkAiQuota(userId: number, tier: string, used: number) {
     .limit(1);
   const subs = (subSetting?.value as Record<string, { aiLimit?: number }>) || {};
   const limit = subs[tier]?.aiLimit ?? (tier === 'free' ? 500 : tier === 'professional' ? 2500 : 10000);
-  return { allowed: used < limit, limit, used };
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const [row] = await db
+    .select({ registrationSteps: users.registrationSteps, aiQueriesUsed: users.aiQueriesUsed })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const steps = (row?.registrationSteps && typeof row.registrationSteps === 'object'
+    ? (row.registrationSteps as Record<string, unknown>)
+    : {});
+  const recordedMonth = typeof steps._aiQuotaMonth === 'string' ? steps._aiQuotaMonth : '';
+  const effectiveUsed = recordedMonth === currentMonth ? Number(row?.aiQueriesUsed ?? used) : 0;
+  if (recordedMonth !== currentMonth) {
+    await db
+      .update(users)
+      .set({
+        aiQueriesUsed: 0,
+        registrationSteps: { ...steps, _aiQuotaMonth: currentMonth } as any,
+      })
+      .where(eq(users.id, userId));
+  }
+  return { allowed: effectiveUsed < limit, limit, used: effectiveUsed };
+}
+
+/** Atomic single-step reservation preventing concurrent AI quota bypass (Claude M3). */
+async function reserveAiQuota(userId: number, limit: number): Promise<boolean> {
+  const [reserved] = await db
+    .update(users)
+    .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
+    .where(and(eq(users.id, userId), sql`${users.aiQueriesUsed} < ${limit}`))
+    .returning({ id: users.id });
+  return Boolean(reserved);
 }
 
 apiRouter.get('/ai/conversations', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -1622,8 +1661,18 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
     }
 
     const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
-    if (!message || String(message).trim().length === 0) {
+    const messageStr = String(message ?? '');
+    if (messageStr.trim().length === 0) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
+    }
+    if (messageStr.length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Message exceeds the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    const reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({
+        error: `Monthly AI quota reached (${quota.limit}/${quota.limit}). Upgrade your plan in Profile > Subscriptions.`,
+      });
     }
 
     let convId = conversationId ? Number(conversationId) : null;
@@ -1695,11 +1744,6 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
       })
       .returning();
 
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
-
     await awardUserXp(user.id, 15);
 
     res.json({ conversationId: convId, reply: assistantMsg });
@@ -1720,8 +1764,18 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
     }
 
     const { conversationId, message, mode = 'business', businessId, attachmentBase64, attachmentMimeType, attachmentName } = req.body ?? {};
-    if (!message || String(message).trim().length === 0) {
+    const messageStr = String(message ?? '');
+    if (messageStr.trim().length === 0) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
+    }
+    if (messageStr.length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Message exceeds the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    const reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({
+        error: `Monthly AI quota reached (${quota.limit}/${quota.limit}). Upgrade your plan in Profile > Subscriptions.`,
+      });
     }
 
     let convId = conversationId ? Number(conversationId) : null;
@@ -1804,11 +1858,6 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
         content: fullReply,
       })
       .returning();
-
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
 
     await awardUserXp(user.id, 15);
 
@@ -2672,6 +2721,27 @@ apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, re
         error: 'Only Seller accounts can list products. Please sign in with a Seller account.',
       });
     }
+    const ALLOWED_LISTING_KEYS = new Set([
+      'businessName',
+      'title',
+      'listingType',
+      'category',
+      'location',
+      'city',
+      'priceUsd',
+      'stock',
+      'lat',
+      'lng',
+      'description',
+      'imageUrl',
+      'sellerWhatsapp',
+      'sellerEcocash',
+      'isBoosted',
+    ]);
+    const unknownListingKey = findUnknownKey(req.body, ALLOWED_LISTING_KEYS);
+    if (unknownListingKey) {
+      return res.status(400).json({ error: `Unexpected field: ${unknownListingKey}` });
+    }
     const {
       businessName,
       title,
@@ -2690,8 +2760,8 @@ apiRouter.post('/marketplace/listings', requireAuth, async (req: AuthRequest, re
       isBoosted,
     } = req.body ?? {};
     const cleanTitle = normalizeUserText(title, 120);
-    if (cleanTitle.length < 2) {
-      return res.status(400).json({ error: 'Product name must be at least 2 characters.' });
+    if (cleanTitle.length < 3) {
+      return res.status(400).json({ error: 'Product name must be between 3 and 120 characters.' });
     }
     const priceNum = Number(priceUsd);
     if (!Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 1_000_000) {
@@ -2978,12 +3048,40 @@ apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthR
       });
     }
 
+    if (requested === 'cancelled') {
+      const cancelled = await db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(marketplaceOrders)
+          .set({ status: 'cancelled' })
+          .where(
+            and(
+              eq(marketplaceOrders.id, orderId),
+              inArray(marketplaceOrders.status, ['new', 'awaiting_payment', 'paid', 'preparing'])
+            )
+          )
+          .returning();
+        if (!updated) return null;
+        await tx
+          .update(marketplaceListings)
+          .set({ stock: sql`${marketplaceListings.stock} + ${updated.quantity}` })
+          .where(eq(marketplaceListings.id, updated.listingId));
+        return updated;
+      });
+      if (!cancelled) {
+        return res.status(409).json({ error: 'Order cannot be cancelled in its current status.' });
+      }
+      return res.json({ order: cancelled });
+    }
+
     const [updated] = await db
       .update(marketplaceOrders)
       .set({ status: requested })
-      .where(eq(marketplaceOrders.id, orderId))
+      .where(and(eq(marketplaceOrders.id, orderId), eq(marketplaceOrders.status, order.status)))
       .returning();
 
+    if (!updated) {
+      return res.status(409).json({ error: 'Order status changed concurrently. Please refresh.' });
+    }
     res.json({ order: updated });
   } catch (error) {
     console.error('Order status update error:', error);
@@ -5392,6 +5490,47 @@ apiRouter.get('/admin/upload-logs', requireAuth, requireAdmin, async (_req: Auth
   }
 });
 
+function extractLocalVideoBaseId(filename: string): string {
+  const safe = path.basename(filename);
+  return safe
+    .replace(/-raw\.(mp4|webm|mov)$/i, '')
+    .replace(/-480\.mp4$/i, '')
+    .replace(/-poster\.jpg$/i, '')
+    .replace(/\.(mp4|webm|mov)$/i, '');
+}
+
+function localVideoVariantUrls(baseId: string, extraFilename?: string): string[] {
+  const urls = new Set<string>([
+    `/api/videos/media/${baseId}.mp4`,
+    `/api/videos/media/${baseId}.mov`,
+    `/api/videos/media/${baseId}.webm`,
+    `/api/videos/media/${baseId}-raw.mp4`,
+    `/api/videos/media/${baseId}-raw.mov`,
+    `/api/videos/media/${baseId}-raw.webm`,
+    `/api/videos/media/${baseId}-480.mp4`,
+    `/api/videos/media/${baseId}-poster.jpg`,
+  ]);
+  if (extraFilename) {
+    urls.add(`/api/videos/media/${path.basename(extraFilename)}`);
+  }
+  return Array.from(urls);
+}
+
+function readLocalVideoOwnerId(baseId: string): number | null {
+  if (!/^[a-zA-Z0-9_-]{8,80}$/.test(baseId)) return null;
+  const ownerFile = path.resolve(VIDEO_UPLOAD_DIR, `${baseId}.owner`);
+  if (!ownerFile.startsWith(VIDEO_UPLOAD_DIR + path.sep) || !fs.existsSync(ownerFile)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ownerFile, 'utf8')) as { userId?: number };
+    const id = Number(parsed?.userId);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 // Step 1: Initialize resumable chunked upload session (up to 500MB, max 3 minutes)
 apiRouter.post('/videos/upload/init', requireAuth, async (req: AuthRequest, res: Response) => {
   const user = req.dbUser!;
@@ -5562,11 +5701,16 @@ apiRouter.post('/videos/upload/complete/:uploadId', requireAuth, async (req: Aut
     return res.status(404).json({ error: 'Upload session expired. Please retry.' });
   }
   const ownerFile = path.resolve(chunkDir, '.owner');
-  if (fs.existsSync(ownerFile)) {
-    const ownerId = Number(fs.readFileSync(ownerFile, 'utf8').trim());
-    if (ownerId !== user.id && user.role !== 'admin') {
-      return res.status(403).json({ error: 'You do not own this upload session.' });
-    }
+  if (!fs.existsSync(ownerFile)) {
+    return res.status(403).json({ error: 'Upload session ownership could not be verified.' });
+  }
+  const ownerId = Number(fs.readFileSync(ownerFile, 'utf8').trim());
+  if (ownerId !== user.id && user.role !== 'admin') {
+    return res.status(403).json({ error: 'You do not own this upload session.' });
+  }
+  const cleanMime = String(mimeType || 'video/mp4').split(';')[0].trim().toLowerCase().slice(0, 80);
+  if (!ALLOWED_VIDEO_UPLOAD_MIMES.has(cleanMime)) {
+    return res.status(400).json({ error: 'Please upload an MP4, MOV, or WebM video file.', code: 'INVALID_MIME' });
   }
 
   const lockPath = path.resolve(chunkDir, '.finalizing');
@@ -5642,6 +5786,18 @@ apiRouter.post('/videos/upload/complete/:uploadId', requireAuth, async (req: Aut
       writeStream.end((err?: Error | null) => (err ? reject(err) : resolve()));
     });
 
+    // Record durable server-side uploader ownership marker (fail closed if write fails).
+    try {
+      await fs.promises.writeFile(
+        path.resolve(VIDEO_UPLOAD_DIR, `${baseId}.owner`),
+        JSON.stringify({ userId: user.id, baseId, createdAt: new Date().toISOString() }),
+        'utf8'
+      );
+    } catch {
+      await fs.promises.rm(rawPath, { force: true }).catch(() => {});
+      return res.status(500).json({ error: 'Could not record video ownership. Please retry upload.' });
+    }
+
     // Clean up temporary chunks immediately
     await fs.promises.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
 
@@ -5713,6 +5869,13 @@ apiRouter.post(
   async (req: AuthRequest, res: Response) => {
     const user = req.dbUser!;
     try {
+      const contentMime = String(req.headers['content-type'] || 'application/octet-stream')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (!ALLOWED_VIDEO_UPLOAD_MIMES.has(contentMime)) {
+        return res.status(400).json({ error: 'Please upload an MP4, WebM, or MOV video.', code: 'INVALID_MIME' });
+      }
       const buf = req.body;
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
         return res.status(400).json({ error: 'Empty video file.' });
@@ -5729,6 +5892,16 @@ apiRouter.post(
       const posterName = `${baseId}-poster.jpg`;
       const rawPath = path.resolve(VIDEO_UPLOAD_DIR, rawFilename);
       await fs.promises.writeFile(rawPath, buf);
+      try {
+        await fs.promises.writeFile(
+          path.resolve(VIDEO_UPLOAD_DIR, `${baseId}.owner`),
+          JSON.stringify({ userId: user.id, baseId, createdAt: new Date().toISOString() }),
+          'utf8'
+        );
+      } catch {
+        await fs.promises.rm(rawPath, { force: true }).catch(() => {});
+        return res.status(500).json({ error: 'Could not record video ownership. Please retry upload.' });
+      }
 
       setImmediate(() => {
         void transcodeVideoInBackground({
@@ -5769,7 +5942,11 @@ apiRouter.post(
 apiRouter.get('/videos/media/:filename', async (req: Request, res: Response) => {
   const rawName = String(req.params.filename || '');
   const safeName = path.basename(rawName);
-  if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+  if (
+    safeName !== rawName ||
+    !/^[a-zA-Z0-9._-]+$/.test(safeName) ||
+    !/\.(mp4|mov|webm|jpg)$/i.test(safeName)
+  ) {
     return res.status(400).json({ error: 'Invalid filename.' });
   }
   const targetPath = path.resolve(VIDEO_UPLOAD_DIR, safeName);
@@ -5777,25 +5954,64 @@ apiRouter.get('/videos/media/:filename', async (req: Request, res: Response) => 
     return res.status(404).json({ error: 'Video not found.' });
   }
 
-  // Gate paid reel videos behind server-verified ownership/purchase
+  // Gate paid and unpublished reel videos behind server-verified ownership/purchase across ALL variants (Claude H1)
   try {
     const canonicalName = safeName
       .replace(/-480\.mp4$/i, '.mp4')
       .replace(/-poster\.jpg$/i, '.mp4');
-    const mediaUrl = `/api/videos/media/${canonicalName}`;
-    const [vid] = await db.select().from(videos).where(eq(videos.videoUrl, mediaUrl)).limit(1);
-    if (vid && vid.forSale && Number(vid.priceUsd) > 0) {
+    const baseId = extractLocalVideoBaseId(safeName);
+    const variantUrls = Array.from(
+      new Set([
+        `/api/videos/media/${canonicalName}`,
+        ...localVideoVariantUrls(baseId, safeName),
+      ])
+    );
+    const matchingVideos = await db
+      .select()
+      .from(videos)
+      .where(inArray(videos.videoUrl, variantUrls));
+
+    if (matchingVideos.length === 0) {
+      // Unpublished local upload: allow preview only for its recorded uploader or admin.
+      const resolvedUser = await resolveOptionalAuthUser(req);
+      if (!resolvedUser) {
+        return res.status(401).json({ error: 'Sign in to preview your uploaded video.' });
+      }
+      const ownerId = readLocalVideoOwnerId(baseId);
+      if (resolvedUser.role !== 'admin' && ownerId !== resolvedUser.id) {
+        return res.status(403).json({ error: 'You do not have access to this uploaded file.' });
+      }
+    }
+
+    const paidRows = matchingVideos.filter((v) => v.forSale && Number(v.priceUsd) > 0);
+    if (paidRows.length > 0) {
       const resolvedUser = await resolveOptionalAuthUser(req);
       if (!resolvedUser) {
         return res.status(401).json({ error: 'Sign in and unlock this reel to watch.' });
       }
-      if (resolvedUser.role !== 'admin' && resolvedUser.id !== vid.sellerUserId) {
+      const requestedVideoIdRaw = req.query.videoId;
+      let targetPaidRows = paidRows;
+      if (requestedVideoIdRaw !== undefined && requestedVideoIdRaw !== '') {
+        const requestedVideoId = Number(requestedVideoIdRaw);
+        if (!Number.isInteger(requestedVideoId) || requestedVideoId <= 0) {
+          return res.status(400).json({ error: 'Invalid video reference.' });
+        }
+        const specific = paidRows.find((v) => v.id === requestedVideoId);
+        if (!specific) {
+          return res.status(403).json({ error: 'This media file does not belong to the requested listing.' });
+        }
+        targetPaidRows = [specific];
+      }
+      const isAuthorizedOwnerOrAdmin =
+        resolvedUser.role === 'admin' || targetPaidRows.every((v) => resolvedUser.id === v.sellerUserId);
+      if (!isAuthorizedOwnerOrAdmin) {
+        const paidIds = targetPaidRows.map((v) => v.id);
         const [paid] = await db
           .select({ id: videoSales.id })
           .from(videoSales)
           .where(
             and(
-              eq(videoSales.videoId, vid.id),
+              inArray(videoSales.videoId, paidIds),
               eq(videoSales.buyerUserId, resolvedUser.id),
               eq(videoSales.status, 'paid')
             )
@@ -5942,12 +6158,81 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
     }
     const cleanTitle = (rawCaption || 'Untitled Reel').slice(0, 140);
 
-    const cleanUrl = String(videoUrl || '').trim();
+    let cleanUrl = String(videoUrl || '').trim();
+    if (!cleanUrl) {
+      return res.status(400).json({ error: 'A valid video URL is required.' });
+    }
     if (cleanUrl && !cleanUrl.startsWith('/api/videos/media/') && !cleanUrl.startsWith('https://')) {
       return res.status(400).json({ error: 'Invalid video URL.' });
     }
 
+    // Claude H1: Prevent users from relisting another creator's uploaded video URL or variant.
+    if (cleanUrl.startsWith('/api/videos/media/')) {
+      const rawTail = cleanUrl.slice('/api/videos/media/'.length).split(/[?#]/)[0];
+      const requestedFile = path.basename(rawTail);
+      if (
+        !requestedFile ||
+        requestedFile !== rawTail ||
+        !/^[a-zA-Z0-9._-]+$/.test(requestedFile) ||
+        !/\.(mp4|mov|webm)$/i.test(requestedFile)
+      ) {
+        return res.status(400).json({ error: 'Invalid uploaded video filename.' });
+      }
+      const targetFile = path.resolve(VIDEO_UPLOAD_DIR, requestedFile);
+      if (!targetFile.startsWith(VIDEO_UPLOAD_DIR + path.sep) || !fs.existsSync(targetFile)) {
+        return res.status(404).json({ error: 'Uploaded video file was not found.' });
+      }
+      cleanUrl = `/api/videos/media/${requestedFile}`;
+      const baseId = extractLocalVideoBaseId(requestedFile);
+      const ownerId = readLocalVideoOwnerId(baseId);
+      if (user.role !== 'admin' && ownerId !== user.id) {
+        return res.status(403).json({ error: 'You can only publish videos that you uploaded.' });
+      }
+      const variantUrls = localVideoVariantUrls(baseId, requestedFile);
+      const [existingVariantRow] = await db
+        .select({ id: videos.id })
+        .from(videos)
+        .where(inArray(videos.videoUrl, variantUrls))
+        .limit(1);
+      if (existingVariantRow) {
+        return res.status(409).json({ error: 'This video file has already been published.' });
+      }
+    } else {
+      // External HTTPS URL: reject duplicate URLs (and duplicate Supabase Storage object paths).
+      let parsedExternal: URL;
+      try {
+        parsedExternal = new URL(cleanUrl);
+      } catch {
+        return res.status(400).json({ error: 'Invalid video URL.' });
+      }
+      if (parsedExternal.protocol !== 'https:') {
+        return res.status(400).json({ error: 'External video URLs must use HTTPS.' });
+      }
+      const [exactDup] = await db
+        .select({ id: videos.id })
+        .from(videos)
+        .where(eq(videos.videoUrl, cleanUrl))
+        .limit(1);
+      if (exactDup) {
+        return res.status(409).json({ error: 'This video URL has already been published.' });
+      }
+      const normalizedExternal = `${parsedExternal.origin}${parsedExternal.pathname}`;
+      if (parsedExternal.pathname.includes('/storage/v1/object/')) {
+        const [storageDup] = await db
+          .select({ id: videos.id })
+          .from(videos)
+          .where(sql`split_part(${videos.videoUrl}, '?', 1) = ${normalizedExternal}`)
+          .limit(1);
+        if (storageDup) {
+          return res.status(409).json({ error: 'This video file has already been published.' });
+        }
+      }
+    }
+
     if (wantsToSell) {
+      if (!hasAgreed) {
+        return res.status(400).json({ error: 'You must agree to the creator selling terms before listing a paid reel.' });
+      }
       if (!Number.isFinite(numericPrice) || numericPrice < 1 || numericPrice > 50) {
         return res.status(400).json({ error: 'Set a price between $1 and $50 USD.' });
       }
@@ -5979,7 +6264,7 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
         videoUrl: cleanUrl,
         priceUsd: wantsToSell ? Number(numericPrice.toFixed(2)) : 0,
         forSale: wantsToSell,
-        agreedToSell: wantsToSell ? hasAgreed || true : false,
+        agreedToSell: wantsToSell ? hasAgreed : false,
         status,
         views: 0,
         sales: 0,
@@ -5992,7 +6277,10 @@ apiRouter.post('/videos', requireAuth, async (req: AuthRequest, res: Response) =
       moderationReasons: flagged ? ['Safety review queued'] : wantsToSell ? ['Exclusive check before sale'] : [],
       flags: { childFlag, copyrightFlag, watermarkFlag },
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === '23505' || error?.cause?.code === '23505') {
+      return res.status(409).json({ error: 'This video file has already been published.' });
+    }
     console.error('Create video listing error:', error);
     res.status(500).json({ error: 'Failed to publish video.' });
   }
@@ -6614,8 +6902,11 @@ apiRouter.delete('/videos/:id', requireAuth, async (req: AuthRequest, res: Respo
       }
     };
     tryUnlink(vid.videoUrl);
-    if (vid.videoUrl.startsWith('/api/videos/media/') && vid.videoUrl.endsWith('.mp4')) {
-      tryUnlink(vid.videoUrl.replace(/\.mp4$/i, '-poster.jpg'));
+    if (vid.videoUrl.startsWith('/api/videos/media/')) {
+      const deletedBaseId = extractLocalVideoBaseId(vid.videoUrl.slice('/api/videos/media/'.length));
+      for (const suffix of ['.mp4', '.mov', '.webm', '-raw.mp4', '-raw.mov', '-raw.webm', '-480.mp4', '-poster.jpg', '.owner']) {
+        tryUnlink(`/api/videos/media/${deletedBaseId}${suffix}`);
+      }
     }
 
     if (req.dbUser!.role === 'admin' && vid.sellerUserId !== req.dbUser!.id) {

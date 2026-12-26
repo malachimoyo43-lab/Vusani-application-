@@ -15,6 +15,19 @@ const offlineListeners = new Set<(offline: boolean) => void>();
 
 export const API_BASE = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
+export type RequestPhase = 'idle' | 'loading' | 'success' | 'error';
+
+export type RequestState<T = unknown> = {
+  phase: RequestPhase;
+  data: T | null;
+  error: string | null;
+  offline: boolean;
+};
+
+export function createIdleRequestState<T = unknown>(): RequestState<T> {
+  return { phase: 'idle', data: null, error: null, offline: false };
+}
+
 export class BackendUnavailableError extends Error {
   readonly isBackendUnavailable = true;
   constructor(message = 'Offline mode - saved locally') {

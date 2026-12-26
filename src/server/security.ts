@@ -61,6 +61,17 @@ export function normalizeUserText(input: unknown, maxLen: number): string {
   return s.slice(0, maxLen);
 }
 
+export const MAX_AI_PROMPT_CHARS = 12_000;
+
+/** Reject unexpected keys on strict write endpoints (returns the first disallowed key, or null). */
+export function findUnknownKey(body: unknown, allowedKeys: ReadonlySet<string>): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  for (const key of Object.keys(body as Record<string, unknown>)) {
+    if (!allowedKeys.has(key)) return key;
+  }
+  return null;
+}
+
 /** Check display/user name against reserved impersonation words and invisible lookalikes. */
 export function isReservedName(name: string): boolean {
   const folded = normalizeUserText(name, 80)

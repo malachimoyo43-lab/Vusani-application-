@@ -36,11 +36,27 @@ test('Mobile transport configs disable cleartext, wildcard navigation, and mixed
   assert.doesNotMatch(netCfg, /cleartextTrafficPermitted="true"/);
 });
 
-test('SESSION_SECRET fails closed in production when missing or under 32 bytes', () => {
+test('SESSION_SECRET fails closed in production when missing or under 32 bytes and is enforced at server startup', () => {
   const script = `
     import { getSessionSecret } from './src/lib/session.ts';
     getSessionSecret();
   `;
+  const missingEnv = { ...process.env, NODE_ENV: 'production' };
+  delete missingEnv.SESSION_SECRET;
+  assert.throws(() => {
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: missingEnv,
+      stdio: 'pipe',
+    });
+  });
+
+  assert.throws(() => {
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, NODE_ENV: 'production', SESSION_SECRET: '   ' },
+      stdio: 'pipe',
+    });
+  });
+
   assert.throws(() => {
     execFileSync(process.execPath, ['--input-type=module', '-e', script], {
       env: { ...process.env, NODE_ENV: 'production', SESSION_SECRET: 'too-short' },
@@ -57,6 +73,16 @@ test('SESSION_SECRET fails closed in production when missing or under 32 bytes',
     }
   );
   assert.equal(validOut.trim(), '32');
+
+  const serverSrc = read('server.ts');
+  assert.match(serverSrc, /import\s*\{\s*getSessionSecret\s*\}\s*from\s*'\.\/src\/lib\/session\.ts'/);
+  const startIdx = serverSrc.indexOf('async function startServer()');
+  const secretIdx = serverSrc.indexOf('getSessionSecret();', startIdx);
+  const schemaIdx = serverSrc.indexOf('await ensureMarketplaceSchema();', startIdx);
+  const listenIdx = serverSrc.indexOf('app.listen(', startIdx);
+  assert.ok(startIdx !== -1 && secretIdx > startIdx, 'getSessionSecret() must be called inside startServer()');
+  assert.ok(secretIdx < schemaIdx && secretIdx < listenIdx, 'getSessionSecret() must run before schema setup and app.listen()');
+  assert.doesNotMatch(serverSrc, /function\s+getSessionSecret/);
 });
 
 test('Password policy enforces 12-128 chars with lowercase, uppercase, and digit', () => {

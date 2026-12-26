@@ -27,7 +27,6 @@ import { LandingPage } from './components/LandingPage.tsx';
 import { DashboardHome } from './components/DashboardHome.tsx';
 import type { BusinessSubTool } from './components/BusinessToolsView.tsx';
 import type { MarketplaceSubTab } from './components/MarketplaceHubView.tsx';
-import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { useAppMode } from './lib/appMode.ts';
 import { FEATURE_FLAGS } from './lib/featureFlags.ts';
 
@@ -97,7 +96,6 @@ import { TopBarOnScroll, useTopBar } from './components/TopBarOnScroll.tsx';
 import { LAYERS, useHasOpenOverlay } from './lib/motion.ts';
 import { useResponsive } from './hooks/useResponsive.ts';
 import { getSafeArea, scale } from './lib/responsive.ts';
-import { getUserMemory } from './lib/assistantMemory.ts';
 import { claimDailyLoginCredits, getAiCreditsState } from './lib/aiCredits.ts';
 import { touchStreak } from './lib/streaks.ts';
 
@@ -207,7 +205,6 @@ const VusaniShell: React.FC = () => {
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [quickPanelOpen, setQuickPanelOpen] = useState(false);
   const [appMode] = useAppMode();
-  const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
@@ -222,12 +219,7 @@ const VusaniShell: React.FC = () => {
   const safeBusinesses = Array.isArray(businesses) ? businesses : [];
 
   useEffect(() => {
-    if (!profile) {
-      setNeedsOnboarding(false);
-      return;
-    }
-    const mem = getUserMemory(profile.uid);
-    setNeedsOnboarding(!mem.onboardingCompleted);
+    if (!profile) return;
     touchStreak(false);
     const loginBonus = claimDailyLoginCredits();
     if (loginBonus.claimed) {
@@ -647,16 +639,6 @@ const VusaniShell: React.FC = () => {
         theme={theme}
         toggleTheme={toggleTheme}
       />
-
-      {needsOnboarding && (
-        <OnboardingModal
-          userName={profile.displayName || 'Founder'}
-          onComplete={() => {
-            setNeedsOnboarding(false);
-            notify('🎉 Memory saved! Vusani is personalized for your business.', 'success');
-          }}
-        />
-      )}
 
       {toast && <ToastBanner toast={toast} />}
     </div>
