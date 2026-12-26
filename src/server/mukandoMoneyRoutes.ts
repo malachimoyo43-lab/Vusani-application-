@@ -225,7 +225,7 @@ export async function settleMukandoContribution(params: {
       const feeUsd = MUKANDO_PAYOUT_FEE_USD;
       const netAmountUsd = roundMoneyUsd(round.poolTotalUsd - feeUsd);
       if (netAmountUsd > 0) {
-        const payoutRef = `VUSPAY-${updated.groupId}-${updated.cycleNumber}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const payoutRef = `VUSPAY-${updated.groupId}-${updated.cycleNumber}-${Date.now()}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
         const [queued] = await tx
           .insert(mukandoPayouts)
           .values({
@@ -313,17 +313,33 @@ router.post(
         });
       }
 
-      const reference = `VUSANI-${Date.now()}-${user.id}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      // Never overwrite an active PENDING contribution's reference — a late webhook for the old prompt would return 404!
+      if (existing && existing.status === 'PENDING' && existing.pollUrl) {
+        return res.status(409).json({
+          error: 'A payment prompt is already pending for this Mukando round. Complete or check it before starting a new one.',
+          reference: existing.reference,
+          pollUrl: existing.pollUrl,
+          status: 'PENDING',
+        });
+      }
+
+      const reference = `VUSANI-${Date.now()}-${user.id}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
       let pollUrl = '';
       let browserUrl: string | null = null;
       let instructions = 'Waiting for Paynow merchant keys on the server. Contribution saved as PENDING; no money moved.';
       let gatewayConfigured = false;
 
+      if (env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY && !(env.APP_URL || '').trim()) {
+        return res.status(503).json({
+          error: 'APP_URL is not configured on the server. Refusing to build payment callback URLs from request headers.',
+        });
+      }
+
       // Persist PENDING contribution BEFORE contacting Paynow so a fast webhook never misses the row.
       let contribId: number;
       if (existing) {
-        await db
+        const [resetRow] = await db
           .update(mukandoContributions)
           .set({
             reference,
@@ -333,8 +349,21 @@ router.post(
             phone: cleanPhone,
             pollUrl: '',
           })
-          .where(and(eq(mukandoContributions.id, existing.id), or(eq(mukandoContributions.status, 'PENDING'), eq(mukandoContributions.status, 'FAILED'))));
-        contribId = existing.id;
+          .where(
+            and(
+              eq(mukandoContributions.id, existing.id),
+              or(eq(mukandoContributions.status, 'FAILED'), and(eq(mukandoContributions.status, 'PENDING'), eq(mukandoContributions.pollUrl, '')))
+            )
+          )
+          .returning({ id: mukandoContributions.id });
+        if (!resetRow) {
+          return res.status(409).json({
+            error: 'Contribution status changed. Please refresh and check before retrying.',
+            reference: existing.reference,
+            status: existing.status,
+          });
+        }
+        contribId = resetRow.id;
       } else {
         const [inserted] = await db
           .insert(mukandoContributions)
@@ -355,7 +384,8 @@ router.post(
 
       if (env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY) {
         gatewayConfigured = true;
-        const baseAppUrl = env.APP_URL || `${req.protocol}://${req.get('host')}`;
+        // Never derive payment callback URLs from untrusted Host header.
+        const baseAppUrl = env.APP_URL.replace(/\/+$/, '');
         const returnUrl = env.PAYNOW_RETURN_URL || `${baseAppUrl}/#/ecosystem`;
         const resultUrl = `${baseAppUrl}/api/paynow/webhook`;
 
@@ -385,6 +415,7 @@ router.post(
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: bodyParams.toString(),
+            signal: AbortSignal.timeout(15000),
           });
           const rawText = await pnRes.text();
           parsed = parsePaynowFormResponse(rawText);
@@ -495,7 +526,10 @@ router.post(
         return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
       }
 
-      const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
+      const pollRes = await fetch(parsedPoll.toString(), {
+        method: 'GET',
+        signal: AbortSignal.timeout(15000),
+      });
       const rawPoll = await pollRes.text();
       const fields = parsePaynowFormResponse(rawPoll);
       const pnStatus = (fields.status || '').toLowerCase();
@@ -509,7 +543,7 @@ router.post(
         });
       }
 
-      if (pnStatus === 'paid' && !verifyPaynowSignature(fields, env.PAYNOW_INTEGRATION_KEY || '')) {
+      if (isPaynowPaidStatus(pnStatus) && !verifyPaynowSignature(fields, env.PAYNOW_INTEGRATION_KEY || '')) {
         return res.status(502).json({
           paid: false,
           error: 'Payment provider response could not be verified.',
@@ -571,6 +605,11 @@ router.post(
       const providerStatus = String(body.status || '').trim();
       const amountRaw = body.amount;
       const paidAmountUsd = amountRaw !== undefined ? Number(amountRaw) : undefined;
+      const currencyRaw = body.currency !== undefined ? String(body.currency).trim().toUpperCase() : 'USD';
+
+      if (currencyRaw && currencyRaw !== 'USD') {
+        return res.status(400).send('Unsupported currency');
+      }
 
       if (!isValidPaymentReference(reference)) {
         return res.status(400).send('Invalid reference');
@@ -719,7 +758,7 @@ router.post(
 
       const feeUsd = MUKANDO_PAYOUT_FEE_USD;
       const netAmountUsd = roundMoneyUsd(round.poolTotalUsd - feeUsd);
-      const payoutRef = `VUSPAY-${groupIdStr}-${cycleNumber}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const payoutRef = `VUSPAY-${groupIdStr}-${cycleNumber}-${Date.now()}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
       const [queued] = await db
         .insert(mukandoPayouts)
@@ -1050,6 +1089,104 @@ router.post(
         .where(and(eq(mukandoPayouts.id, payoutId), eq(mukandoPayouts.status, 'SENDING')))
         .catch(() => {});
       return res.status(500).json({ error: 'Payout dispatch encountered an error; reconcile before retrying.' });
+    }
+  }
+);
+
+/**
+ * POST /api/mukando/payouts/:id/reconcile (Admin only)
+ * State machine: RECONCILIATION_REQUIRED -> SENT | FAILED with mandatory audit record.
+ */
+router.post(
+  '/mukando/payouts/:id/reconcile',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const payoutId = Number(req.params.id);
+    const resolution = String(req.body?.resolution || '').trim().toUpperCase();
+    const providerRef = String(req.body?.providerReference || '').trim().slice(0, 120);
+    const note = String(req.body?.note || '').trim().slice(0, 240);
+
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Valid payout ID required.' });
+    }
+    if (resolution !== 'SENT' && resolution !== 'FAILED') {
+      return res.status(400).json({ error: 'Resolution must be SENT or FAILED.' });
+    }
+    if (resolution === 'SENT' && !providerRef) {
+      return res.status(400).json({ error: 'A verified providerReference is required to reconcile as SENT.' });
+    }
+    if (!note) {
+      return res.status(400).json({ error: 'A reconciliation note is required for the audit log.' });
+    }
+
+    try {
+      const outcome = await db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(mukandoPayouts)
+          .set({
+            status: resolution,
+            providerReference: resolution === 'SENT' ? providerRef : undefined,
+            lastError: resolution === 'FAILED' ? `Reconciled FAILED: ${note}` : '',
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(mukandoPayouts.id, payoutId),
+              eq(mukandoPayouts.status, 'RECONCILIATION_REQUIRED')
+            )
+          )
+          .returning();
+
+        if (!updated) return null;
+
+        if (resolution === 'SENT') {
+          const payoutRef = updated.reference || `VUSPAY-${updated.id}`;
+          await tx
+            .insert(walletLedger)
+            .values([
+              {
+                userId: updated.recipientUserId,
+                groupId: updated.groupId,
+                cycleNumber: updated.cycleNumber,
+                type: 'PAYOUT',
+                direction: 'DEBIT',
+                amountUsd: roundMoneyUsd(updated.amountUsd),
+                reference: payoutRef,
+                metadataJson: { providerReference: providerRef, reconciledBy: req.dbUser!.id, note },
+              },
+              {
+                userId: updated.recipientUserId,
+                groupId: updated.groupId,
+                cycleNumber: updated.cycleNumber,
+                type: 'FEE',
+                direction: 'DEBIT',
+                amountUsd: roundMoneyUsd(updated.feeUsd),
+                reference: payoutRef,
+                metadataJson: { feeType: 'mukando_payout_fee', providerReference: providerRef, reconciledBy: req.dbUser!.id },
+              },
+            ])
+            .onConflictDoNothing();
+        }
+
+        await tx.insert(adminAuditLogs).values({
+          adminUserId: req.dbUser!.id,
+          action: resolution === 'SENT' ? 'mukando_payout_reconciled_sent' : 'mukando_payout_reconciled_failed',
+          targetType: 'mukando_payout',
+          targetId: String(updated.id),
+          detailsJson: { from: 'RECONCILIATION_REQUIRED', to: resolution, providerRef: providerRef || null, note },
+        });
+
+        return updated;
+      });
+
+      if (!outcome) {
+        return res.status(409).json({ error: 'Payout is not in RECONCILIATION_REQUIRED state.' });
+      }
+      return res.json({ status: outcome.status, payout: outcome });
+    } catch (err) {
+      console.error('Reconcile Mukando payout error:', err);
+      return res.status(500).json({ error: 'Could not reconcile payout.' });
     }
   }
 );

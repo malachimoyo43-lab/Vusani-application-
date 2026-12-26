@@ -117,6 +117,14 @@ import {
   MAX_AI_PROMPT_CHARS,
   normalizeUserText,
 } from './security.ts';
+import {
+  clearLoginFailures,
+  countActiveLoginLockouts,
+  getLoginFailureState,
+  pruneExpiredLoginFailures,
+  recordLoginFailure,
+} from './rateLimitStore.ts';
+import { getStorageHealthReport } from './storageAdapter.ts';
 
 export const apiRouter = Router();
 
@@ -491,9 +499,13 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
   }
 });
 
-const loginFailures = new Map<string, { count: number; resetAt: number }>();
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+// Periodically prune expired login lockout entries from PostgreSQL.
+setInterval(() => {
+  void pruneExpiredLoginFailures();
+}, 60 * 60 * 1000).unref();
 
 apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
@@ -505,13 +517,10 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const now = Date.now();
     const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
-    const attemptKey = `${normalizedEmail}::${clientIp}`;
-    const failEntry = loginFailures.get(attemptKey) || loginFailures.get(normalizedEmail);
-    if (failEntry && failEntry.resetAt > now && failEntry.count >= LOGIN_MAX_FAILURES) {
-      const retryAfterSec = Math.max(1, Math.ceil((failEntry.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSec));
+    const lockState = await getLoginFailureState(normalizedEmail, clientIp);
+    if (lockState.locked) {
+      res.setHeader('Retry-After', String(lockState.retryAfterSec));
       return res.status(429).json({
         error: 'Too many failed sign-in attempts for this account. Please wait before trying again.',
         code: 'ACCOUNT_LOCKED_TEMP',
@@ -525,17 +534,11 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
       .limit(1);
 
     if (!found || !found.passwordHash || !verifyPassword(rawPassword, found.passwordHash)) {
-      const emailPrev = loginFailures.get(normalizedEmail);
-      const nextEmail = emailPrev && emailPrev.resetAt > now ? emailPrev : { count: 0, resetAt: now + LOGIN_LOCKOUT_MS };
-      loginFailures.set(normalizedEmail, { count: nextEmail.count + 1, resetAt: nextEmail.resetAt });
-      const pairPrev = loginFailures.get(attemptKey);
-      const nextPair = pairPrev && pairPrev.resetAt > now ? pairPrev : { count: 0, resetAt: now + LOGIN_LOCKOUT_MS };
-      loginFailures.set(attemptKey, { count: nextPair.count + 1, resetAt: nextPair.resetAt });
+      await recordLoginFailure(normalizedEmail, clientIp, LOGIN_LOCKOUT_MS);
       return res.status(401).json({ error: 'Invalid Vusani account email or password.' });
     }
 
-    loginFailures.delete(normalizedEmail);
-    loginFailures.delete(attemptKey);
+    await clearLoginFailures(normalizedEmail, clientIp);
 
     if (found.isSuspended) {
       return res.status(403).json({
@@ -1523,25 +1526,32 @@ apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthRequest, res: R
 });
 
 apiRouter.post('/ai/dashboard-insights', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
+    const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
+    if (!quota.allowed) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
     const { businessName, industry, revenueUsd, expensesUsd, txCount, plansCount } = req.body ?? {};
     const insights = await generateDashboardInsightsAI({
-      businessName: businessName || 'My Venture',
-      industry: industry || 'SME Commerce',
-      revenueUsd: Number(revenueUsd || 0),
-      expensesUsd: Number(expensesUsd || 0),
-      txCount: Number(txCount || 0),
-      plansCount: Number(plansCount || 0),
+      businessName: String(businessName || 'My Venture').slice(0, 120),
+      industry: String(industry || 'SME Commerce').slice(0, 80),
+      revenueUsd: Number.isFinite(Number(revenueUsd)) ? Number(revenueUsd) : 0,
+      expensesUsd: Number.isFinite(Number(expensesUsd)) ? Number(expensesUsd) : 0,
+      txCount: Number.isFinite(Number(txCount)) ? Number(txCount) : 0,
+      plansCount: Number.isFinite(Number(plansCount)) ? Number(plansCount) : 0,
     });
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
+    reserved = false;
     res.json({ insights });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('AI dashboard insights error:', error);
-    res.status(502).json({ error: error.message || 'AI insights unavailable.' });
+    res.status(502).json({ error: 'AI insights unavailable.' });
   }
 });
 
@@ -1586,6 +1596,15 @@ async function reserveAiQuota(userId: number, limit: number): Promise<boolean> {
     .where(and(eq(users.id, userId), sql`${users.aiQueriesUsed} < ${limit}`))
     .returning({ id: users.id });
   return Boolean(reserved);
+}
+
+/** Release a previously reserved AI credit if the upstream provider fails before returning a result (Phase 7). */
+async function refundAiQuota(userId: number): Promise<void> {
+  await db
+    .update(users)
+    .set({ aiQueriesUsed: sql`GREATEST(${users.aiQueriesUsed} - 1, 0)` })
+    .where(eq(users.id, userId))
+    .catch(() => {});
 }
 
 apiRouter.get('/ai/conversations', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -1674,6 +1693,7 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
         error: `Monthly AI quota reached (${quota.limit}/${quota.limit}). Upgrade your plan in Profile > Subscriptions.`,
       });
     }
+    let quotaReserved = true;
 
     let convId = conversationId ? Number(conversationId) : null;
     if (convId) {
@@ -1723,17 +1743,26 @@ apiRouter.post('/ai/chat', requireAuth, async (req: AuthRequest, res: Response) 
       attachmentName: attachmentName ? String(attachmentName) : null,
     });
 
-    const reply = await generateChatResponse({
-      history: historyRows.map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: m.content,
-      })),
-      message: String(message),
-      mode: mode === 'market_educator' ? 'market_educator' : 'business',
-      businessContext,
-      attachmentBase64,
-      attachmentMimeType,
-    });
+    let reply: string;
+    try {
+      reply = await generateChatResponse({
+        history: historyRows.map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.content,
+        })),
+        message: String(message),
+        mode: mode === 'market_educator' ? 'market_educator' : 'business',
+        businessContext,
+        attachmentBase64,
+        attachmentMimeType,
+      });
+    } catch (providerErr) {
+      if (quotaReserved) {
+        await refundAiQuota(user.id);
+        quotaReserved = false;
+      }
+      throw providerErr;
+    }
 
     const [assistantMsg] = await db
       .insert(aiMessages)
@@ -1833,22 +1862,28 @@ apiRouter.post('/ai/chat/stream', requireAuth, async (req: AuthRequest, res: Res
 
     res.write(`data: ${JSON.stringify({ type: 'meta', conversationId: convId })}\n\n`);
 
-    const fullReply = await streamChatResponse(
-      {
-        history: historyRows.map((m) => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content,
-        })),
-        message: String(message),
-        mode: mode === 'market_educator' ? 'market_educator' : 'business',
-        businessContext,
-        attachmentBase64,
-        attachmentMimeType,
-      },
-      (chunkText) => {
-        res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunkText })}\n\n`);
-      }
-    );
+    let fullReply: string;
+    try {
+      fullReply = await streamChatResponse(
+        {
+          history: historyRows.map((m) => ({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            content: m.content,
+          })),
+          message: String(message),
+          mode: mode === 'market_educator' ? 'market_educator' : 'business',
+          businessContext,
+          attachmentBase64,
+          attachmentMimeType,
+        },
+        (chunkText) => {
+          res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunkText })}\n\n`);
+        }
+      );
+    } catch (providerErr) {
+      await refundAiQuota(user.id);
+      throw providerErr;
+    }
 
     const [assistantMsg] = await db
       .insert(aiMessages)
@@ -1886,8 +1921,9 @@ apiRouter.get('/ai/provider-status', (_req: Request, res: Response) => {
 });
 
 apiRouter.post('/chat', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
@@ -1897,6 +1933,13 @@ apiRouter.post('/chat', requireAuth, async (req: AuthRequest, res: Response) => 
     if (!cleanMsg) {
       return res.status(400).json({ error: 'Message cannot be empty.' });
     }
+    if (cleanMsg.length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Message exceeds the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
     // Ignore untrusted client-supplied system prompts; derive behavior strictly from server allowlisted mode.
     const replyText = await generateChatResponse({
       history: Array.isArray(history) ? history.slice(-8) : [],
@@ -1905,10 +1948,7 @@ apiRouter.post('/chat', requireAuth, async (req: AuthRequest, res: Response) => 
       attachmentBase64: typeof attachmentBase64 === 'string' ? attachmentBase64 : undefined,
       attachmentMimeType: typeof attachmentMimeType === 'string' ? attachmentMimeType : undefined,
     });
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
+    reserved = false;
     res.json({
       reply: {
         id: Date.now(),
@@ -1918,14 +1958,16 @@ apiRouter.post('/chat', requireAuth, async (req: AuthRequest, res: Response) => 
       },
     });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('Chat route error:', error);
-    res.status(502).json({ error: error?.message || 'AI Assistant could not respond.' });
+    res.status(502).json({ error: 'AI Assistant could not respond.' });
   }
 });
 
 apiRouter.post('/ai/tts', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
@@ -1935,6 +1977,10 @@ apiRouter.post('/ai/tts', requireAuth, async (req: AuthRequest, res: Response) =
     if (!raw) {
       return res.status(400).json({ error: 'Text is required for speech generation.' });
     }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
+    }
     const audio = await synthesizeNaturalSpeech({
       text: raw.slice(0, 900),
       voice: typeof voice === 'string' ? voice : 'Kore',
@@ -1942,20 +1988,19 @@ apiRouter.post('/ai/tts', requireAuth, async (req: AuthRequest, res: Response) =
       language: typeof language === 'string' ? language.slice(0, 16) : 'en-US',
       expressive: Boolean(expressive),
     });
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
+    reserved = false;
     res.json(audio);
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('AI TTS error:', error);
-    res.status(503).json({ error: error?.message || 'Voice synthesis unavailable.' });
+    res.status(503).json({ error: 'Voice synthesis unavailable.' });
   }
 });
 
 apiRouter.post('/ai/call-reply', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
@@ -1964,6 +2009,13 @@ apiRouter.post('/ai/call-reply', requireAuth, async (req: AuthRequest, res: Resp
     const cleanMsg = String(message || '').trim();
     if (!cleanMsg) {
       return res.status(400).json({ error: 'Message is required.' });
+    }
+    if (cleanMsg.length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Message exceeds the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
     }
     const voicePrompt = `PHONE CALL SPEECH RULES (CRITICAL):
 - You are talking OUT LOUD on a live voice call like a real human friend and Zimbabwe business partner.
@@ -1977,16 +2029,14 @@ apiRouter.post('/ai/call-reply', requireAuth, async (req: AuthRequest, res: Resp
       mode: 'business',
       customSystemPrompt: voicePrompt,
     });
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
+    reserved = false;
     const cfg = getOpenSourceAiConfig();
     res.json({
       replyText,
       provider: cfg.enabled ? `opensource:${cfg.model}` : 'studio-ai',
     });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('AI call reply error:', error);
     res.status(503).json({ error: 'Voice AI is temporarily unavailable. Please try again.' });
   }
@@ -2009,8 +2059,9 @@ apiRouter.get('/business-plans', requireAuth, async (req: AuthRequest, res: Resp
 });
 
 apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
@@ -2019,6 +2070,14 @@ apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest,
     const { businessName, industry, location, currency, description, targetMarket, availableCapital, objectives, businessId } = req.body ?? {};
     if (!businessName || !industry || !description || !targetMarket || !availableCapital || !objectives) {
       return res.status(400).json({ error: 'Please complete all required business plan fields.' });
+    }
+    const combinedLen = String(description).length + String(targetMarket).length + String(objectives).length;
+    if (combinedLen > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Business plan inputs exceed the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) {
+      return res.status(429).json({ error: 'Monthly AI quota reached.' });
     }
 
     const sections = await generateBusinessPlanAI({
@@ -2032,11 +2091,12 @@ apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest,
       objectives: String(objectives),
     });
 
+    const ownedBusinessId = await verifyOwnedBusinessId(user.id, businessId);
     const [created] = await db
       .insert(businessPlans)
       .values({
         userId: user.id,
-        businessId: businessId ? Number(businessId) : null,
+        businessId: ownedBusinessId,
         businessName: String(businessName),
         industry: String(industry),
         location: String(location || 'Harare, Zimbabwe'),
@@ -2048,11 +2108,7 @@ apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest,
       })
       .returning();
 
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
-
+    reserved = false;
     await awardUserXp(user.id, 150, {
       key: 'business_planner',
       title: 'BUSINESS PLANNER',
@@ -2061,8 +2117,9 @@ apiRouter.post('/business-plans/generate', requireAuth, async (req: AuthRequest,
 
     res.status(201).json({ plan: created });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('Generate plan error:', error);
-    res.status(502).json({ error: error.message || 'Failed to generate business plan.' });
+    res.status(502).json({ error: 'Failed to generate business plan.' });
   }
 });
 
@@ -2107,12 +2164,19 @@ apiRouter.get('/ideas', requireAuth, async (req: AuthRequest, res: Response) => 
 });
 
 apiRouter.post('/ideas/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) return res.status(429).json({ error: 'Monthly AI quota reached.' });
 
     const { capitalTier = 'low', industry = '', location = 'Harare, Zimbabwe', skills = '' } = req.body ?? {};
+    if (String(industry).length + String(skills).length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Idea inputs exceed the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) return res.status(429).json({ error: 'Monthly AI quota reached.' });
+
     const generated = await generateBusinessIdeasAI({
       capitalTier: capitalTier === 'zero' || capitalTier === 'growth' ? capitalTier : 'low',
       industry: String(industry),
@@ -2138,11 +2202,7 @@ apiRouter.post('/ideas/generate', requireAuth, async (req: AuthRequest, res: Res
       )
       .returning();
 
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
-
+    reserved = false;
     await awardUserXp(user.id, 100, {
       key: 'first_business_idea',
       title: 'FIRST BUSINESS IDEA',
@@ -2151,8 +2211,9 @@ apiRouter.post('/ideas/generate', requireAuth, async (req: AuthRequest, res: Res
 
     res.status(201).json({ ideas: savedRows });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('Generate ideas error:', error);
-    res.status(502).json({ error: error.message || 'Failed to generate ideas.' });
+    res.status(502).json({ error: 'Failed to generate ideas.' });
   }
 });
 
@@ -2354,8 +2415,9 @@ apiRouter.get('/creative', requireAuth, async (req: AuthRequest, res: Response) 
 });
 
 apiRouter.post('/creative/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) return res.status(429).json({ error: 'Monthly AI quota reached.' });
 
@@ -2363,6 +2425,11 @@ apiRouter.post('/creative/generate', requireAuth, async (req: AuthRequest, res: 
     if (!businessName || !offerDetails) {
       return res.status(400).json({ error: 'Business name and campaign details are required.' });
     }
+    if (String(offerDetails).length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Campaign details exceed the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) return res.status(429).json({ error: 'Monthly AI quota reached.' });
 
     const generated = await generateCreativeStudioAssetAI({
       businessName: String(businessName),
@@ -2412,11 +2479,7 @@ apiRouter.post('/creative/generate', requireAuth, async (req: AuthRequest, res: 
       })
       .returning();
 
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
-
+    reserved = false;
     await awardUserXp(user.id, 90, {
       key: 'marketing_creator',
       title: 'MARKETING CREATOR',
@@ -2425,8 +2488,9 @@ apiRouter.post('/creative/generate', requireAuth, async (req: AuthRequest, res: 
 
     res.status(201).json({ asset: created });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('Creative generation error:', error);
-    res.status(502).json({ error: error.message || 'Failed to generate creative asset.' });
+    res.status(502).json({ error: 'Failed to generate creative asset.' });
   }
 });
 
@@ -2447,8 +2511,9 @@ apiRouter.get('/documents', requireAuth, async (req: AuthRequest, res: Response)
 });
 
 apiRouter.post('/documents/generate', requireAuth, async (req: AuthRequest, res: Response) => {
+  let reserved = false;
+  const user = req.dbUser!;
   try {
-    const user = req.dbUser!;
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) return res.status(429).json({ error: 'Monthly AI quota reached.' });
 
@@ -2456,6 +2521,11 @@ apiRouter.post('/documents/generate', requireAuth, async (req: AuthRequest, res:
     if (!docType || !businessName || !details) {
       return res.status(400).json({ error: 'Document type, business name, and details are required.' });
     }
+    if (String(details).length > MAX_AI_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Document details exceed the ${MAX_AI_PROMPT_CHARS} character limit.` });
+    }
+    reserved = await reserveAiQuota(user.id, quota.limit);
+    if (!reserved) return res.status(429).json({ error: 'Monthly AI quota reached.' });
 
     const generated = await generateBusinessDocumentAI({
       docType: String(docType),
@@ -2479,17 +2549,14 @@ apiRouter.post('/documents/generate', requireAuth, async (req: AuthRequest, res:
       })
       .returning();
 
-    await db
-      .update(users)
-      .set({ aiQueriesUsed: sql`${users.aiQueriesUsed} + 1` })
-      .where(eq(users.id, user.id));
-
+    reserved = false;
     await awardUserXp(user.id, 60);
 
     res.status(201).json({ document: created });
   } catch (error: any) {
+    if (reserved) await refundAiQuota(user.id);
     console.error('Generate document error:', error);
-    res.status(502).json({ error: error.message || 'Failed to generate document.' });
+    res.status(502).json({ error: 'Failed to generate document.' });
   }
 });
 
@@ -3225,6 +3292,14 @@ apiRouter.post('/marketplace/reviews', requireAuth, async (req: AuthRequest, res
     if (listing.sellerUserId === req.dbUser!.id) {
       return res.status(403).json({ error: 'You cannot review your own listing.' });
     }
+    const [existingReview] = await db
+      .select({ id: marketplaceReviews.id })
+      .from(marketplaceReviews)
+      .where(and(eq(marketplaceReviews.listingId, parsedListingId), eq(marketplaceReviews.userId, req.dbUser!.id)))
+      .limit(1);
+    if (existingReview) {
+      return res.status(409).json({ error: 'You have already reviewed this listing.' });
+    }
 
     const [created] = await db
       .insert(marketplaceReviews)
@@ -3353,7 +3428,10 @@ apiRouter.post('/connect/messages', requireAuth, async (req: AuthRequest, res: R
     if (rawVoice && !/^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(rawVoice)) {
       return res.status(400).json({ error: 'Invalid voice note format.' });
     }
-    const cleanVoice = rawVoice.slice(0, 2000000);
+    if (rawVoice && rawVoice.length > 2_000_000) {
+      return res.status(413).json({ error: 'Voice note exceeds the maximum allowed size.' });
+    }
+    const cleanVoice = rawVoice;
     const cleanDuration = Math.min(60, Math.max(0, Number(voiceDurationSec || 0)));
     const cleanRecipient = String(recipientBusiness || '').trim().slice(0, 120);
     const cleanSubject = String(subject || '').trim().slice(0, 140);
@@ -4457,12 +4535,8 @@ apiRouter.get(
       ]);
 
       const now = Date.now();
-      let activeLockedAccounts = 0;
-      for (const entry of loginFailures.values()) {
-        if (entry.resetAt > now && entry.count >= LOGIN_MAX_FAILURES) {
-          activeLockedAccounts += 1;
-        }
-      }
+      const activeLockedAccounts = await countActiveLoginLockouts(LOGIN_MAX_FAILURES);
+      const storageHealth = getStorageHealthReport();
 
       let activeChunkSessions = 0;
       let staleChunkSessions = 0;
@@ -4505,6 +4579,9 @@ apiRouter.get(
         uploads: {
           activeChunkSessions,
           staleChunkSessions,
+          storageMode: storageHealth.mode,
+          storageDurable: storageHealth.durable,
+          storageWarning: storageHealth.warning,
         },
         readinessNote:
           'Verify live payment provider credentials, outbound email delivery, durable object storage, and shared rate limiting before real-money launch.',
