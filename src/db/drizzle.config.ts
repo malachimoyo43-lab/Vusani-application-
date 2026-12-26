@@ -31,7 +31,9 @@ export default defineConfig({
     user: user,
     password: password,
     database: sqlDbName,
-    ssl: false,
+    ssl: process.env.SQL_CA_CERT
+      ? { ca: process.env.SQL_CA_CERT.replace(/\\n/g, '\n'), rejectUnauthorized: true }
+      : false,
   },
   verbose: true,
 });

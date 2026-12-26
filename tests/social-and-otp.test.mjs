@@ -103,3 +103,25 @@ test('LandingPage and GuestGateSheet expose Google, Apple, and Email OTP flows',
   const gateSheet = read('src/components/GuestGateSheet.tsx');
   assert.match(gateSheet, /SocialAuthButtons/);
 });
+
+test('first proof of email via OTP or social sign-in drops old password and invalidates prior sessions', () => {
+  const routes = read('src/server/routes.ts');
+  const otpVerify = routes.slice(
+    routes.indexOf("apiRouter.post('/auth/email-otp/verify'"),
+    routes.indexOf("apiRouter.post('/auth/upgrade-guest'")
+  );
+  assert.match(otpVerify, /CASE WHEN \$\{users\.emailVerified\} THEN \$\{users\.passwordHash\} ELSE NULL END/);
+  assert.match(otpVerify, /CASE WHEN \$\{users\.emailVerified\} THEN \$\{users\.sessionVersion\} ELSE \$\{users\.sessionVersion\} \+ 1 END/);
+
+  const social = read('src/server/socialAuth.ts');
+  const byEmailBlock = social.slice(
+    social.indexOf('if (byEmail) {'),
+    social.indexOf('if (!found) {', social.indexOf('if (byEmail) {'))
+  );
+  assert.match(byEmailBlock, /if \(!identity\.emailVerified\)/);
+  assert.match(byEmailBlock, /This email is not verified by the sign-in provider\./);
+  assert.match(byEmailBlock, /if \(!byEmail\.emailVerified\)/);
+  assert.match(byEmailBlock, /CASE WHEN \$\{users\.emailVerified\} THEN \$\{users\.passwordHash\} ELSE NULL END/);
+  assert.match(byEmailBlock, /CASE WHEN \$\{users\.emailVerified\} THEN \$\{users\.sessionVersion\} ELSE \$\{users\.sessionVersion\} \+ 1 END/);
+});
+

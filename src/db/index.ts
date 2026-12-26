@@ -35,6 +35,15 @@ export async function withDbRetry<T>(fn: () => Promise<T>, retries = 2, delayMs 
   throw lastErr;
 }
 
+export function sqlSsl() {
+  const ca = process.env.SQL_CA_CERT?.replace(/\\n/g, '\n');
+  if (ca) return { ca, rejectUnauthorized: true };
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[SECURITY] SQL_CA_CERT is not set: database traffic is not encrypted.');
+  }
+  return undefined;
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     global._postgresPool = new Pool({
@@ -42,6 +51,7 @@ export const createPool = () => {
       user: process.env.SQL_USER,
       password: process.env.SQL_PASSWORD,
       database: process.env.SQL_DB_NAME,
+      ssl: sqlSsl(),
       max: 10,
       connectionTimeoutMillis: 15000,
       idleTimeoutMillis: 30000,

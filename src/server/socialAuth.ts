@@ -370,11 +370,19 @@ async function upsertAndIssueSession(
       .where(and(sql`lower(${users.email}) = ${normalizedEmail}`, eq(users.isGuest, false)))
       .limit(1);
     if (byEmail) {
+      if (!identity.emailVerified) {
+        return { ok: false, error: 'This email is not verified by the sign-in provider.' };
+      }
       found = byEmail;
-      if (!byEmail.emailVerified && identity.emailVerified) {
+      if (!byEmail.emailVerified) {
         const [verifiedRow] = await db
           .update(users)
-          .set({ emailVerified: true })
+          .set({
+            emailVerified: true,
+            // First proof of this email: drop any old password and end old sessions.
+            passwordHash: sql`CASE WHEN ${users.emailVerified} THEN ${users.passwordHash} ELSE NULL END`,
+            sessionVersion: sql`CASE WHEN ${users.emailVerified} THEN ${users.sessionVersion} ELSE ${users.sessionVersion} + 1 END`,
+          })
           .where(eq(users.id, byEmail.id))
           .returning();
         if (verifiedRow) found = verifiedRow;

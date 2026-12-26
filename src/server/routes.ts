@@ -1086,7 +1086,12 @@ apiRouter.post('/auth/email-otp/verify', async (req: Request, res: Response) => 
 
       const [updated] = await tx
         .update(users)
-        .set({ emailVerified: true })
+        .set({
+          emailVerified: true,
+          // First proof of this email: drop any old password and end old sessions.
+          passwordHash: sql`CASE WHEN ${users.emailVerified} THEN ${users.passwordHash} ELSE NULL END`,
+          sessionVersion: sql`CASE WHEN ${users.emailVerified} THEN ${users.sessionVersion} ELSE ${users.sessionVersion} + 1 END`,
+        })
         .where(eq(users.id, consumed.userId))
         .returning();
 
