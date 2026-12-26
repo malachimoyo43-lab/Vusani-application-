@@ -104,11 +104,11 @@ test('Problem 10: rateLimitStore uses bounded emergency in-process throttle inst
   assert.doesNotMatch(src, /catch\s*\{[\s\S]*?return\s*\{\s*locked:\s*false/);
 });
 
-test('Problems 3 & 6: routes.ts wires server pricing catalog in /payments/initiate and ledger entry in /payments/webhook', () => {
+test('Problems 3 & 6: routes.ts wires server pricing catalog in /payments/initiate and double-entry ledger entry in /payments/webhook', () => {
   const src = fs.readFileSync('src/server/routes.ts', 'utf8');
   assert.match(src, /resolveServerPaymentPrice\(/);
-  assert.match(src, /entryType:\s*'payment_order_verified'/);
-  assert.match(src, /recordFinancialEntry\(tx,/);
+  assert.match(src, /creditEntryType:\s*'payment_order_verified'/);
+  assert.match(src, /recordDoubleEntry\(tx,/);
 });
 
 test('Problem 2: CI workflow validates lockfile, typecheck, tests, build, and backend bundle', () => {

@@ -52,6 +52,21 @@ export function getStorageHealthReport() {
   };
 }
 
+function sanitizeStorageObjectPath(objectPath: string): string | null {
+  const cleanPath = String(objectPath || '').trim().replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('\0') || cleanPath.includes('\\')) return null;
+  let decoded = cleanPath;
+  try {
+    decoded = decodeURIComponent(cleanPath);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) return null;
+  const segments = decoded.split('/');
+  if (segments.some((s) => !s || s === '.' || s === '..')) return null;
+  return cleanPath;
+}
+
 export async function createServerSignedReadUrl(
   objectPath: string,
   expiresInSeconds = 3600
@@ -60,8 +75,8 @@ export async function createServerSignedReadUrl(
   if (!cfg.url || !cfg.serviceRoleKey) {
     return { ok: false, error: 'Durable object storage is not configured on the server.' };
   }
-  const cleanPath = String(objectPath || '').replace(/^\/+/, '');
-  if (!cleanPath || cleanPath.includes('..')) {
+  const cleanPath = sanitizeStorageObjectPath(objectPath);
+  if (!cleanPath) {
     return { ok: false, error: 'Invalid storage object path.' };
   }
   const safeTtl = Math.min(86400, Math.max(60, Math.floor(expiresInSeconds)));
@@ -98,8 +113,8 @@ export async function deleteServerStorageObject(
   if (!cfg.url || !cfg.serviceRoleKey) {
     return { ok: false, error: 'Durable object storage is not configured on the server.' };
   }
-  const cleanPath = String(objectPath || '').replace(/^\/+/, '');
-  if (!cleanPath || cleanPath.includes('..')) {
+  const cleanPath = sanitizeStorageObjectPath(objectPath);
+  if (!cleanPath) {
     return { ok: false, error: 'Invalid storage object path.' };
   }
   const res = await fetch(

@@ -171,9 +171,22 @@ async function startServer() {
   app.use('/api/auth/social', authLimiter);
   app.use('/api/auth/email-otp/send', authLimiter);
   app.use('/api/auth/email-otp/verify', authLimiter);
+  const webhookLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 180,
+    message: 'Webhook rate limit reached.',
+  });
+  app.use('/api/payments/webhook', webhookLimiter);
+  app.use('/api/paynow/result', webhookLimiter);
   app.use('/api/marketplace/orders', moneyLimiter);
-  app.use('/api/payments', moneyLimiter);
-  app.use('/api/paynow', moneyLimiter);
+  app.use('/api/payments', (req, res, next) => {
+    if (req.path.replace(/\/+$/, '') === '/webhook') return next();
+    return moneyLimiter(req, res, next);
+  });
+  app.use('/api/paynow', (req, res, next) => {
+    if (req.path.replace(/\/+$/, '') === '/result') return next();
+    return moneyLimiter(req, res, next);
+  });
   app.use('/api/contributions/pay', moneyLimiter);
   app.use('/api/videos/upload', uploadLimiter);
   app.use('/api', generalApiLimiter);

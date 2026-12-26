@@ -193,6 +193,7 @@ async function callOpenSourceChat(params: {
         inputs: prompt,
         parameters: { max_new_tokens: 500, temperature: 0.7 },
       }),
+      signal: AbortSignal.timeout(25000),
     });
     if (!hfRes.ok) {
       const errText = await hfRes.text().catch(() => '');
@@ -216,6 +217,7 @@ async function callOpenSourceChat(params: {
       temperature: 0.65,
       max_tokens: 900,
     }),
+    signal: AbortSignal.timeout(30000),
   });
 
   if (!res.ok) {
@@ -447,6 +449,7 @@ export async function synthesizeNaturalSpeech(params: {
           voice: KOKORO_VOICE_MAP[selectedVoice] || 'af_heart',
           response_format: 'wav',
         }),
+        signal: AbortSignal.timeout(20000),
       });
       if (ttsRes.ok) {
         const buf = Buffer.from(await ttsRes.arrayBuffer());
@@ -476,6 +479,7 @@ export async function synthesizeNaturalSpeech(params: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ inputs: spokenText }),
+          signal: AbortSignal.timeout(20000),
         });
         if (hfRes.ok) {
           const buf = Buffer.from(await hfRes.arrayBuffer());

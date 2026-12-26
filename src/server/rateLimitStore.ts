@@ -27,15 +27,23 @@ function checkEmergencyLock(keys: string[], now: number): { locked: boolean; ret
   return { locked: false, retryAfterSec: 0 };
 }
 
-function recordEmergencyFailure(keys: string[], now: number, lockoutMs: number): void {
-  if (emergencyFallback.size >= EMERGENCY_MAX_KEYS) {
-    for (const [k, v] of emergencyFallback) {
-      if (v.resetAt <= now) emergencyFallback.delete(k);
-    }
+function pruneAndCapMap(map: Map<string, LoginRateState>, maxKeys: number, now: number): void {
+  if (map.size < maxKeys) return;
+  for (const [k, v] of map) {
+    if (v.resetAt <= now) map.delete(k);
   }
+  while (map.size >= maxKeys) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+function recordEmergencyFailure(keys: string[], now: number, lockoutMs: number): void {
   for (const key of keys) {
     const prev = emergencyFallback.get(key);
     const active = prev && prev.resetAt > now;
+    if (!active) pruneAndCapMap(emergencyFallback, EMERGENCY_MAX_KEYS, now);
     emergencyFallback.set(
       key,
       active ? { count: prev.count + 1, resetAt: prev.resetAt } : { count: 1, resetAt: now + lockoutMs }
@@ -93,29 +101,25 @@ export async function recordLoginFailure(
   lockoutMs: number
 ): Promise<void> {
   const now = Date.now();
+  const nextResetAt = now + lockoutMs;
   const keys = [hashKey(normalizedEmail), hashKey(`${normalizedEmail}::${clientIp}`)];
   recordEmergencyFailure(keys, now, lockoutMs);
   try {
     for (const key of keys) {
-      await db.transaction(async (tx) => {
-        const [existing] = await tx
-          .select({ value: platformSettings.value })
-          .from(platformSettings)
-          .where(eq(platformSettings.key, key))
-          .limit(1);
-        const prev = (existing?.value || {}) as Partial<LoginRateState>;
-        const active = typeof prev.resetAt === 'number' && prev.resetAt > now;
-        const next: LoginRateState = active
-          ? { count: Number(prev.count || 0) + 1, resetAt: prev.resetAt! }
-          : { count: 1, resetAt: now + lockoutMs };
-        await tx
-          .insert(platformSettings)
-          .values({ key, value: next, updatedAt: new Date() })
-          .onConflictDoUpdate({
-            target: platformSettings.key,
-            set: { value: next, updatedAt: new Date() },
-          });
-      });
+      await db.execute(sql`
+        INSERT INTO platform_settings (key, value, updated_at)
+        VALUES (${key}, jsonb_build_object('count', 1, 'resetAt', ${nextResetAt}::bigint), NOW())
+        ON CONFLICT (key) DO UPDATE SET
+          value = CASE
+            WHEN COALESCE((platform_settings.value->>'resetAt')::bigint, 0) > ${now}::bigint
+            THEN jsonb_build_object(
+              'count', COALESCE((platform_settings.value->>'count')::int, 0) + 1,
+              'resetAt', (platform_settings.value->>'resetAt')::bigint
+            )
+            ELSE jsonb_build_object('count', 1, 'resetAt', ${nextResetAt}::bigint)
+          END,
+          updated_at = NOW()
+      `);
     }
   } catch (err) {
     console.warn(
@@ -175,9 +179,9 @@ const SHARED_EMERGENCY_MAX_KEYS = 4000;
 
 /**
  * Shared DB-backed fixed-window rate limiter (V6 Problem 11).
- * Persists hashed bucket keys in PostgreSQL so sensitive limits (auth, OTP, reset, payments)
- * survive restarts and stay consistent across multiple server instances.
- * Falls back to a bounded in-process map if the DB is transiently unreachable.
+ * Persists hashed bucket keys in PostgreSQL using atomic upserts so sensitive limits
+ * (auth, OTP, reset, payments) remain race-safe across multiple server instances and restarts.
+ * Falls back to a strictly bounded in-process map if the DB is transiently unreachable.
  */
 export async function checkSharedRateLimit(input: {
   bucket: string;
@@ -186,6 +190,7 @@ export async function checkSharedRateLimit(input: {
   max: number;
 }): Promise<{ allowed: boolean; retryAfterSec: number; count: number }> {
   const now = Date.now();
+  const nextResetAt = now + input.windowMs;
   const hashedKey = `${SHARED_RL_PREFIX}${crypto
     .createHash('sha256')
     .update(`${input.bucket}::${input.key}`, 'utf8')
@@ -193,44 +198,39 @@ export async function checkSharedRateLimit(input: {
     .slice(0, 32)}`;
 
   const runEmergency = () => {
-    if (sharedEmergencyFallback.size >= SHARED_EMERGENCY_MAX_KEYS) {
-      for (const [k, v] of sharedEmergencyFallback) {
-        if (v.resetAt <= now) sharedEmergencyFallback.delete(k);
-      }
-    }
     const prev = sharedEmergencyFallback.get(hashedKey);
     const active = prev && prev.resetAt > now;
+    if (!active) pruneAndCapMap(sharedEmergencyFallback, SHARED_EMERGENCY_MAX_KEYS, now);
     const next: LoginRateState = active
       ? { count: prev.count + 1, resetAt: prev.resetAt }
-      : { count: 1, resetAt: now + input.windowMs };
+      : { count: 1, resetAt: nextResetAt };
     sharedEmergencyFallback.set(hashedKey, next);
     const retryAfterSec = Math.max(1, Math.ceil((next.resetAt - now) / 1000));
     return { allowed: next.count <= input.max, retryAfterSec, count: next.count };
   };
 
   try {
-    const result = await db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select({ value: platformSettings.value })
-        .from(platformSettings)
-        .where(eq(platformSettings.key, hashedKey))
-        .limit(1);
-      const prev = (existing?.value || {}) as Partial<LoginRateState>;
-      const active = typeof prev.resetAt === 'number' && prev.resetAt > now;
-      const next: LoginRateState = active
-        ? { count: Number(prev.count || 0) + 1, resetAt: prev.resetAt! }
-        : { count: 1, resetAt: now + input.windowMs };
-      await tx
-        .insert(platformSettings)
-        .values({ key: hashedKey, value: next, updatedAt: new Date() })
-        .onConflictDoUpdate({
-          target: platformSettings.key,
-          set: { value: next, updatedAt: new Date() },
-        });
-      const retryAfterSec = Math.max(1, Math.ceil((next.resetAt - now) / 1000));
-      return { allowed: next.count <= input.max, retryAfterSec, count: next.count };
-    });
-    return result;
+    const result = await db.execute(sql`
+      INSERT INTO platform_settings (key, value, updated_at)
+      VALUES (${hashedKey}, jsonb_build_object('count', 1, 'resetAt', ${nextResetAt}::bigint), NOW())
+      ON CONFLICT (key) DO UPDATE SET
+        value = CASE
+          WHEN COALESCE((platform_settings.value->>'resetAt')::bigint, 0) > ${now}::bigint
+          THEN jsonb_build_object(
+            'count', COALESCE((platform_settings.value->>'count')::int, 0) + 1,
+            'resetAt', (platform_settings.value->>'resetAt')::bigint
+          )
+          ELSE jsonb_build_object('count', 1, 'resetAt', ${nextResetAt}::bigint)
+        END,
+        updated_at = NOW()
+      RETURNING value
+    `);
+    const rows = (result as any)?.rows || (Array.isArray(result) ? result : []);
+    const val = (rows[0]?.value || {}) as Partial<LoginRateState>;
+    const count = Number(val.count || 1);
+    const resetAt = typeof val.resetAt === 'number' ? val.resetAt : nextResetAt;
+    const retryAfterSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
+    return { allowed: count <= input.max, retryAfterSec, count };
   } catch (err) {
     console.warn(
       '[SECURITY_ALERT] Shared rate-limit DB unavailable; using bounded emergency throttle:',

@@ -17,6 +17,7 @@ import {
   type AuthRequest,
 } from '../middleware/auth.ts';
 import { env } from './env.ts';
+import { recordDoubleEntry } from './ledger.ts';
 import {
   isPaynowPaidStatus,
   isValidPaymentReference,
@@ -212,6 +213,21 @@ export async function settleMukandoContribution(params: {
         },
       })
       .onConflictDoNothing();
+
+    await recordDoubleEntry(tx, {
+      userId: updated.memberUserId,
+      reference: updated.reference || reference,
+      creditEntryType: 'mukando_contribution_credit',
+      debitEntryType: 'mukando_contribution_clearing',
+      amountUsd: roundMoneyUsd(updated.amountUsd),
+      description: `Mukando group ${updated.groupId} cycle ${updated.cycleNumber} contribution`,
+      metadata: {
+        groupId: updated.groupId,
+        cycleNumber: updated.cycleNumber,
+        source: 'paynow_webhook',
+        method: updated.method,
+      },
+    });
 
     // Check whether all group members have paid this cycle; if so, queue one payout atomically.
     const round = await computeRoundStatus(
@@ -450,7 +466,7 @@ router.post(
         }
 
         pollUrl = parsed.pollurl;
-        browserUrl = parsed.browserurl || null;
+        browserUrl = parsed.browserurl ? parseSafePaynowPollUrl(parsed.browserurl)?.toString() || null : null;
         instructions =
           parsed.instructions ||
           `Approve the $${amountUsd.toFixed(2)} EcoCash prompt on ${cleanPhone}. Payment updates automatically once Paynow confirms.`;
@@ -1062,6 +1078,27 @@ router.post(
           ])
           .onConflictDoNothing();
 
+        await recordDoubleEntry(tx, {
+          userId: sending.recipientUserId,
+          reference: payoutRef,
+          creditEntryType: 'mukando_payout_clearing',
+          debitEntryType: 'mukando_payout_debit',
+          amountUsd: roundMoneyUsd(sending.amountUsd),
+          description: `Mukando group ${sending.groupId} cycle ${sending.cycleNumber} payout`,
+          metadata: { groupId: sending.groupId, cycleNumber: sending.cycleNumber, providerReference: providerRef },
+        });
+        if (roundMoneyUsd(sending.feeUsd) > 0) {
+          await recordDoubleEntry(tx, {
+            userId: sending.recipientUserId,
+            reference: payoutRef,
+            creditEntryType: 'mukando_fee_revenue',
+            debitEntryType: 'mukando_fee_debit',
+            amountUsd: roundMoneyUsd(sending.feeUsd),
+            description: `Mukando payout fee for group ${sending.groupId} cycle ${sending.cycleNumber}`,
+            metadata: { groupId: sending.groupId, cycleNumber: sending.cycleNumber, providerReference: providerRef },
+          });
+        }
+
         await tx.insert(adminAuditLogs).values({
           adminUserId: req.dbUser!.id,
           action: 'mukando_payout_sent',
@@ -1167,6 +1204,27 @@ router.post(
               },
             ])
             .onConflictDoNothing();
+
+          await recordDoubleEntry(tx, {
+            userId: updated.recipientUserId,
+            reference: payoutRef,
+            creditEntryType: 'mukando_payout_clearing',
+            debitEntryType: 'mukando_payout_debit',
+            amountUsd: roundMoneyUsd(updated.amountUsd),
+            description: `Reconciled Mukando group ${updated.groupId} cycle ${updated.cycleNumber} payout`,
+            metadata: { groupId: updated.groupId, cycleNumber: updated.cycleNumber, providerReference: providerRef, reconciledBy: req.dbUser!.id },
+          });
+          if (roundMoneyUsd(updated.feeUsd) > 0) {
+            await recordDoubleEntry(tx, {
+              userId: updated.recipientUserId,
+              reference: payoutRef,
+              creditEntryType: 'mukando_fee_revenue',
+              debitEntryType: 'mukando_fee_debit',
+              amountUsd: roundMoneyUsd(updated.feeUsd),
+              description: `Reconciled Mukando payout fee for group ${updated.groupId} cycle ${updated.cycleNumber}`,
+              metadata: { groupId: updated.groupId, cycleNumber: updated.cycleNumber, providerReference: providerRef, reconciledBy: req.dbUser!.id },
+            });
+          }
         }
 
         await tx.insert(adminAuditLogs).values({

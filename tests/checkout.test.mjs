@@ -224,7 +224,8 @@ test('routes.ts wires startCheckout safely and allows webhook to settle awaiting
   assert.match(initBlock, /status\(502\)\.json\(\{ error: checkout\.error, reference \}\)/);
 
   const hookStart = initEnd;
-  const hookBlock = routes.slice(hookStart, hookStart + 5500);
+  const hookEnd = routes.indexOf("apiRouter.post('/payments/:id/refund-request'", hookStart);
+  const hookBlock = routes.slice(hookStart, hookEnd > hookStart ? hookEnd : hookStart + 8000);
   assert.match(hookBlock, /inArray\(paymentOrders\.status,/);
   assert.match(hookBlock, /'awaiting_verification'/);
 });

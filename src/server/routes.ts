@@ -19,7 +19,8 @@ import {
   verifyPaynowSignature,
   verifyStripeWebhookSignature,
 } from './paynow.ts';
-import { recordFinancialEntry } from './ledger.ts';
+import { recordDoubleEntry, recordFinancialEntry } from './ledger.ts';
+import { processAdminRefundDecision, reconcilePendingRefund } from './refundService.ts';
 import { startCheckout } from './checkout.ts';
 import {
   getSocialProvidersStatus,
@@ -4209,6 +4210,7 @@ apiRouter.post(
       let providerEventNote = '';
 
       let providerCurrency = '';
+      let providerPaymentId = '';
       if (stripeSig) {
         const stripeSecret = env.STRIPE_WEBHOOK_SECRET;
         if (!stripeSecret) {
@@ -4233,11 +4235,13 @@ apiRouter.post(
         ).trim();
         if (eventType === 'checkout.session.completed') {
           isPaidFinal = String(obj.payment_status || '').toLowerCase() === 'paid';
+          providerPaymentId = String(obj.payment_intent || '').trim();
           if (typeof obj.amount_total === 'number') {
             paidAmountUsd = obj.amount_total / 100;
           }
         } else if (eventType === 'payment_intent.succeeded') {
           isPaidFinal = true;
+          providerPaymentId = String(obj.id || '').trim();
           if (typeof obj.amount_received === 'number') {
             paidAmountUsd = obj.amount_received / 100;
           } else if (typeof obj.amount === 'number') {
@@ -4269,6 +4273,7 @@ apiRouter.post(
         if (body.amount !== undefined) {
           paidAmountUsd = Number(body.amount);
         }
+        providerPaymentId = String(body.paynowreference || '').trim();
         providerEventNote = `Paynow webhook verified status: ${pnStatus || 'unknown'}`;
       } else {
         return res.status(400).json({
@@ -4333,16 +4338,21 @@ apiRouter.post(
 
         if (!row) return existing;
 
-        // Record authoritative immutable entry and upgrade tier only after verified provider payment
+        // Record balanced authoritative double-entry ledger legs and upgrade tier only after verified provider payment
         if (nextStatus === 'verified') {
-          await recordFinancialEntry(tx, {
+          await recordDoubleEntry(tx, {
             userId: row.userId,
             reference: row.reference,
-            entryType: 'payment_order_verified',
-            direction: 'credit',
+            creditEntryType: 'payment_order_verified',
+            debitEntryType: 'payment_order_clearing',
             amountUsd: Number(row.amountUsd),
             description: `Verified ${provider} payment: ${row.serviceType}`,
-            metadata: { provider, serviceType: row.serviceType, orderId: row.id },
+            metadata: {
+              provider,
+              providerPaymentId: providerPaymentId || null,
+              serviceType: row.serviceType,
+              orderId: row.id,
+            },
           });
           const svc = String(row.serviceType || '').toLowerCase();
           const targetTier =
@@ -4417,38 +4427,74 @@ apiRouter.patch('/admin/payments/:id/refund', requireAuth, requireAdmin, async (
     if (decision !== 'approve' && decision !== 'decline') {
       return res.status(400).json({ error: 'Decision must be approve or decline.' });
     }
-    const nextStatus = decision === 'approve' ? 'refunded' : 'verified';
-    const [updated] = await db
-      .update(paymentOrders)
-      .set({
-        status: nextStatus,
-        gatewayNotice:
-          decision === 'approve'
-            ? 'Refund approved by administrator.'
-            : 'Refund request declined by administrator.',
-      })
-      .where(and(eq(paymentOrders.id, orderId), eq(paymentOrders.status, 'refund_requested')))
-      .returning();
-    if (!updated) {
-      return res.status(409).json({ error: 'Payment order not found or not awaiting refund review.' });
-    }
-    await logAdminAudit({
+    const requestedAmountUsd =
+      req.body?.amountUsd !== undefined ? Number(req.body.amountUsd) : undefined;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+
+    const result = await processAdminRefundDecision({
+      orderId,
       adminUserId: req.dbUser!.id,
-      action: `admin_${decision}_refund`,
-      targetType: 'payment_order',
-      targetId: orderId,
-      detailsJson: { reference: updated.reference, amountUsd: updated.amountUsd, status: nextStatus },
+      decision,
+      requestedAmountUsd,
+      reason,
     });
-    await createNotification({
-      userId: updated.userId,
-      category: 'payment',
-      title: decision === 'approve' ? 'Refund approved' : 'Refund declined',
-      body: `Your refund request for ${updated.reference} ($${updated.amountUsd.toFixed(2)}) was ${decision === 'approve' ? 'approved' : 'declined'}.`,
-    });
-    res.json({ order: updated });
+    if (!result.ok && result.refundState === 'FAILED') {
+      return res.status(result.httpStatus || 400).json({
+        error: result.error || 'Refund could not be completed.',
+        refundState: result.refundState,
+        order: result.order,
+      });
+    }
+    if (result.order) {
+      await createNotification({
+        userId: result.order.userId,
+        category: 'payment',
+        title:
+          result.refundState === 'SUCCEEDED'
+            ? 'Refund confirmed'
+            : result.refundState === 'RECONCILIATION_REQUIRED'
+              ? 'Refund awaiting provider confirmation'
+              : 'Refund declined',
+        body:
+          result.refundState === 'SUCCEEDED'
+            ? `Your refund for ${result.order.reference} was confirmed by the payment provider.`
+            : result.refundState === 'RECONCILIATION_REQUIRED'
+              ? `Your refund request for ${result.order.reference} is awaiting payment provider confirmation.`
+              : `Your refund request for ${result.order.reference} was declined.`,
+      });
+    }
+    return res.status(result.httpStatus || 200).json(result);
   } catch (error) {
     console.error('Admin refund decision error:', error);
     res.status(500).json({ error: 'Failed to update refund request.' });
+  }
+});
+
+apiRouter.post('/admin/payments/:id/refund/reconcile', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid payment order ID.' });
+    }
+    const resolution = String(req.body?.resolution || '').trim().toUpperCase();
+    if (resolution !== 'SUCCEEDED' && resolution !== 'FAILED') {
+      return res.status(400).json({ error: 'Resolution must be SUCCEEDED or FAILED.' });
+    }
+    const result = await reconcilePendingRefund({
+      orderId,
+      adminUserId: req.dbUser!.id,
+      resolution,
+      providerRefundRef: typeof req.body?.providerRefundRef === 'string' ? req.body.providerRefundRef : undefined,
+      amountUsd: req.body?.amountUsd !== undefined ? Number(req.body.amountUsd) : undefined,
+      note: String(req.body?.note || ''),
+    });
+    if (!result.ok) {
+      return res.status(result.httpStatus || 400).json({ error: result.error, refundState: result.refundState });
+    }
+    return res.json(result);
+  } catch (error) {
+    console.error('Refund reconciliation error:', error);
+    res.status(500).json({ error: 'Failed to reconcile refund.' });
   }
 });
 
@@ -6650,6 +6696,7 @@ apiRouter.post('/paynow', requireAuth, async (req: AuthRequest, res: Response) =
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: bodyParams.toString(),
+        signal: AbortSignal.timeout(15000),
       });
       const rawText = await pnRes.text();
       parsed = parsePaynowFormResponse(rawText);
@@ -6696,7 +6743,7 @@ apiRouter.post('/paynow', requireAuth, async (req: AuthRequest, res: Response) =
       status: 'pending_confirmation',
       reference,
       pollUrl: parsed.pollurl,
-      browserUrl: parsed.browserurl || null,
+      browserUrl: parsed.browserurl ? parseSafePaynowPollUrl(parsed.browserurl)?.toString() || null : null,
       instructions: parsed.instructions || `Approve the $${price.toFixed(2)} prompt on your phone, then click Check Payment Status.`,
     });
   } catch (error) {
@@ -6735,7 +6782,10 @@ apiRouter.post('/paynow/poll', requireAuth, async (req: AuthRequest, res: Respon
       return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
     }
 
-    const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
+    const pollRes = await fetch(parsedPoll.toString(), {
+      method: 'GET',
+      signal: AbortSignal.timeout(15000),
+    });
     const rawPoll = await pollRes.text();
     const fields = parsePaynowFormResponse(rawPoll);
     const pnStatus = (fields.status || '').toLowerCase();
@@ -7861,6 +7911,7 @@ apiRouter.post('/tutorials/paynow', requireAuth, async (req: AuthRequest, res: R
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: bodyParams.toString(),
+        signal: AbortSignal.timeout(15000),
       });
       const rawText = await pnRes.text();
       parsed = parsePaynowFormResponse(rawText);
@@ -7905,7 +7956,7 @@ apiRouter.post('/tutorials/paynow', requireAuth, async (req: AuthRequest, res: R
     res.json({
       success: true,
       reference,
-      browserUrl: parsed.browserurl || null,
+      browserUrl: parsed.browserurl ? parseSafePaynowPollUrl(parsed.browserurl)?.toString() || null : null,
       instructions: parsed.instructions || `Approve the $${price.toFixed(2)} prompt on your phone, then click Check Payment Status.`,
     });
   } catch (error) {
@@ -7943,7 +7994,10 @@ apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, r
       return res.status(400).json({ paid: false, error: 'Invalid Paynow poll host.' });
     }
 
-    const pollRes = await fetch(parsedPoll.toString(), { method: 'GET' });
+    const pollRes = await fetch(parsedPoll.toString(), {
+      method: 'GET',
+      signal: AbortSignal.timeout(15000),
+    });
     const rawPoll = await pollRes.text();
     const fields = parsePaynowFormResponse(rawPoll);
     const pnStatus = (fields.status || '').toLowerCase();
