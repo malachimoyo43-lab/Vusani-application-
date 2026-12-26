@@ -20,6 +20,7 @@ import {
   verifyStripeWebhookSignature,
 } from './paynow.ts';
 import { recordFinancialEntry } from './ledger.ts';
+import { startCheckout } from './checkout.ts';
 import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
 import {
   academyCourses,
@@ -3609,10 +3610,15 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
       return res.status(400).json({ error: 'Card numbers and CVV must only be handled by hosted PCI-compliant checkout gateways.' });
     }
 
+    const amountRounded = Math.round(amount * 100) / 100;
     const isZimMethod = ['ecocash', 'onemoney', 'innbucks', 'paynow_zim'].includes(method);
     const gatewayConfigured = isZimMethod
       ? Boolean(env.PAYNOW_INTEGRATION_ID && env.PAYNOW_INTEGRATION_KEY)
       : Boolean(env.STRIPE_SECRET_KEY);
+
+    if (gatewayConfigured && amountRounded < 1) {
+      return res.status(400).json({ error: 'Minimum payment is $1.00 USD.' });
+    }
 
     const reference = `VUS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
@@ -3628,7 +3634,7 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
         reference,
         serviceType: String(serviceType),
         description: String(description),
-        amountUsd: amount,
+        amountUsd: amountRounded,
         currency: String(currency || 'USD'),
         method,
         status,
@@ -3636,7 +3642,51 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
       })
       .returning();
 
-    res.status(201).json({ order: created, gatewayConfigured, returnUrl: env.PAYNOW_RETURN_URL || undefined });
+    if (!gatewayConfigured) {
+      return res.status(201).json({
+        order: created,
+        gatewayConfigured: false,
+        redirectUrl: null,
+        instructions: null,
+        returnUrl: env.PAYNOW_RETURN_URL || undefined,
+      });
+    }
+
+    const checkout = await startCheckout({
+      reference,
+      amountUsd: amountRounded,
+      description: String(description),
+      method,
+      email: String(user.email || '').trim(),
+      phone: String(mobileNumber || ''),
+    });
+
+    if (checkout.ok === false) {
+      if (checkout.rejected) {
+        await db
+          .update(paymentOrders)
+          .set({ status: 'failed', gatewayNotice: checkout.error })
+          .where(
+            and(
+              eq(paymentOrders.id, created.id),
+              inArray(paymentOrders.status, [
+                'pending',
+                'awaiting_verification',
+                'pending_gateway_setup',
+              ])
+            )
+          );
+      }
+      return res.status(502).json({ error: checkout.error, reference });
+    }
+
+    res.status(201).json({
+      order: created,
+      gatewayConfigured: true,
+      redirectUrl: checkout.redirectUrl,
+      instructions: checkout.instructions,
+      returnUrl: env.PAYNOW_RETURN_URL || undefined,
+    });
   } catch (error) {
     console.error('Payment initiate error:', error);
     res.status(500).json({ error: 'Failed to create payment order.' });
@@ -3770,7 +3820,16 @@ apiRouter.post(
             status: nextStatus,
             gatewayNotice: providerEventNote,
           })
-          .where(and(eq(paymentOrders.id, existing.id), eq(paymentOrders.status, 'pending')))
+          .where(
+            and(
+              eq(paymentOrders.id, existing.id),
+              inArray(paymentOrders.status, [
+                'pending',
+                'awaiting_verification',
+                'pending_gateway_setup',
+              ])
+            )
+          )
           .returning();
 
         if (!row) return existing;
