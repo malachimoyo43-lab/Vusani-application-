@@ -91,6 +91,9 @@ interface AuthContextValue {
     role: string;
   }) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<string>;
+  sendEmailOtp: (email: string, displayName?: string) => Promise<{ sender: string; message: string }>;
+  verifyEmailOtp: (email: string, code: string) => Promise<void>;
+  completeSocialAuth: (provider: 'google' | 'apple') => Promise<void>;
   verifyEmail: (token: string) => Promise<string>;
   resendVerificationEmail: () => Promise<string>;
   logout: () => Promise<void>;
@@ -435,6 +438,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const sendEmailOtp = async (email: string, displayName?: string) => {
+    try {
+      const res = await apiFetch<{ ok: boolean; sender: string; message: string }>(
+        '/api/auth/email-otp/send',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: email.trim(),
+            displayName: displayName?.trim() || undefined,
+          }),
+        }
+      );
+      notify(res.message, 'info');
+      return { sender: res.sender || 'vusanidigital@gmail.com', message: res.message };
+    } catch (err) {
+      if (isBackendUnavailableError(err)) {
+        throw new Error('Internet connection required to send a sign-in code.');
+      }
+      throw err;
+    }
+  };
+
+  const verifyEmailOtp = async (email: string, code: string) => {
+    try {
+      const res = await apiFetch<{ token: string; user: UserProfile }>('/api/auth/email-otp/verify', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim(), code: code.trim() }),
+      });
+      purgeLegacyAuthArtifacts();
+      setAuthToken(res.token);
+      writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
+      writeJson(STORAGE_KEYS.ONBOARDED, 'true');
+      await refreshWorkspace();
+      await flushSyncQueue();
+      notify(`Welcome to Vusani, ${res.user.displayName || 'Founder'}.`, 'success');
+    } catch (err) {
+      if (isBackendUnavailableError(err)) {
+        throw new Error('Internet connection required to verify your sign-in code.');
+      }
+      setAuthToken(null);
+      throw err;
+    }
+  };
+
+  const completeSocialAuth = async (provider: 'google' | 'apple') => {
+    purgeLegacyAuthArtifacts();
+    writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
+    writeJson(STORAGE_KEYS.ONBOARDED, 'true');
+    await refreshWorkspace();
+    await flushSyncQueue();
+    const label = provider === 'google' ? 'Google' : 'Apple';
+    notify(`Signed in with ${label}.`, 'success');
+  };
+
   const verifyEmail = async (token: string) => {
     const res = await apiFetch<{ ok: boolean; message: string }>('/api/auth/verify-email', {
       method: 'POST',
@@ -504,6 +561,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         continueAsGuest,
         upgradeGuestAccount,
         requestPasswordReset,
+        sendEmailOtp,
+        verifyEmailOtp,
+        completeSocialAuth,
         verifyEmail,
         resendVerificationEmail,
         logout,

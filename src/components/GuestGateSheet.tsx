@@ -3,6 +3,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { BottomSheet, Input, PrimaryButton, GhostButton } from './DesignSystem.tsx';
+import { SocialAuthButtons } from './SocialAuthButtons.tsx';
 
 export interface GuestGateSheetProps {
   open: boolean;
@@ -135,6 +136,15 @@ export const GuestGateSheet: React.FC<GuestGateSheetProps> = ({
         >
           {mode === 'register' ? 'Create Account' : 'Log in'}
         </PrimaryButton>
+
+        <SocialAuthButtons
+          showDivider
+          dividerLabel="or continue with"
+          onSuccess={() => {
+            onClose();
+            onSuccess?.();
+          }}
+        />
 
         <GhostButton
           fullWidth

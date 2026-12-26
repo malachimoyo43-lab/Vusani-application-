@@ -10,6 +10,7 @@ import { setAppMode } from '../lib/appMode.ts';
 import { VusaniLogo } from './VusaniLogo.tsx';
 import { LegalTab, LegalView } from './LegalView.tsx';
 import { GhostButton, Input, PrimaryButton } from './DesignSystem.tsx';
+import { SocialAuthButtons } from './SocialAuthButtons.tsx';
 
 const COLOUR_OPTIONS = [
   { id: 'green', label: 'Green', hex: '#0A3D2C', preset: 'Forest Green', dark: false },
@@ -34,23 +35,35 @@ export const LandingPage: React.FC = () => {
     registerVusani,
     continueAsGuest,
     requestPasswordReset,
+    sendEmailOtp,
+    verifyEmailOtp,
   } = useAuth();
   const { theme: c, isDark, setName, setDarkMode } = useTheme();
   const navigate = useNavigate();
   const reduced = usePrefersReducedMotion();
 
   const [splashDone, setSplashDone] = useState(false);
-  const [view, setView] = useState<'welcome' | 'register' | 'login' | 'reset'>('welcome');
+  const [view, setView] = useState<'welcome' | 'register' | 'login' | 'reset' | 'otp'>('welcome');
 
   const [fullName, setFullName] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpSender, setOtpSender] = useState('vusanidigital@gmail.com');
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [selectedColour, setSelectedColour] = useState<string>('green');
   const [skippedColour, setSkippedColour] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = window.setTimeout(() => setOtpCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [otpCooldown]);
 
   // Screen 1: Vusani 3D logo splash for 1.5 seconds, then reveal Screen 2
   useEffect(() => {
@@ -78,6 +91,27 @@ export const LandingPage: React.FC = () => {
     navigate('/');
   };
 
+  const handleSocialSuccess = () => {
+    setAppMode('buying');
+    navigate('/');
+  };
+
+  const handleResendOtp = async () => {
+    if (otpCooldown > 0 || authBusy) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await sendEmailOtp(identifier.trim(), fullName.trim() || undefined);
+      setOtpSender(res.sender);
+      setOtpSent(true);
+      setOtpCooldown(60);
+    } catch (err: any) {
+      setAuthError(err?.message || 'Could not resend code.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthBusy(true);
@@ -85,7 +119,30 @@ export const LandingPage: React.FC = () => {
     const resolvedEmail = normalizeIdentityToEmail(identifier);
 
     try {
-      if (view === 'reset') {
+      if (view === 'otp') {
+        const cleanEmail = identifier.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          setAuthError('Enter a valid email address.');
+          setAuthBusy(false);
+          return;
+        }
+        if (!otpSent) {
+          const res = await sendEmailOtp(cleanEmail, fullName.trim() || undefined);
+          setOtpSender(res.sender);
+          setOtpSent(true);
+          setOtpCooldown(60);
+        } else {
+          const cleanCode = otpCode.replace(/\D/g, '');
+          if (cleanCode.length !== 6) {
+            setAuthError('Enter the 6-digit code sent to your email.');
+            setAuthBusy(false);
+            return;
+          }
+          await verifyEmailOtp(cleanEmail, cleanCode);
+          setAppMode('buying');
+          navigate('/');
+        }
+      } else if (view === 'reset') {
         await requestPasswordReset(resolvedEmail);
         setView('login');
       } else if (view === 'register') {
@@ -222,17 +279,33 @@ export const LandingPage: React.FC = () => {
                 >
                   Create Account
                 </GhostButton>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setView('login');
-                  }}
-                  className="w-full h-12 rounded-full text-[15px] font-semibold cursor-pointer hover:underline"
-                  style={{ color: c.primary }}
-                >
-                  Login
-                </button>
+                <SocialAuthButtons onSuccess={handleSocialSuccess} showDivider dividerLabel="or continue with" />
+                <div className="flex items-center justify-center gap-5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthError(null);
+                      setView('login');
+                    }}
+                    className="h-11 px-3 text-[15px] font-semibold cursor-pointer hover:underline"
+                    style={{ color: c.primary }}
+                  >
+                    Login
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthError(null);
+                      setOtpSent(false);
+                      setOtpCode('');
+                      setView('otp');
+                    }}
+                    className="h-11 px-3 text-[14px] font-medium cursor-pointer hover:underline"
+                    style={{ color: mutedColor }}
+                  >
+                    Email Code (OTP)
+                  </button>
+                </div>
               </div>
             </motion.div>
           ) : (
@@ -253,26 +326,32 @@ export const LandingPage: React.FC = () => {
                       ? 'Create Account'
                       : view === 'reset'
                         ? 'Reset Password'
-                        : 'Login'}
+                        : view === 'otp'
+                          ? 'Email Code Sign-In'
+                          : 'Login'}
                   </h1>
                   <p className="text-[13px]" style={{ color: mutedColor }}>
                     {view === 'register'
                       ? 'Default mode is Buying. Switch anytime.'
                       : view === 'reset'
                         ? 'Enter your phone or email to reset.'
-                        : 'Welcome back to Vusani.'}
+                        : view === 'otp'
+                          ? otpSent
+                            ? `Code sent from ${otpSender}`
+                            : `Get a 6-digit code from ${otpSender}`
+                          : 'Welcome back to Vusani.'}
                   </p>
                 </div>
               </div>
 
               <div className="space-y-3.5">
-                {view === 'register' && (
+                {(view === 'register' || (view === 'otp' && !otpSent)) && (
                   <div>
                     <label className="text-[12px] font-semibold block mb-1" style={{ color: mutedColor }}>
-                      Name
+                      {view === 'otp' ? 'Name (optional for new accounts)' : 'Name'}
                     </label>
                     <Input
-                      required
+                      required={view === 'register'}
                       value={fullName}
                       onChange={(e) => {
                         setFullName(e.target.value);
@@ -285,20 +364,69 @@ export const LandingPage: React.FC = () => {
 
                 <div>
                   <label className="text-[12px] font-semibold block mb-1" style={{ color: mutedColor }}>
-                    Phone / Email
+                    {view === 'otp' ? 'Email address' : 'Phone / Email'}
                   </label>
                   <Input
+                    type={view === 'otp' ? 'email' : 'text'}
                     required
+                    disabled={view === 'otp' && otpSent}
                     value={identifier}
                     onChange={(e) => {
                       setIdentifier(e.target.value);
                       if (authError) setAuthError(null);
                     }}
-                    placeholder="077 123 4567 or you@email.com"
+                    placeholder={view === 'otp' ? 'you@email.com' : '077 123 4567 or you@email.com'}
                   />
                 </div>
 
-                {view !== 'reset' && (
+                {view === 'otp' && otpSent && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[12px] font-semibold" style={{ color: mutedColor }}>
+                        6-digit code
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpSent(false);
+                          setOtpCode('');
+                          setAuthError(null);
+                        }}
+                        className="text-[12px] font-medium cursor-pointer hover:underline"
+                        style={{ color: c.primary }}
+                      >
+                        Change email
+                      </button>
+                    </div>
+                    <Input
+                      required
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => {
+                        setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        if (authError) setAuthError(null);
+                      }}
+                      placeholder="000000"
+                      className="text-center tracking-[0.4em] text-[20px] font-semibold"
+                    />
+                    <div className="flex items-center justify-between text-[12px] pt-2" style={{ color: mutedColor }}>
+                      <span>From {otpSender}</span>
+                      <button
+                        type="button"
+                        disabled={otpCooldown > 0 || authBusy}
+                        onClick={handleResendOtp}
+                        className="font-semibold cursor-pointer hover:underline disabled:opacity-50"
+                        style={{ color: c.primary }}
+                      >
+                        {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend code'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {view !== 'reset' && view !== 'otp' && (
                   <div>
                     <label className="text-[12px] font-semibold block mb-1" style={{ color: mutedColor }}>
                       Password
@@ -382,12 +510,34 @@ export const LandingPage: React.FC = () => {
                 fullWidth
                 height={56}
                 loading={authBusy}
-                loadingLabel={view === 'register' ? 'Creating...' : view === 'reset' ? 'Sending...' : 'Logging in...'}
+                loadingLabel={
+                  view === 'register'
+                    ? 'Creating...'
+                    : view === 'reset'
+                      ? 'Sending...'
+                      : view === 'otp'
+                        ? otpSent
+                          ? 'Verifying...'
+                          : 'Sending code...'
+                        : 'Logging in...'
+                }
                 errorText={authError}
                 className="rounded-full text-[16px]"
               >
-                {view === 'register' ? 'Create' : view === 'reset' ? 'Send Reset Link' : 'Login'}
+                {view === 'register'
+                  ? 'Create'
+                  : view === 'reset'
+                    ? 'Send Reset Link'
+                    : view === 'otp'
+                      ? otpSent
+                        ? 'Verify & Sign In'
+                        : 'Send 6-Digit Code'
+                      : 'Login'}
               </PrimaryButton>
+
+              {(view === 'login' || view === 'register') && (
+                <SocialAuthButtons onSuccess={handleSocialSuccess} showDivider dividerLabel="or" />
+              )}
 
               <div className="flex items-center justify-between text-[13px] pt-1">
                 <button
@@ -402,17 +552,32 @@ export const LandingPage: React.FC = () => {
                   Back
                 </button>
                 {view === 'login' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthError(null);
-                      setView('reset');
-                    }}
-                    className="cursor-pointer hover:underline min-h-[44px] font-medium"
-                    style={{ color: c.primary }}
-                  >
-                    Forgot password?
-                  </button>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthError(null);
+                        setOtpSent(false);
+                        setOtpCode('');
+                        setView('otp');
+                      }}
+                      className="cursor-pointer hover:underline min-h-[44px] font-medium"
+                      style={{ color: mutedColor }}
+                    >
+                      Use email code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthError(null);
+                        setView('reset');
+                      }}
+                      className="cursor-pointer hover:underline min-h-[44px] font-medium"
+                      style={{ color: c.primary }}
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"

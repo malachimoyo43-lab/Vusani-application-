@@ -4,10 +4,10 @@ import { isAllowedCorsOrigin } from './security.ts';
 
 // Public routes: no authenticated user required.
 const PUBLIC: [string, RegExp][] = [
-  ['GET', /^\/(?:health|public\/catalog)$/],
+  ['GET', /^\/(?:health|public\/catalog|auth\/social\/(?:providers|google\/url|apple\/url))$/],
   ['GET', /^\/videos\/media\/[^/]+$/],
   ['POST', /^\/public\/contact$/],
-  ['POST', /^\/auth\/(?:register|login|guest|forgot-password|verify-email|reset-password)$/],
+  ['POST', /^\/auth\/(?:register|login|guest|forgot-password|verify-email|reset-password|email-otp\/(?:send|verify))$/],
   // Logout requires authentication.
 ];
 

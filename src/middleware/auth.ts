@@ -89,13 +89,13 @@ export function clearSessionCookie(req: Request, res: Response) {
     req.headers['x-forwarded-proto'] === 'https' ||
     process.env.NODE_ENV === 'production';
 
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: isHttps ? 'none' : 'lax',
-    secure: isHttps,
-    partitioned: isHttps,
-    path: '/',
-  });
+  const sameSite = isHttps ? 'None' : 'Lax';
+  const secureAttr = isHttps ? '; Secure' : '';
+  const base = `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${secureAttr}`;
+  res.append('Set-Cookie', base);
+  if (isHttps) {
+    res.append('Set-Cookie', `${base}; Partitioned`);
+  }
 }
 
 async function resolveSupabaseUser(bearerToken: string): Promise<{

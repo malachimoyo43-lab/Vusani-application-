@@ -53,9 +53,19 @@ export const env = {
   SUPABASE_URL: readEnv('SUPABASE_URL') || readEnv('VITE_SUPABASE_URL'),
   SUPABASE_ANON_KEY: readEnv('SUPABASE_ANON_KEY') || readEnv('VITE_SUPABASE_ANON_KEY'),
 
+  // Google & Apple OAuth Sign-In (server-only)
+  GOOGLE_CLIENT_ID: readEnv('GOOGLE_CLIENT_ID'),
+  GOOGLE_CLIENT_SECRET: readEnv('GOOGLE_CLIENT_SECRET'),
+  APPLE_CLIENT_ID: readEnv('APPLE_CLIENT_ID'),
+  APPLE_TEAM_ID: readEnv('APPLE_TEAM_ID'),
+  APPLE_KEY_ID: readEnv('APPLE_KEY_ID'),
+  APPLE_PRIVATE_KEY: readEnv('APPLE_PRIVATE_KEY'),
+  APPLE_CLIENT_SECRET: readEnv('APPLE_CLIENT_SECRET'),
+
   // Auth Email & Verification
   RESEND_API_KEY: readEnv('RESEND_API_KEY'),
-  AUTH_EMAIL_FROM: readEnv('AUTH_EMAIL_FROM'),
+  AUTH_EMAIL_SENDER: 'vusanidigital@gmail.com',
+  AUTH_EMAIL_FROM: readEnv('AUTH_EMAIL_FROM') || 'Vusani <vusanidigital@gmail.com>',
   REQUIRE_VERIFIED_EMAIL: readEnv('REQUIRE_VERIFIED_EMAIL') === 'true',
 
   // App

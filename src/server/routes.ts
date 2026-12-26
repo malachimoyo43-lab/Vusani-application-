@@ -21,6 +21,11 @@ import {
 } from './paynow.ts';
 import { recordFinancialEntry } from './ledger.ts';
 import { startCheckout } from './checkout.ts';
+import {
+  getSocialProvidersStatus,
+  startAppleOAuth,
+  startGoogleOAuth,
+} from './socialAuth.ts';
 import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
 import {
   academyCourses,
@@ -320,7 +325,8 @@ async function sendAuthEmail(params: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: env.AUTH_EMAIL_FROM,
+        from: env.AUTH_EMAIL_FROM || `Vusani <${env.AUTH_EMAIL_SENDER}>`,
+        reply_to: env.AUTH_EMAIL_SENDER,
         to: [params.to],
         subject: params.subject,
         text: params.text,
@@ -887,6 +893,248 @@ apiRouter.post('/auth/reset-password', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Reset password error:', error);
     return res.status(500).json({ error: 'Unable to reset password.' });
+  }
+});
+
+// Social Sign-In (Google & Apple popup OAuth 2.0 + OIDC)
+apiRouter.get('/auth/social/providers', getSocialProvidersStatus);
+apiRouter.get('/auth/social/google/url', startGoogleOAuth);
+apiRouter.get('/auth/social/apple/url', startAppleOAuth);
+
+// Email OTP sign-in & verification (sent from vusanidigital@gmail.com)
+const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const EMAIL_OTP_COOLDOWN_MS = 60 * 1000;
+const EMAIL_OTP_MAX_FAILURES = 5;
+const EMAIL_OTP_LOCKOUT_MS = 15 * 60 * 1000;
+const emailOtpCooldowns = new Map<string, number>();
+const emailOtpFailures = new Map<string, { count: number; resetAt: number }>();
+
+function hashEmailOtp(email: string, code: string): string {
+  return hashActionToken(`email_otp:${email}:${code}`);
+}
+
+apiRouter.post('/auth/email-otp/send', async (req: Request, res: Response) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase().slice(0, 180);
+    const rawName = normalizeUserText(req.body?.displayName, 52);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (!env.RESEND_API_KEY) {
+      return res.status(503).json({
+        error: `Email OTP delivery from ${env.AUTH_EMAIL_SENDER} is not configured yet. Please add RESEND_API_KEY in Settings > Secrets.`,
+        code: 'EMAIL_NOT_CONFIGURED',
+      });
+    }
+
+    const now = Date.now();
+    const lastSent = emailOtpCooldowns.get(normalizedEmail) || 0;
+    if (now - lastSent < EMAIL_OTP_COOLDOWN_MS) {
+      const waitSec = Math.max(1, Math.ceil((EMAIL_OTP_COOLDOWN_MS - (now - lastSent)) / 1000));
+      res.setHeader('Retry-After', String(waitSec));
+      return res.status(429).json({
+        error: `Please wait ${waitSec} seconds before requesting another code.`,
+        code: 'OTP_COOLDOWN',
+      });
+    }
+
+    let [found] = await db
+      .select()
+      .from(users)
+      .where(and(sql`lower(${users.email}) = ${normalizedEmail}`, eq(users.isGuest, false)))
+      .limit(1);
+
+    if (found?.isSuspended) {
+      return res.json({
+        ok: true,
+        sender: env.AUTH_EMAIL_SENDER,
+        message: `If eligible, a 6-digit code was sent from ${env.AUTH_EMAIL_SENDER}.`,
+      });
+    }
+
+    if (!found) {
+      const nowIso = new Date().toISOString();
+      const safeName =
+        rawName.length >= 2 && !isReservedName(rawName)
+          ? rawName
+          : normalizeUserText(normalizedEmail.split('@')[0] || 'Founder', 52) || 'Founder';
+      const [created] = await db
+        .insert(users)
+        .values({
+          uid: `vusani_otp_${crypto.randomBytes(10).toString('hex')}`,
+          email: normalizedEmail,
+          displayName: safeName,
+          passwordHash: null,
+          isGuest: false,
+          emailVerified: false,
+          role: 'buyer',
+          lastActiveDate: nowIso.slice(0, 10),
+          xp: 50,
+          streakDays: 1,
+          registrationSteps: {
+            nameSearch: false,
+            pbc: false,
+            zimra: false,
+            bank: false,
+            _termsAcceptedAt: nowIso,
+            _privacyAcceptedAt: nowIso,
+            _ageConfirmed: true,
+            _marketingOptIn: false,
+          } as any,
+        })
+        .returning();
+      found = created;
+    }
+
+    if (!found) {
+      return res.status(500).json({ error: 'Unable to prepare email verification code.' });
+    }
+
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const tokenHash = hashEmailOtp(normalizedEmail, code);
+    const expiresAt = new Date(now + EMAIL_OTP_TTL_MS);
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(authActionTokens)
+        .set({ consumedAt: new Date(now) })
+        .where(
+          and(
+            eq(authActionTokens.userId, found!.id),
+            eq(authActionTokens.purpose, 'email_otp'),
+            isNull(authActionTokens.consumedAt)
+          )
+        );
+      await tx.insert(authActionTokens).values({
+        userId: found!.id,
+        purpose: 'email_otp',
+        tokenHash,
+        expiresAt,
+      });
+    });
+
+    const safeName = escapeHtmlAttr(found.displayName || 'Founder');
+    const emailResult = await sendAuthEmail({
+      to: normalizedEmail,
+      subject: `${code} is your Vusani sign-in code`,
+      text: `Hello ${found.displayName || 'Founder'},\n\nYour Vusani one-time sign-in code is: ${code}\n\nThis code expires in 10 minutes. Sent by ${env.AUTH_EMAIL_SENDER}.`,
+      html: `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111815;"><p>Hello ${safeName},</p><p>Use this one-time code to sign in to Vusani:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:20px 0;color:#0A3D2C;">${code}</p><p style="font-size:13px;color:#5B6760;">This code expires in 10 minutes and can only be used once. If you did not request it, you can ignore this email.</p><p style="font-size:12px;color:#5B6760;">Sent by Vusani (${escapeHtmlAttr(env.AUTH_EMAIL_SENDER)})</p></div>`,
+    });
+
+    if (!emailResult.delivered) {
+      return res.status(503).json({
+        error: `Could not send the code from ${env.AUTH_EMAIL_SENDER}. Please verify email delivery settings and try again.`,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
+
+    emailOtpCooldowns.set(normalizedEmail, now);
+    return res.json({
+      ok: true,
+      sender: env.AUTH_EMAIL_SENDER,
+      expiresInSeconds: Math.round(EMAIL_OTP_TTL_MS / 1000),
+      message: `We sent a 6-digit code from ${env.AUTH_EMAIL_SENDER}.`,
+    });
+  } catch (error) {
+    console.error('Email OTP send error:', error);
+    return res.status(500).json({ error: 'Failed to send verification code.' });
+  }
+});
+
+apiRouter.post('/auth/email-otp/verify', async (req: Request, res: Response) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase().slice(0, 180);
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the 6-digit code sent to your email.' });
+    }
+
+    const nowMs = Date.now();
+    const failEntry = emailOtpFailures.get(normalizedEmail);
+    if (failEntry && failEntry.resetAt > nowMs && failEntry.count >= EMAIL_OTP_MAX_FAILURES) {
+      const retryAfterSec = Math.max(1, Math.ceil((failEntry.resetAt - nowMs) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many invalid codes. Please wait before trying again.',
+        code: 'OTP_LOCKED_TEMP',
+      });
+    }
+
+    const tokenHash = hashEmailOtp(normalizedEmail, code);
+    const now = new Date(nowMs);
+
+    const verifiedUser = await db.transaction(async (tx) => {
+      const [consumed] = await tx
+        .update(authActionTokens)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(authActionTokens.tokenHash, tokenHash),
+            eq(authActionTokens.purpose, 'email_otp'),
+            isNull(authActionTokens.consumedAt),
+            gt(authActionTokens.expiresAt, now)
+          )
+        )
+        .returning({ userId: authActionTokens.userId });
+
+      if (!consumed) return null;
+
+      const [updated] = await tx
+        .update(users)
+        .set({ emailVerified: true })
+        .where(eq(users.id, consumed.userId))
+        .returning();
+
+      await tx
+        .update(authActionTokens)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(authActionTokens.userId, consumed.userId),
+            eq(authActionTokens.purpose, 'email_otp'),
+            isNull(authActionTokens.consumedAt)
+          )
+        );
+
+      return updated || null;
+    });
+
+    if (!verifiedUser) {
+      const prev =
+        failEntry && failEntry.resetAt > nowMs
+          ? failEntry
+          : { count: 0, resetAt: nowMs + EMAIL_OTP_LOCKOUT_MS };
+      emailOtpFailures.set(normalizedEmail, { count: prev.count + 1, resetAt: prev.resetAt });
+      return res.status(401).json({
+        error: 'Invalid or expired 6-digit code.',
+        code: 'INVALID_OTP',
+      });
+    }
+
+    if (verifiedUser.isSuspended) {
+      return res.status(403).json({
+        error: 'Account is suspended by an administrator.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
+    }
+
+    emailOtpFailures.delete(normalizedEmail);
+    const token = signSessionToken({
+      userId: verifiedUser.id,
+      uid: verifiedUser.uid,
+      isGuest: false,
+      sessionVersion: verifiedUser.sessionVersion ?? 0,
+    });
+    setSessionCookie(req, res, token);
+    return res.json({ token, user: sanitizeUser(verifiedUser) });
+  } catch (error) {
+    console.error('Email OTP verify error:', error);
+    return res.status(500).json({ error: 'Unable to verify email code.' });
   }
 });
 

@@ -8,6 +8,7 @@ import { mukandoRouter } from './src/server/mukandoRoutes.ts';
 import { mukandoMoneyRouter } from './src/server/mukandoMoneyRoutes.ts';
 import { jobsRouter } from './src/server/jobsRoutes.ts';
 import { apiGate } from './src/server/apiGate.ts';
+import { handleAppleCallback, handleGoogleCallback } from './src/server/socialAuth.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
 import {
   blockPrototypePollution,
@@ -96,6 +97,9 @@ async function startServer() {
   app.use('/api/auth/forgot-password', authLimiter);
   app.use('/api/auth/reset-password', authLimiter);
   app.use('/api/auth/verify-email', authLimiter);
+  app.use('/api/auth/social', authLimiter);
+  app.use('/api/auth/email-otp/send', authLimiter);
+  app.use('/api/auth/email-otp/verify', authLimiter);
   app.use('/api/marketplace/orders', moneyLimiter);
   app.use('/api/payments', moneyLimiter);
   app.use('/api/paynow', moneyLimiter);
@@ -112,6 +116,15 @@ async function startServer() {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
+
+  // OAuth popup callback routes (register with and without trailing slash; Apple uses form_post)
+  app.get(['/auth/callback/google', '/auth/callback/google/'], handleGoogleCallback);
+  app.post(
+    ['/auth/callback/apple', '/auth/callback/apple/'],
+    express.urlencoded({ extended: false }),
+    handleAppleCallback
+  );
+  app.get(['/auth/callback/apple', '/auth/callback/apple/'], handleAppleCallback);
 
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
