@@ -14,10 +14,41 @@ function hashKey(rawKey: string): string {
   return `${PREFIX}${crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex').slice(0, 32)}`;
 }
 
+const emergencyFallback = new Map<string, LoginRateState>();
+const EMERGENCY_MAX_KEYS = 2000;
+
+function checkEmergencyLock(keys: string[], now: number): { locked: boolean; retryAfterSec: number } {
+  for (const key of keys) {
+    const entry = emergencyFallback.get(key);
+    if (entry && entry.resetAt > now && entry.count >= 5) {
+      return { locked: true, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+    }
+  }
+  return { locked: false, retryAfterSec: 0 };
+}
+
+function recordEmergencyFailure(keys: string[], now: number, lockoutMs: number): void {
+  if (emergencyFallback.size >= EMERGENCY_MAX_KEYS) {
+    for (const [k, v] of emergencyFallback) {
+      if (v.resetAt <= now) emergencyFallback.delete(k);
+    }
+  }
+  for (const key of keys) {
+    const prev = emergencyFallback.get(key);
+    const active = prev && prev.resetAt > now;
+    emergencyFallback.set(
+      key,
+      active ? { count: prev.count + 1, resetAt: prev.resetAt } : { count: 1, resetAt: now + lockoutMs }
+    );
+  }
+}
+
 /**
  * Shared PostgreSQL-backed login rate-limit store.
  * Works across multiple server instances immediately using platform_settings
  * with SHA-256 hashed keys so no raw email or IP address is persisted.
+ * If the database is temporarily unreachable, enforces a bounded in-process
+ * emergency throttle rather than failing open.
  */
 export async function getLoginFailureState(
   normalizedEmail: string,
@@ -46,10 +77,13 @@ export async function getLoginFailureState(
         };
       }
     }
-    return { locked: false, retryAfterSec: 0 };
+    return checkEmergencyLock(keys, now);
   } catch (err) {
-    console.warn('[RATE_LIMIT] DB read failed, failing open for availability:', (err as Error)?.message);
-    return { locked: false, retryAfterSec: 0 };
+    console.warn(
+      '[SECURITY_ALERT] Login rate-limit DB read failed; enforcing emergency in-process throttle:',
+      (err as Error)?.message
+    );
+    return checkEmergencyLock(keys, now);
   }
 }
 
@@ -60,6 +94,7 @@ export async function recordLoginFailure(
 ): Promise<void> {
   const now = Date.now();
   const keys = [hashKey(normalizedEmail), hashKey(`${normalizedEmail}::${clientIp}`)];
+  recordEmergencyFailure(keys, now, lockoutMs);
   try {
     for (const key of keys) {
       await db.transaction(async (tx) => {
@@ -83,7 +118,10 @@ export async function recordLoginFailure(
       });
     }
   } catch (err) {
-    console.warn('[RATE_LIMIT] DB failure write skipped:', (err as Error)?.message);
+    console.warn(
+      '[SECURITY_ALERT] Login rate-limit DB write failed; failure retained in emergency throttle:',
+      (err as Error)?.message
+    );
   }
 }
 

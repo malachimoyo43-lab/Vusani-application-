@@ -34,15 +34,21 @@ async function startServer() {
   // Security headers (no X-Frame-Options so AI Studio preview iframe works cleanly)
   app.use((req, res, next) => {
     const isProd = process.env.NODE_ENV === 'production';
+    const approvedScriptOrigins =
+      "https://maps.googleapis.com https://maps.gstatic.com https://js.stripe.com https://appleid.cdn-apple.com https://accounts.google.com";
     const scriptSrc = isProd
-      ? "script-src 'self' 'unsafe-inline' https:"
-      : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:";
+      ? `script-src 'self' 'unsafe-inline' ${approvedScriptOrigins}`
+      : `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${approvedScriptOrigins}`;
+    const customAncestors = String(process.env.ALLOWED_FRAME_ANCESTORS || '').trim();
+    const frameAncestors = customAncestors
+      ? `frame-ancestors 'self' ${customAncestors}`
+      : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com";
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; object-src 'none'; base-uri 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; ${scriptSrc}; connect-src 'self' https: wss:`
+      `default-src 'self'; object-src 'none'; base-uri 'self'; ${frameAncestors}; form-action 'self' https://www.paynow.co.zw https://checkout.stripe.com https://appleid.apple.com https://accounts.google.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; ${scriptSrc}; connect-src 'self' https: wss:`
     );
     if (isProd && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

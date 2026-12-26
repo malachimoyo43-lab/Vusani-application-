@@ -21,14 +21,27 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Install dependencies
+      - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
-      - name: Type-check
-        run: bun run lint
+      - name: TypeScript type-check
+        run: bun run typecheck
 
-      - name: Run automated security & regression tests
+      - name: Verify database migration files exist
+        run: |
+          test -f migrations/phase1_auth_security.sql
+          test -f migrations/phase2_financial_ledger.sql
+          test -f migrations/phase2_rls_and_integrity.sql
+          test -f migrations/phase3_indexes_and_hardening.sql
+
+      - name: Run automated unit, security & regression tests
         run: bun run test
 
-      - name: Build production bundle
+      - name: Build frontend production bundle
         run: bun run build
+
+      - name: Validate backend server bundle
+        run: bunx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/vusani-server-check.mjs
+
+      - name: Audit dependencies for known advisories
+        run: bun audit || echo "::warning::Dependency advisories detected — review bun audit output before release."

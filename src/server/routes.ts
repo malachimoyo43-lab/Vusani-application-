@@ -125,6 +125,7 @@ import {
   recordLoginFailure,
 } from './rateLimitStore.ts';
 import { getStorageHealthReport } from './storageAdapter.ts';
+import { resolveServerPaymentPrice } from './pricingCatalog.ts';
 
 export const apiRouter = Router();
 
@@ -4012,28 +4013,25 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
     const user = req.dbUser!;
     const { serviceType, description, amountUsd, currency, method, mobileNumber } = req.body ?? {};
     const validMethods = ['ecocash', 'onemoney', 'innbucks', 'visa', 'mastercard', 'paynow_zim'];
-    if (!serviceType || !description || !amountUsd || !validMethods.includes(method)) {
-      return res.status(400).json({ error: 'Valid service, amount, and payment method are required.' });
+    if (!serviceType || !description || !validMethods.includes(method)) {
+      return res.status(400).json({ error: 'Valid service and payment method are required.' });
     }
-    let amount = Number(amountUsd);
-    const svcNorm = String(serviceType).trim().toLowerCase();
-    if (svcNorm === 'subscription_professional' || svcNorm === 'professional' || svcNorm === 'subscription_business' || svcNorm === 'business') {
-      const targetKey = svcNorm.includes('business') ? 'business' : 'professional';
-      const [subSetting] = await db
-        .select()
-        .from(platformSettings)
-        .where(eq(platformSettings.key, 'subscriptions'))
-        .limit(1);
-      const subs = (subSetting?.value as Record<string, { priceUsd?: number }>) || {};
-      const serverPrice = Number(subs[targetKey]?.priceUsd ?? (targetKey === 'business' ? 15 : 3));
-      if (!Number.isFinite(serverPrice) || serverPrice <= 0) {
-        return res.status(400).json({ error: 'Subscription plan pricing is unavailable.' });
-      }
-      amount = serverPrice;
+    const [subSetting] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'subscriptions'))
+      .limit(1);
+    const subs = (subSetting?.value as Record<string, { priceUsd?: number }>) || {};
+    const priced = resolveServerPaymentPrice({
+      serviceType,
+      currency,
+      clientAmountUsd: amountUsd,
+      subscriptionSettings: subs,
+    });
+    if (!priced.ok) {
+      return res.status(400).json({ error: priced.error });
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({ error: 'Amount must be greater than zero.' });
-    }
+    const amount = priced.amountUsd;
     // Never accept or store raw card numbers/CVV
     if (req.body.cardNumber || req.body.cvv) {
       return res.status(400).json({ error: 'Card numbers and CVV must only be handled by hosted PCI-compliant checkout gateways.' });
@@ -4049,7 +4047,7 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
       return res.status(400).json({ error: 'Minimum payment is $1.00 USD.' });
     }
 
-    const reference = `VUS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const reference = `VUS-${Date.now()}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
     const status = gatewayConfigured ? 'awaiting_verification' : 'pending_gateway_setup';
     const gatewayNotice = gatewayConfigured
@@ -4061,10 +4059,10 @@ apiRouter.post('/payments/initiate', requireAuth, async (req: AuthRequest, res: 
       .values({
         userId: user.id,
         reference,
-        serviceType: String(serviceType),
-        description: String(description),
+        serviceType: priced.serviceKey,
+        description: normalizeUserText(description || priced.label, 180) || priced.label,
         amountUsd: amountRounded,
-        currency: String(currency || 'USD'),
+        currency: priced.currency,
         method,
         status,
         gatewayNotice,
@@ -4263,8 +4261,17 @@ apiRouter.post(
 
         if (!row) return existing;
 
-        // Upgrade subscription tier entitlement atomically only after verified provider payment
+        // Record authoritative immutable entry and upgrade tier only after verified provider payment
         if (nextStatus === 'verified') {
+          await recordFinancialEntry(tx, {
+            userId: row.userId,
+            reference: row.reference,
+            entryType: 'payment_order_verified',
+            direction: 'credit',
+            amountUsd: Number(row.amountUsd),
+            description: `Verified ${provider} payment: ${row.serviceType}`,
+            metadata: { provider, serviceType: row.serviceType, orderId: row.id },
+          });
           const svc = String(row.serviceType || '').toLowerCase();
           const targetTier =
             svc === 'subscription_business' || svc === 'business'

@@ -108,7 +108,7 @@ test('Phase 11 & 12: shared RequestState types, npm test script, and operations/
   assert.match(api, /export function createIdleRequestState/);
 
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.scripts.test, 'node --test tests/*.test.mjs');
+  assert.equal(pkg.scripts.test, 'node --import tsx --test tests/*.test.mjs');
 
   const docs = read('docs/OPERATIONS_AND_HOSTING.md');
   assert.match(docs, /Hosting Architecture Decision/);

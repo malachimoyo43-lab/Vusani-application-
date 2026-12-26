@@ -6,7 +6,7 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
-const TRANSIENT_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P03']);
+const TRANSIENT_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08006', '08003']);
 
 export function isTransientDbConnectionError(err: any): boolean {
   const code = err?.code || err?.cause?.code;
@@ -87,11 +87,16 @@ export const createPool = () => {
       ssl: sqlSsl(),
       max: 10,
       connectionTimeoutMillis: 15000,
-      idleTimeoutMillis: 30000,
+      idleTimeoutMillis: 15000,
       keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
     });
 
     global._postgresPool.on('error', (err) => {
+      if (isTransientDbConnectionError(err)) {
+        console.warn('[DB] Idle SQL pool client closed by database server; pool will reconnect automatically.');
+        return;
+      }
       console.error('Unexpected error on idle SQL pool client:', err?.message || err);
     });
   }

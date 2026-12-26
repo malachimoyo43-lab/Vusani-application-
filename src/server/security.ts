@@ -182,12 +182,34 @@ export function createRateLimiter(opts: { windowMs: number; max: number; message
   };
 }
 
+const EXPLICIT_NATIVE_ORIGINS = new Set([
+  'capacitor://localhost',
+  'ionic://localhost',
+  'https://localhost',
+]);
+
 /** Check if an Origin header is allowed for credentialed requests. */
 export function isAllowedCorsOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
   try {
-    const u = new URL(origin);
-    if (u.protocol === 'capacitor:' || u.protocol === 'ionic:') return true;
+    const trimmed = origin.trim().toLowerCase();
+    const u = new URL(trimmed);
+    if (EXPLICIT_NATIVE_ORIGINS.has(trimmed)) {
+      return true;
+    }
+    if (u.origin === 'null') return false;
+    const extraRaw = String(process.env.ALLOWED_CORS_ORIGINS || '').trim();
+    if (extraRaw) {
+      for (const entry of extraRaw.split(',')) {
+        const candidate = entry.trim();
+        if (!candidate) continue;
+        try {
+          if (new URL(candidate).origin === u.origin) return true;
+        } catch {
+          // ignore malformed entry
+        }
+      }
+    }
     const host = u.hostname.toLowerCase();
     if (process.env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1')) {
       return true;
