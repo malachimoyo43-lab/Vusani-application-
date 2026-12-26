@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiFetch, isBackendUnavailableError, setAuthToken } from '../lib/api.ts';
 import {
+  clearAccountLocalData,
   createDefaultUserProfile,
   flushSyncQueue,
   getLocalWorkspace,
@@ -193,6 +194,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const safeBusinesses = Array.isArray(data?.businesses) ? data.businesses : [];
       const safeAchievements = Array.isArray(data?.achievements) ? data.achievements : [];
       const safeUser = normalizeUser(data.user);
+      const prevUid = getLocalWorkspace().user?.uid;
+      if (prevUid && safeUser.uid && prevUid !== safeUser.uid) {
+        clearAccountLocalData({ clearWorkspace: false, quarantinePending: true });
+      }
       const nextWs = saveLocalWorkspace({
         user: safeUser,
         businesses: safeBusinesses,
@@ -200,13 +205,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         settings: data?.settings || {},
       });
       applyWorkspaceState(nextWs);
-    } catch (err) {
+    } catch (err: any) {
       if (isBackendUnavailableError(err)) {
         const localWs = getLocalWorkspace();
         if (localWs.user) {
           applyWorkspaceState(localWs);
         }
         return;
+      }
+      if (err?.status === 401) {
+        setAuthToken(null);
+        clearAccountLocalData({ clearWorkspace: true, quarantinePending: true });
+        setProfile(null);
+        setBusinesses([]);
+        setAchievements([]);
+        setActiveBusinessId(null);
       }
       throw err;
     }
@@ -274,11 +287,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify({ email: cleanEmail, password, expectedRole }),
       });
       purgeLegacyAuthArtifacts();
+      const prevUid = getLocalWorkspace().user?.uid;
+      if (prevUid && res.user?.uid && prevUid !== res.user.uid) {
+        clearAccountLocalData({ clearWorkspace: false, quarantinePending: true });
+      }
       setAuthToken(res.token);
       writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
       writeJson(STORAGE_KEYS.ONBOARDED, 'true');
       await refreshWorkspace();
-      await flushSyncQueue();
+      await flushSyncQueue({ id: res.user.id, uid: res.user.uid, isGuest: res.user.isGuest });
       notify(`Welcome back, ${res.user.displayName || 'Founder'}.`, 'success');
     } catch (err) {
       if (isBackendUnavailableError(err)) {
@@ -525,14 +542,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     setAuthToken(null);
     purgeLegacyAuthArtifacts();
-    try {
-      localStorage.removeItem(STORAGE_KEYS.USER);
-      localStorage.removeItem(STORAGE_KEYS.AUTH_MODE);
-      localStorage.removeItem(STORAGE_KEYS.ONBOARDED);
-      localStorage.removeItem(STORAGE_KEYS.WORKSPACE);
-    } catch {
-      // ignore
-    }
+    clearAccountLocalData({ clearWorkspace: true, quarantinePending: true });
     setProfile(null);
     setBusinesses([]);
     setAchievements([]);

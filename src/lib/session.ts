@@ -69,6 +69,8 @@ export interface SessionPayload {
   isGuest: boolean;
   sv: number;
   exp: number;
+  iat?: number;
+  jti?: string;
 }
 
 export function sanitizeUser(user: DbUser): SafeUser {
@@ -173,7 +175,9 @@ export function signSessionToken(input: {
   isGuest: boolean;
   sessionVersion?: number;
   ttlMs?: number;
+  jti?: string;
 }): string {
+  const now = Date.now();
   const payload: SessionPayload = {
     userId: input.userId,
     uid: input.uid,
@@ -181,7 +185,9 @@ export function signSessionToken(input: {
     sv: typeof input.sessionVersion === 'number' && Number.isInteger(input.sessionVersion)
       ? input.sessionVersion
       : 0,
-    exp: Date.now() + (typeof input.ttlMs === 'number' ? input.ttlMs : SESSION_TTL_MS),
+    iat: now,
+    jti: input.jti || crypto.randomUUID(),
+    exp: now + (typeof input.ttlMs === 'number' ? input.ttlMs : SESSION_TTL_MS),
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto

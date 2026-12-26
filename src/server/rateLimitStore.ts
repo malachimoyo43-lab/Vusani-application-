@@ -168,3 +168,88 @@ export async function pruneExpiredLoginFailures(): Promise<void> {
     // Non-fatal periodic cleanup
   }
 }
+
+const SHARED_RL_PREFIX = 'shared_rl:';
+const sharedEmergencyFallback = new Map<string, LoginRateState>();
+const SHARED_EMERGENCY_MAX_KEYS = 4000;
+
+/**
+ * Shared DB-backed fixed-window rate limiter (V6 Problem 11).
+ * Persists hashed bucket keys in PostgreSQL so sensitive limits (auth, OTP, reset, payments)
+ * survive restarts and stay consistent across multiple server instances.
+ * Falls back to a bounded in-process map if the DB is transiently unreachable.
+ */
+export async function checkSharedRateLimit(input: {
+  bucket: string;
+  key: string;
+  windowMs: number;
+  max: number;
+}): Promise<{ allowed: boolean; retryAfterSec: number; count: number }> {
+  const now = Date.now();
+  const hashedKey = `${SHARED_RL_PREFIX}${crypto
+    .createHash('sha256')
+    .update(`${input.bucket}::${input.key}`, 'utf8')
+    .digest('hex')
+    .slice(0, 32)}`;
+
+  const runEmergency = () => {
+    if (sharedEmergencyFallback.size >= SHARED_EMERGENCY_MAX_KEYS) {
+      for (const [k, v] of sharedEmergencyFallback) {
+        if (v.resetAt <= now) sharedEmergencyFallback.delete(k);
+      }
+    }
+    const prev = sharedEmergencyFallback.get(hashedKey);
+    const active = prev && prev.resetAt > now;
+    const next: LoginRateState = active
+      ? { count: prev.count + 1, resetAt: prev.resetAt }
+      : { count: 1, resetAt: now + input.windowMs };
+    sharedEmergencyFallback.set(hashedKey, next);
+    const retryAfterSec = Math.max(1, Math.ceil((next.resetAt - now) / 1000));
+    return { allowed: next.count <= input.max, retryAfterSec, count: next.count };
+  };
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({ value: platformSettings.value })
+        .from(platformSettings)
+        .where(eq(platformSettings.key, hashedKey))
+        .limit(1);
+      const prev = (existing?.value || {}) as Partial<LoginRateState>;
+      const active = typeof prev.resetAt === 'number' && prev.resetAt > now;
+      const next: LoginRateState = active
+        ? { count: Number(prev.count || 0) + 1, resetAt: prev.resetAt! }
+        : { count: 1, resetAt: now + input.windowMs };
+      await tx
+        .insert(platformSettings)
+        .values({ key: hashedKey, value: next, updatedAt: new Date() })
+        .onConflictDoUpdate({
+          target: platformSettings.key,
+          set: { value: next, updatedAt: new Date() },
+        });
+      const retryAfterSec = Math.max(1, Math.ceil((next.resetAt - now) / 1000));
+      return { allowed: next.count <= input.max, retryAfterSec, count: next.count };
+    });
+    return result;
+  } catch (err) {
+    console.warn(
+      '[SECURITY_ALERT] Shared rate-limit DB unavailable; using bounded emergency throttle:',
+      (err as Error)?.message
+    );
+    return runEmergency();
+  }
+}
+
+export async function pruneExpiredSharedRateLimits(): Promise<void> {
+  const now = Date.now();
+  try {
+    await db
+      .delete(platformSettings)
+      .where(
+        sql`${platformSettings.key} LIKE ${`${SHARED_RL_PREFIX}%`} AND COALESCE((${platformSettings.value}->>'resetAt')::bigint, 0) < ${now}`
+      );
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+

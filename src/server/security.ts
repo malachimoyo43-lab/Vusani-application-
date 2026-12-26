@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { checkSharedRateLimit } from './rateLimitStore.ts';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -180,6 +181,50 @@ export function createRateLimiter(opts: { windowMs: number; max: number; message
     }
     next();
   };
+}
+
+/**
+ * Shared DB-backed rate limiter middleware for sensitive multi-instance routes (V6 Problem 11).
+ */
+export function createSharedRateLimiter(opts: {
+  bucket: string;
+  windowMs: number;
+  max: number;
+  message?: string;
+}) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${ip}:${req.baseUrl}`;
+    const result = await checkSharedRateLimit({
+      bucket: opts.bucket,
+      key,
+      windowMs: opts.windowMs,
+      max: opts.max,
+    });
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      return res.status(429).json({
+        error: opts.message || 'Too many requests. Please wait a moment and try again.',
+      });
+    }
+    return next();
+  };
+}
+
+/**
+ * Resolve Express `trust proxy` explicitly from environment (V6 Problem 8).
+ * Accepts numeric hop counts (e.g. "1"), booleans ("false"), keywords ("loopback"),
+ * or comma-separated CIDR/IP lists. Defaults to 1 for single-hop managed hosting.
+ */
+export function resolveTrustProxySetting(raw: string | undefined = process.env.TRUST_PROXY): boolean | number | string | string[] {
+  const val = String(raw ?? '').trim();
+  if (!val) return 1;
+  if (val.toLowerCase() === 'false' || val === '0') return false;
+  if (/^\d+$/.test(val)) return Math.min(10, Math.max(0, Number(val)));
+  if (val.includes(',')) {
+    return val.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return val;
 }
 
 const EXPLICIT_NATIVE_ORIGINS = new Set([

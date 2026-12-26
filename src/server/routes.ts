@@ -109,6 +109,19 @@ import {
 } from './ai.ts';
 import { checkEnv, env } from './env.ts';
 import { getLiveMarketSnapshot, MARKET_UNIVERSE } from './marketData.ts';
+import { verifyDatabaseIntegrity } from '../db/migrationVerifier.ts';
+import {
+  recordReconciliationAdjustment,
+  runFinancialReconciliationReport,
+} from './reconciliationService.ts';
+import { getMonitoringSnapshot, recordOperationalEvent } from './observability.ts';
+import {
+  checkDailyAndGlobalAiLimit,
+  estimateTokens,
+  getAiUsageReport,
+  recordAiUsage,
+} from './aiUsageStore.ts';
+import { validateUploadedFile } from './uploadValidation.ts';
 import {
   detectRealVideoExt,
   findUnknownKey,
@@ -536,6 +549,12 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
 
     if (!found || !found.passwordHash || !verifyPassword(rawPassword, found.passwordHash)) {
       await recordLoginFailure(normalizedEmail, clientIp, LOGIN_LOCKOUT_MS);
+      recordOperationalEvent(
+        'auth_failure',
+        'Failed password login attempt',
+        { hasUser: Boolean(found) },
+        (req as any).requestId
+      );
       return res.status(401).json({ error: 'Invalid Vusani account email or password.' });
     }
 
@@ -1528,8 +1547,22 @@ apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthRequest, res: R
 
 apiRouter.post('/ai/dashboard-insights', requireAuth, async (req: AuthRequest, res: Response) => {
   let reserved = false;
+  const startedAt = Date.now();
   const user = req.dbUser!;
   try {
+    const dailyGate = checkDailyAndGlobalAiLimit(user.id, user.role === 'admin');
+    if (!dailyGate.allowed) {
+      recordAiUsage({
+        userId: user.id,
+        provider: checkEnv({ strict: false }).activeAiProvider,
+        model: 'dashboard-insights',
+        operation: 'dashboard_insights',
+        estimatedTokens: 0,
+        status: 'quota_blocked',
+        latencyMs: Date.now() - startedAt,
+      });
+      return res.status(429).json({ error: dailyGate.error });
+    }
     const quota = await checkAiQuota(user.id, user.subscriptionTier, user.aiQueriesUsed);
     if (!quota.allowed) {
       return res.status(429).json({ error: 'Monthly AI quota reached.' });
@@ -1548,9 +1581,27 @@ apiRouter.post('/ai/dashboard-insights', requireAuth, async (req: AuthRequest, r
       plansCount: Number.isFinite(Number(plansCount)) ? Number(plansCount) : 0,
     });
     reserved = false;
+    recordAiUsage({
+      userId: user.id,
+      provider: checkEnv({ strict: false }).activeAiProvider,
+      model: 'dashboard-insights',
+      operation: 'dashboard_insights',
+      estimatedTokens: estimateTokens(JSON.stringify(insights)),
+      status: 'ok',
+      latencyMs: Date.now() - startedAt,
+    });
     res.json({ insights });
   } catch (error: any) {
     if (reserved) await refundAiQuota(user.id);
+    recordAiUsage({
+      userId: user.id,
+      provider: checkEnv({ strict: false }).activeAiProvider,
+      model: 'dashboard-insights',
+      operation: 'dashboard_insights',
+      estimatedTokens: 0,
+      status: 'error',
+      latencyMs: Date.now() - startedAt,
+    });
     console.error('AI dashboard insights error:', error);
     res.status(502).json({ error: 'AI insights unavailable.' });
   }
@@ -2980,6 +3031,26 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
     if (!Number.isInteger(qty) || qty <= 0 || qty > 100) {
       return res.status(400).json({ error: 'Quantity must be a whole number between 1 and 100.' });
     }
+    const rawIdempKey = String(
+      req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || req.body?.idempotencyKey || ''
+    ).trim();
+    const orderIdempotencyKey =
+      /^[A-Za-z0-9._:-]{8,120}$/.test(rawIdempKey) ? rawIdempKey : null;
+    if (orderIdempotencyKey) {
+      const [existingOrder] = await db
+        .select()
+        .from(marketplaceOrders)
+        .where(
+          and(
+            eq(marketplaceOrders.idempotencyKey, orderIdempotencyKey),
+            eq(marketplaceOrders.buyerUserId, req.dbUser!.id)
+          )
+        )
+        .limit(1);
+      if (existingOrder) {
+        return res.status(200).json({ order: existingOrder, duplicate: true });
+      }
+    }
 
     const [listing] = await db
       .select()
@@ -3045,6 +3116,7 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
           status: 'awaiting_payment', // Never mark 'paid' until server confirms payment gateway
           paymentMethod: normalizeUserText(paymentMethod || 'paynow', 40),
           paymentRef: secureRef,
+          idempotencyKey: orderIdempotencyKey,
         })
         .returning();
 
@@ -4600,6 +4672,92 @@ apiRouter.get(
   }
 );
 
+apiRouter.get(
+  '/admin/reconciliation',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const staleMinutes = Number(req.query.staleMinutes ?? 30);
+      const report = await runFinancialReconciliationReport({
+        staleMinutes: Number.isFinite(staleMinutes) ? staleMinutes : 30,
+      });
+      return res.json(report);
+    } catch (error) {
+      console.error('Reconciliation dashboard error:', error);
+      return res.status(500).json({ error: 'Failed to load financial reconciliation report.' });
+    }
+  }
+);
+
+apiRouter.post(
+  '/admin/reconciliation/adjust',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const targetUserId = Number(req.body?.targetUserId);
+      const amountUsd = Number(req.body?.amountUsd);
+      const direction = String(req.body?.direction || '').trim().toLowerCase();
+      const reason = String(req.body?.reason || '').trim();
+      const relatedReference = req.body?.relatedReference
+        ? String(req.body.relatedReference).trim().slice(0, 120)
+        : undefined;
+
+      if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+        return res.status(400).json({ error: 'Valid target user ID is required.' });
+      }
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 100000) {
+        return res.status(400).json({ error: 'Adjustment amount must be positive and within limits.' });
+      }
+      if (direction !== 'credit' && direction !== 'debit') {
+        return res.status(400).json({ error: 'Direction must be credit or debit.' });
+      }
+
+      const result = await recordReconciliationAdjustment({
+        adminUserId: req.dbUser!.id,
+        targetUserId,
+        direction,
+        amountUsd,
+        reason,
+        relatedReference,
+      });
+      return res.status(201).json(result);
+    } catch (error: any) {
+      return res.status(400).json({ error: error?.message || 'Could not record adjustment.' });
+    }
+  }
+);
+
+apiRouter.get(
+  '/admin/monitoring',
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const [dbIntegrity, reconciliation] = await Promise.all([
+        verifyDatabaseIntegrity().catch((err) => ({
+          checkedAt: new Date().toISOString(),
+          ok: false,
+          error: (err as Error)?.message || 'Verification unavailable',
+        })),
+        runFinancialReconciliationReport({ staleMinutes: 30 }).catch(() => null),
+      ]);
+      return res.json({
+        monitoring: getMonitoringSnapshot(),
+        aiUsage: getAiUsageReport(),
+        databaseIntegrity: dbIntegrity,
+        storage: getStorageHealthReport(),
+        reconciliationStatus: reconciliation?.status ?? 'UNAVAILABLE',
+        reconciliationDiscrepancyCount: reconciliation?.discrepancies.length ?? 0,
+      });
+    } catch (error) {
+      console.error('Admin monitoring error:', error);
+      return res.status(500).json({ error: 'Failed to load monitoring snapshot.' });
+    }
+  }
+);
+
 apiRouter.get('/admin/overview', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
   try {
     const [allUsers, allBusinesses, allListings, allOrders, allConsultancy, allCourses, allPayments, allReports, settingsRows, inquiries] =
@@ -5957,17 +6115,23 @@ apiRouter.post(
         .split(';')[0]
         .trim()
         .toLowerCase();
-      if (!ALLOWED_VIDEO_UPLOAD_MIMES.has(contentMime)) {
-        return res.status(400).json({ error: 'Please upload an MP4, WebM, or MOV video.', code: 'INVALID_MIME' });
-      }
       const buf = req.body;
-      if (!Buffer.isBuffer(buf) || buf.length === 0) {
-        return res.status(400).json({ error: 'Empty video file.' });
+      const check = validateUploadedFile({
+        category: 'video',
+        declaredMime: contentMime,
+        buffer: buf,
+        maxBytes: 30 * 1024 * 1024,
+      });
+      if (!check.ok) {
+        recordOperationalEvent(
+          'upload_rejected',
+          `Rejected video upload: ${check.code}`,
+          { code: check.code, mime: contentMime },
+          (req as any).requestId
+        );
+        return res.status(400).json({ error: check.error, code: check.code });
       }
-      const realExt = detectRealVideoExt(buf);
-      if (!realExt) {
-        return res.status(400).json({ error: 'Please upload a real MP4, WebM, or MOV video.' });
-      }
+      const realExt = check.ext;
       fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true });
       const baseId = crypto.randomUUID();
       const rawFilename = `${baseId}-raw${realExt}`;

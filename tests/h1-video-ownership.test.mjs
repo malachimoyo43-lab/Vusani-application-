@@ -32,7 +32,8 @@ test('H1 upload routes validate MIME and fail closed if ownership marker is miss
 
   const legacyEnd = routes.indexOf("apiRouter.get('/videos/media/:filename'", completeEnd);
   const legacyBlock = routes.slice(completeEnd, legacyEnd);
-  assert.match(legacyBlock, /if \(!ALLOWED_VIDEO_UPLOAD_MIMES\.has\(contentMime\)\)/);
+  assert.match(legacyBlock, /validateUploadedFile\(\{/);
+  assert.match(legacyBlock, /category:\s*'video'/);
   assert.match(legacyBlock, /Could not record video ownership\. Please retry upload\./);
 });
 

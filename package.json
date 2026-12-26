@@ -11,7 +11,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.mjs"
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "verify:android": "node scripts/verify-android-release.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

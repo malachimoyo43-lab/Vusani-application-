@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -11,11 +13,16 @@ import { apiGate } from './src/server/apiGate.ts';
 import { handleAppleCallback, handleGoogleCallback } from './src/server/socialAuth.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
 import { assertRequiredSchema } from './src/db/index.ts';
+import { verifyDatabaseIntegrity } from './src/db/migrationVerifier.ts';
 import { getSessionSecret } from './src/lib/session.ts';
+import { attachRequestId, logStructured } from './src/server/observability.ts';
+import { startScheduledReconciliationJob } from './src/server/reconciliationService.ts';
 import {
   blockPrototypePollution,
   createRateLimiter,
+  createSharedRateLimiter,
   isAllowedCorsOrigin,
+  resolveTrustProxySetting,
 } from './src/server/security.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -25,29 +32,69 @@ async function startServer() {
   getSessionSecret();
   await ensureMarketplaceSchema();
   await assertRequiredSchema();
+  try {
+    const integrity = await verifyDatabaseIntegrity();
+    if (!integrity.ok) {
+      logStructured('warn', 'Database integrity verification reported missing protections', {
+        missingColumns: integrity.missingColumns,
+        missingCheckConstraints: integrity.missingCheckConstraints,
+        missingUniqueProtections: integrity.missingUniqueProtections,
+        migrationUpToDate: integrity.migrationUpToDate,
+      });
+      if (process.env.REQUIRE_MIGRATION_VERSION === 'true') {
+        throw new Error('Database integrity check failed under REQUIRE_MIGRATION_VERSION=true.');
+      }
+    } else if (process.env.REQUIRE_MIGRATION_VERSION === 'true' && !integrity.migrationUpToDate) {
+      throw new Error(
+        `Database migration version missing: expected ${integrity.expectedMigrationVersion}.`
+      );
+    }
+  } catch (err) {
+    if (process.env.REQUIRE_MIGRATION_VERSION === 'true') throw err;
+    logStructured('warn', 'Database integrity verification skipped during startup', {
+      error: (err as Error)?.message || String(err),
+    });
+  }
   const app = express();
   const PORT = 3000;
 
-  app.set('trust proxy', 1);
+  app.set('trust proxy', resolveTrustProxySetting());
   app.disable('x-powered-by');
+  app.use(attachRequestId);
 
-  // Security headers (no X-Frame-Options so AI Studio preview iframe works cleanly)
+  // Security headers with per-request nonce CSP (no X-Frame-Options so AI Studio preview iframe works cleanly)
   app.use((req, res, next) => {
     const isProd = process.env.NODE_ENV === 'production';
+    const cspNonce = crypto.randomBytes(16).toString('base64');
+    res.locals.cspNonce = cspNonce;
+
     const approvedScriptOrigins =
-      "https://maps.googleapis.com https://maps.gstatic.com https://js.stripe.com https://appleid.cdn-apple.com https://accounts.google.com";
+      'https://maps.googleapis.com https://maps.gstatic.com https://js.stripe.com https://appleid.cdn-apple.com https://accounts.google.com';
     const scriptSrc = isProd
-      ? `script-src 'self' 'unsafe-inline' ${approvedScriptOrigins}`
+      ? `script-src 'self' 'nonce-${cspNonce}' ${approvedScriptOrigins}`
       : `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${approvedScriptOrigins}`;
+
+    const isApiRequest = (req.path || '').startsWith('/api');
     const customAncestors = String(process.env.ALLOWED_FRAME_ANCESTORS || '').trim();
-    const frameAncestors = customAncestors
-      ? `frame-ancestors 'self' ${customAncestors}`
-      : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com";
+    const allowAiStudioPreview = !isProd || process.env.AI_STUDIO_PREVIEW === 'true';
+    const frameAncestors = isApiRequest
+      ? "frame-ancestors 'none'"
+      : customAncestors
+        ? `frame-ancestors 'self' ${customAncestors}`
+        : allowAiStudioPreview
+          ? "frame-ancestors 'self' https://aistudio.google.com https://*.googleusercontent.com"
+          : "frame-ancestors 'self'";
+
+    const cspHeaderName =
+      process.env.CSP_REPORT_ONLY === 'true'
+        ? 'Content-Security-Policy-Report-Only'
+        : 'Content-Security-Policy';
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
     res.setHeader(
-      'Content-Security-Policy',
+      cspHeaderName,
       `default-src 'self'; object-src 'none'; base-uri 'self'; ${frameAncestors}; form-action 'self' https://www.paynow.co.zw https://checkout.stripe.com https://appleid.apple.com https://accounts.google.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; ${scriptSrc}; connect-src 'self' https: wss:`
     );
     if (isProd && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
@@ -91,18 +138,21 @@ async function startServer() {
   );
   app.use(blockPrototypePollution);
 
-  // Rate limits (keyed by platform-trusted IP via trust proxy=1)
-  const authLimiter = createRateLimiter({
+  // Shared DB-backed rate limits for sensitive routes (multi-instance & restart safe)
+  const authLimiter = createSharedRateLimiter({
+    bucket: 'auth',
     windowMs: 15 * 60 * 1000,
     max: 30,
     message: 'Too many sign-in attempts. Please wait a few minutes before trying again.',
   });
-  const moneyLimiter = createRateLimiter({
+  const moneyLimiter = createSharedRateLimiter({
+    bucket: 'money',
     windowMs: 5 * 60 * 1000,
     max: 30,
     message: 'Too many checkout or payment requests. Please wait a moment.',
   });
-  const uploadLimiter = createRateLimiter({
+  const uploadLimiter = createSharedRateLimiter({
+    bucket: 'upload',
     windowMs: 10 * 60 * 1000,
     max: 15,
     message: 'Upload limit reached. Please wait a few minutes.',
@@ -149,9 +199,21 @@ async function startServer() {
 
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    const indexPath = path.join(distPath, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexPath)
+      ? fs.readFileSync(indexPath, 'utf8')
+      : '';
+    app.use(express.static(distPath, { index: false }));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      const nonce = String(res.locals?.cspNonce || '');
+      if (!cachedIndexHtml || !nonce) {
+        return res.sendFile(indexPath);
+      }
+      const htmlWithNonce = cachedIndexHtml.replace(
+        /<script\b(?![^>]*\bnonce=)/gi,
+        `<script nonce="${nonce}"`
+      );
+      res.type('html').send(htmlWithNonce);
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
@@ -162,8 +224,13 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
+  startScheduledReconciliationJob();
+
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Vusani Business Assistant server running on http://0.0.0.0:${PORT}`);
+    logStructured('info', 'Vusani Business Assistant server started', {
+      port: PORT,
+      env: process.env.NODE_ENV || 'development',
+    });
   });
 }
 

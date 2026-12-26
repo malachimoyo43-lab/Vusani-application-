@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   LOCAL_ACCOUNTS: 'vusani_local_accounts',
   WORKSPACE: 'vusani_workspace_state',
   SYNC_QUEUE: 'vusani_sync_queue',
+  SYNC_QUEUE_QUARANTINE: 'vusani_sync_queue_quarantine',
   FINANCE_TXS: 'vusani_finance_txs',
   FINANCE_BUDGETS: 'vusani_finance_budgets',
   FINANCE_INVOICES: 'vusani_finance_invoices',
@@ -45,13 +46,46 @@ export interface LocalAccountRecord {
   createdAt: string;
 }
 
+export interface SyncQueueOwner {
+  id?: number | string | null;
+  uid?: string | null;
+  isGuest?: boolean;
+}
+
 export interface SyncQueueItem {
   id: string;
+  idempotencyKey: string;
+  ownerUserId: number | string | null;
+  ownerUid: string | null;
   method: 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   path: string;
   body?: any;
   createdAt: string;
+  expiresAt: string;
+  quarantineReason?: 'owner_mismatch' | 'missing_owner' | 'expired' | 'logout';
+  quarantinedAt?: string;
 }
+
+const SYNC_ITEM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const ACCOUNT_CACHE_KEYS = [
+  STORAGE_KEYS.FINANCE_TXS,
+  STORAGE_KEYS.FINANCE_BUDGETS,
+  STORAGE_KEYS.FINANCE_INVOICES,
+  STORAGE_KEYS.PLANS,
+  STORAGE_KEYS.IDEAS,
+  STORAGE_KEYS.CREATIVE,
+  STORAGE_KEYS.DOCUMENTS,
+  STORAGE_KEYS.ACADEMY_ENROLLMENTS,
+  STORAGE_KEYS.MARKET_TRADES,
+  STORAGE_KEYS.MARKET_LESSONS,
+  STORAGE_KEYS.AI_CONVS,
+  STORAGE_KEYS.AI_MSGS,
+  STORAGE_KEYS.MKT_ORDERS,
+  STORAGE_KEYS.CONSULT_REQUESTS,
+  STORAGE_KEYS.CONNECT_MESSAGES,
+  STORAGE_KEYS.PAYMENTS,
+];
 
 export function readJson<T>(key: string, fallback: T): T {
   try {
@@ -198,25 +232,130 @@ export function awardLocalXp(
 
 // ================= SYNC QUEUE (`vusani_sync_queue`) =================
 
+function generateSyncIdempotencyKey(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `sync-${crypto.randomUUID()}`;
+    }
+  } catch {
+    // fallback below
+  }
+  return `sync-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function getCurrentQueueOwner(): { id: number | string | null; uid: string | null; isGuest: boolean } {
+  const user = readJson<any | null>(STORAGE_KEYS.USER, null);
+  const ws = readJson<{ user?: any } | null>(STORAGE_KEYS.WORKSPACE, null);
+  const effective = ws?.user || user;
+  if (!effective) {
+    return { id: null, uid: null, isGuest: true };
+  }
+  return {
+    id: effective.id ?? null,
+    uid: typeof effective.uid === 'string' && effective.uid.trim() ? effective.uid.trim() : null,
+    isGuest: Boolean(effective.isGuest),
+  };
+}
+
 export function getSyncQueue(): SyncQueueItem[] {
   const q = readJson<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
   return Array.isArray(q) ? q : [];
 }
 
+export function getQuarantinedSyncQueue(): SyncQueueItem[] {
+  const q = readJson<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE_QUARANTINE, []);
+  return Array.isArray(q) ? q : [];
+}
+
+function quarantineItems(
+  items: SyncQueueItem[],
+  reason: NonNullable<SyncQueueItem['quarantineReason']>
+): void {
+  if (items.length === 0) return;
+  const existing = getQuarantinedSyncQueue();
+  const stampedAt = new Date().toISOString();
+  const merged = [
+    ...existing,
+    ...items.map((item) => ({
+      ...item,
+      quarantineReason: item.quarantineReason || reason,
+      quarantinedAt: item.quarantinedAt || stampedAt,
+    })),
+  ].slice(-200);
+  writeJson(STORAGE_KEYS.SYNC_QUEUE_QUARANTINE, merged);
+}
+
+/**
+ * Clears account-specific local caches on logout or account switch.
+ * Pending sync operations are quarantined rather than silently replayed under another account.
+ */
+export function clearAccountLocalData(options?: {
+  clearWorkspace?: boolean;
+  quarantinePending?: boolean;
+}): void {
+  const shouldQuarantine = options?.quarantinePending !== false;
+  if (shouldQuarantine) {
+    const pending = getSyncQueue();
+    if (pending.length > 0) {
+      quarantineItems(pending, 'logout');
+      writeJson(STORAGE_KEYS.SYNC_QUEUE, []);
+    }
+  }
+  try {
+    if (typeof localStorage === 'undefined') return;
+    for (const key of ACCOUNT_CACHE_KEYS) {
+      localStorage.removeItem(key);
+    }
+    if (options?.clearWorkspace) {
+      localStorage.removeItem(STORAGE_KEYS.USER);
+      localStorage.removeItem(STORAGE_KEYS.AUTH_MODE);
+      localStorage.removeItem(STORAGE_KEYS.ONBOARDED);
+      localStorage.removeItem(STORAGE_KEYS.WORKSPACE);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isSyncItemOwnedBy(
+  item: Partial<SyncQueueItem>,
+  owner: SyncQueueOwner
+): boolean {
+  const itemUid = typeof item.ownerUid === 'string' && item.ownerUid.trim() ? item.ownerUid.trim() : null;
+  const ownerUid = typeof owner.uid === 'string' && owner.uid.trim() ? owner.uid.trim() : null;
+  if (!itemUid && item.ownerUserId === null) return false;
+  if (!itemUid && item.ownerUserId === undefined) return false;
+  if (ownerUid && itemUid) {
+    return itemUid === ownerUid;
+  }
+  if (owner.id !== null && owner.id !== undefined && item.ownerUserId !== null && item.ownerUserId !== undefined) {
+    return String(item.ownerUserId) === String(owner.id);
+  }
+  return false;
+}
+
 export function enqueueSync(
   method: SyncQueueItem['method'],
   path: string,
-  body?: any
+  body?: any,
+  explicitOwner?: SyncQueueOwner
 ): SyncQueueItem[] {
+  const owner = explicitOwner ?? getCurrentQueueOwner();
+  const now = Date.now();
   const current = getSyncQueue();
+  const idempotencyKey = generateSyncIdempotencyKey();
   const next: SyncQueueItem[] = [
     ...current,
     {
-      id: `sync-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: idempotencyKey,
+      idempotencyKey,
+      ownerUserId: owner.id ?? null,
+      ownerUid: owner.uid ?? null,
       method,
       path,
       body,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + SYNC_ITEM_TTL_MS).toISOString(),
     },
   ];
   writeJson(STORAGE_KEYS.SYNC_QUEUE, next);
@@ -224,32 +363,73 @@ export function enqueueSync(
 }
 
 let flushingQueue = false;
-export async function flushSyncQueue(): Promise<number> {
+export async function flushSyncQueue(expectedOwner?: SyncQueueOwner): Promise<number> {
   if (flushingQueue) return 0;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
   const queue = getSyncQueue();
   if (queue.length === 0) return 0;
 
+  const activeOwner = expectedOwner ?? getCurrentQueueOwner();
+  if (activeOwner.isGuest || (!activeOwner.uid && (activeOwner.id === null || activeOwner.id === undefined))) {
+    // Do not flush queued cloud mutations while in guest mode or signed out
+    return 0;
+  }
+
   flushingQueue = true;
   let syncedCount = 0;
   const remaining: SyncQueueItem[] = [];
+  const toQuarantine: Array<{ item: SyncQueueItem; reason: NonNullable<SyncQueueItem['quarantineReason']> }> = [];
+  const now = Date.now();
 
   try {
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
+      const hasOwnerStamp =
+        (typeof item.ownerUid === 'string' && item.ownerUid.trim().length > 0) ||
+        (item.ownerUserId !== null && item.ownerUserId !== undefined);
+
+      if (!hasOwnerStamp) {
+        toQuarantine.push({ item, reason: 'missing_owner' });
+        continue;
+      }
+      if (!isSyncItemOwnedBy(item, activeOwner)) {
+        toQuarantine.push({ item, reason: 'owner_mismatch' });
+        continue;
+      }
+      const expMs = item.expiresAt ? Date.parse(item.expiresAt) : NaN;
+      if (Number.isFinite(expMs) && expMs <= now) {
+        toQuarantine.push({ item, reason: 'expired' });
+        continue;
+      }
+
       try {
+        const headers: Record<string, string> = {};
+        if (item.idempotencyKey) {
+          headers['Idempotency-Key'] = item.idempotencyKey;
+          headers['X-Idempotency-Key'] = item.idempotencyKey;
+        }
         await apiFetch(item.path, {
           method: item.method,
+          headers,
           body: item.body !== undefined ? JSON.stringify(item.body) : undefined,
         });
         syncedCount += 1;
-      } catch (err) {
+      } catch (err: any) {
         if (isBackendUnavailableError(err)) {
-          // Stop processing and keep remaining items for when backend returns
+          remaining.push(...queue.slice(i));
+          break;
+        }
+        if (err?.status === 401 || err?.status === 403) {
+          // Stop queue on auth/permission error instead of dropping or replaying blindly
           remaining.push(...queue.slice(i));
           break;
         }
         // Drop invalid/stale 4xx item so it doesn't block newer items
+      }
+    }
+    if (toQuarantine.length > 0) {
+      for (const entry of toQuarantine) {
+        quarantineItems([entry.item], entry.reason);
       }
     }
     writeJson(STORAGE_KEYS.SYNC_QUEUE, remaining);

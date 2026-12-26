@@ -162,7 +162,8 @@ function setOAuthSessionCookie(req: Request, res: Response, token: string): void
 function renderOAuthCallbackHtml(
   success: boolean,
   provider: SocialProvider,
-  errorMessage?: string
+  errorMessage?: string,
+  cspNonce?: string
 ): string {
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS', provider }
@@ -175,6 +176,7 @@ function renderOAuthCallbackHtml(
   const text = success
     ? 'Sign-in successful. This window will close automatically.'
     : 'Sign-in could not be completed. You can close this window and try again.';
+  const nonceAttr = cspNonce ? ` nonce="${cspNonce.replace(/[^A-Za-z0-9+/=_-]/g, '')}"` : '';
 
   return `<!doctype html>
 <html>
@@ -184,7 +186,7 @@ function renderOAuthCallbackHtml(
     <title>Vusani Sign-In</title>
   </head>
   <body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;color:#111815;background:#f7f7f0;">
-    <script>
+    <script${nonceAttr}>
       (function () {
         var msg = ${safeJson};
         if (window.opener) {
@@ -475,13 +477,14 @@ export async function handleGoogleCallback(req: Request, res: Response) {
   const state = typeof req.query.state === 'string' ? req.query.state : undefined;
   const cookieNonce = extractCookieValue(req.headers.cookie, STATE_COOKIE_NAME) || undefined;
 
+  const cspNonce = String(res.locals?.cspNonce || '');
   clearStateCookie(req, res);
 
   if (errParam || !code) {
     return res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, 'google', 'Google sign-in was cancelled.'));
+      .send(renderOAuthCallbackHtml(false, 'google', 'Google sign-in was cancelled.', cspNonce));
   }
 
   const pending = consumeOAuthState('google', state, cookieNonce);
@@ -489,7 +492,7 @@ export async function handleGoogleCallback(req: Request, res: Response) {
     return res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, 'google', 'Invalid or expired sign-in state. Please try again.'));
+      .send(renderOAuthCallbackHtml(false, 'google', 'Invalid or expired sign-in state. Please try again.', cspNonce));
   }
 
   try {
@@ -512,7 +515,7 @@ export async function handleGoogleCallback(req: Request, res: Response) {
       return res
         .status(500)
         .type('html')
-        .send(renderOAuthCallbackHtml(false, 'google', 'Could not complete Google sign-in.'));
+        .send(renderOAuthCallbackHtml(false, 'google', 'Could not complete Google sign-in.', cspNonce));
     }
 
     const identity = await verifyOidcIdToken({
@@ -525,15 +528,15 @@ export async function handleGoogleCallback(req: Request, res: Response) {
 
     const result = await upsertAndIssueSession(req, res, 'google', identity);
     if (!result.ok) {
-      return res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'google', result.error));
+      return res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'google', result.error, cspNonce));
     }
-    return res.type('html').send(renderOAuthCallbackHtml(true, 'google'));
+    return res.type('html').send(renderOAuthCallbackHtml(true, 'google', undefined, cspNonce));
   } catch (err) {
     console.error('Google OAuth callback error:', err);
     return res
       .status(500)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, 'google', 'Google sign-in failed. Please try again.'));
+      .send(renderOAuthCallbackHtml(false, 'google', 'Google sign-in failed. Please try again.', cspNonce));
   }
 }
 
@@ -567,13 +570,14 @@ export async function handleAppleCallback(req: Request, res: Response) {
   const state = typeof payload.state === 'string' ? payload.state : undefined;
   const cookieNonce = extractCookieValue(req.headers.cookie, STATE_COOKIE_NAME) || undefined;
 
+  const cspNonce = String(res.locals?.cspNonce || '');
   clearStateCookie(req, res);
 
   if (errParam || !code) {
     return res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, 'apple', 'Apple sign-in was cancelled.'));
+      .send(renderOAuthCallbackHtml(false, 'apple', 'Apple sign-in was cancelled.', cspNonce));
   }
 
   const pending = consumeOAuthState('apple', state, cookieNonce);
@@ -581,7 +585,7 @@ export async function handleAppleCallback(req: Request, res: Response) {
     return res
       .status(400)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, 'apple', 'Invalid or expired sign-in state. Please try again.'));
+      .send(renderOAuthCallbackHtml(false, 'apple', 'Invalid or expired sign-in state. Please try again.', cspNonce));
   }
 
   let appleDisplayName = '';
@@ -616,7 +620,7 @@ export async function handleAppleCallback(req: Request, res: Response) {
       return res
         .status(500)
         .type('html')
-        .send(renderOAuthCallbackHtml(false, 'apple', 'Could not complete Apple sign-in.'));
+        .send(renderOAuthCallbackHtml(false, 'apple', 'Could not complete Apple sign-in.', cspNonce));
     }
 
     const identity = await verifyOidcIdToken({
@@ -632,14 +636,14 @@ export async function handleAppleCallback(req: Request, res: Response) {
 
     const result = await upsertAndIssueSession(req, res, 'apple', identity);
     if (!result.ok) {
-      return res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'apple', result.error));
+      return res.status(400).type('html').send(renderOAuthCallbackHtml(false, 'apple', result.error, cspNonce));
     }
-    return res.type('html').send(renderOAuthCallbackHtml(true, 'apple'));
+    return res.type('html').send(renderOAuthCallbackHtml(true, 'apple', undefined, cspNonce));
   } catch (err) {
     console.error('Apple OAuth callback error:', err);
     return res
       .status(500)
       .type('html')
-      .send(renderOAuthCallbackHtml(false, 'apple', 'Apple sign-in failed. Please try again.'));
+      .send(renderOAuthCallbackHtml(false, 'apple', 'Apple sign-in failed. Please try again.', cspNonce));
   }
 }
