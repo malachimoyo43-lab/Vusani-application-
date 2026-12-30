@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Briefcase,
   Calculator,
@@ -19,6 +20,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { enqueueSync, getLocalWorkspace, saveLocalWorkspace } from '../lib/offlineStore.ts';
+import { type RoomId, useRoleRooms } from '../lib/rooms.ts';
 import {
   Card,
   GhostButton,
@@ -28,6 +30,7 @@ import {
   ToolChips,
   ToolPanel,
 } from './DesignSystem.tsx';
+import { NumberCountUp, ScrollReveal } from './MotionPrimitives.tsx';
 
 export type BusinessSubTool =
   | 'planner'
@@ -49,6 +52,15 @@ const TOOL_TABS: Array<ToolChipItem<BusinessSubTool>> = [
   { id: 'documents', label: 'Documents', icon: FileText },
   { id: 'academy', label: 'Academy', icon: GraduationCap },
 ];
+
+const STUDIO_TAB_ROOM: Partial<Record<BusinessSubTool, RoomId>> = {
+  planner: 'business_plan',
+  ideas: 'idea_lab',
+  finance: 'finance',
+  'reel-factory': 'reel_factory',
+  documents: 'documents',
+  academy: 'academy',
+};
 
 const REGISTRATION_STEPS = [
   {
@@ -164,25 +176,26 @@ const BusinessRegistrationTracker: React.FC = () => {
               Business Registration Tracker
             </h2>
           </div>
-          <span className="font-mono-num text-[16px] font-bold" style={{ color: c.primary }}>
-            {completedCount} / 4 ({pct}%)
+          <span className="font-mono-num text-[18px] font-semibold" style={{ color: c.primary }}>
+            {completedCount} / 4 (<NumberCountUp value={pct} suffix="%" />)
           </span>
         </div>
         <div
-          className="h-2.5 rounded-full overflow-hidden"
-          style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9' }}
+          className="h-2 rounded-full overflow-hidden"
+          style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#ECEAE3' }}
         >
           <div
             style={{ width: `${pct}%`, backgroundColor: c.primary }}
-            className="h-full rounded-full transition-all duration-200 ease-out"
+            className="h-full rounded-full transition-all duration-300 ease-out"
           />
         </div>
-        <p className="text-[12px]" style={{ color: c.grey }}>
+        <p className="text-[13px]" style={{ color: c.grey }}>
           Track each step from DCIP Name Search through PBC, ZIMRA BPN, and SME bank account setup.
         </p>
       </Card>
 
-      <div className="grid md:grid-cols-2 gap-3">
+      <ScrollReveal>
+        <div className="grid md:grid-cols-2 gap-3.5">
         {REGISTRATION_STEPS.map((step) => {
           const done = Boolean(steps[step.key]);
           return (
@@ -223,7 +236,7 @@ const BusinessRegistrationTracker: React.FC = () => {
                 </label>
                 <Input
                   type="text"
-                  placeholder="Enter reference or certificate number..."
+                  placeholder="Enter reference or certificate number"
                   value={docRefs[step.key] || ''}
                   onChange={(e) => updateDocRef(step.key, e.target.value)}
                   className="font-mono-num"
@@ -232,17 +245,24 @@ const BusinessRegistrationTracker: React.FC = () => {
             </Card>
           );
         })}
-      </div>
+        </div>
+      </ScrollReveal>
     </div>
   );
 };
 
-export const BusinessToolsView: React.FC<{ initialTool?: BusinessSubTool }> = ({
+export const BusinessToolsView: React.FC<{
+  initialTool?: BusinessSubTool;
+  priceCalculatorOnly?: boolean;
+}> = ({
   initialTool = 'planner',
+  priceCalculatorOnly = false,
 }) => {
+  const location = useLocation();
+  const { isActive: isRoomActive } = useRoleRooms();
   const resolveTool = (): BusinessSubTool => {
-    if (typeof window === 'undefined') return initialTool;
-    const t = new URLSearchParams(window.location.search).get('tool');
+    const search = location.search || (typeof window !== 'undefined' ? window.location.search : '');
+    const t = new URLSearchParams(search).get('tool');
     const valid: BusinessSubTool[] = [
       'planner',
       'ideas',
@@ -261,22 +281,43 @@ export const BusinessToolsView: React.FC<{ initialTool?: BusinessSubTool }> = ({
 
   useEffect(() => {
     setActiveTool(resolveTool());
-  }, [initialTool]);
+  }, [initialTool, location.search]);
+
+  if (priceCalculatorOnly) {
+    return (
+      <div className="space-y-4">
+        <ScreenHeader
+          title="Price Calculator"
+          subtitle="Calculate USD and ZiG margins including fees."
+          subdivision="studios"
+        />
+        <FinanceTool calculatorOnly />
+      </div>
+    );
+  }
+
+  const visibleToolTabs = TOOL_TABS.filter((tab) => {
+    const room = STUDIO_TAB_ROOM[tab.id];
+    if (!room) return true;
+    return isRoomActive(room) || isRoomActive('business_studios');
+  });
 
   return (
     <div className="space-y-4">
       <ScreenHeader
         title="Business Studios"
-        subtitle="Plans, ideas, invoices, registration, design, and academy"
+        subtitle="Plans, finance, registration, design, documents, and courses."
         subdivision="studios"
       />
 
-      <ToolChips
-        items={TOOL_TABS}
-        value={activeTool}
-        onChange={setActiveTool}
-        ariaLabel="Business studios tools"
-      />
+      {visibleToolTabs.length > 1 && (
+        <ToolChips
+          items={visibleToolTabs}
+          value={activeTool}
+          onChange={setActiveTool}
+          ariaLabel="Business studios tools"
+        />
+      )}
 
       <ToolPanel panelKey={activeTool}>
         {activeTool === 'planner' && <BusinessPlanGenerator prefill={planPrefill} />}

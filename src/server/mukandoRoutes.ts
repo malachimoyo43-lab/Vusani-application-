@@ -567,5 +567,143 @@ router.post('/invites/accept', ...requireVerifiedMember, async (req: AuthRequest
   }
 });
 
+// Verified member leaves a Mukando group safely (blocked if active round funds/payouts are locked).
+router.post('/groups/:groupId/leave', ...requireVerifiedMember, async (req: AuthRequest, res: Response) => {
+  const dbUserId = req.dbUser!.id;
+  const groupIdNum = Number(req.params.groupId);
+  if (!Number.isInteger(groupIdNum) || groupIdNum <= 0) {
+    return res.status(400).json({ error: 'Valid group ID required.' });
+  }
+
+  try {
+    const groupIdStr = String(groupIdNum);
+    const outcome = await db.transaction(async (tx): Promise<
+      | { ok: false; status: number; error: string }
+      | { ok: true; closedGroup: boolean }
+    > => {
+      const [group] = await tx
+        .select()
+        .from(mukandoGroups)
+        .where(eq(mukandoGroups.id, groupIdNum))
+        .limit(1);
+      if (!group) {
+        return { ok: false, status: 404, error: 'Mukando group not found.' };
+      }
+
+      const [membership] = await tx
+        .select()
+        .from(mukandoGroupMembers)
+        .where(
+          and(
+            eq(mukandoGroupMembers.groupId, groupIdNum),
+            eq(mukandoGroupMembers.memberUserId, dbUserId)
+          )
+        )
+        .limit(1);
+
+      const isOwner = group.ownerUserId === dbUserId;
+      if (!isOwner && !membership) {
+        return { ok: false, status: 403, error: 'You are not a member of this group.' };
+      }
+
+      // Determine active round so members cannot abandon an active paid/pending round
+      const payouts = await tx
+        .select({ cycleNumber: mukandoPayouts.cycleNumber, status: mukandoPayouts.status })
+        .from(mukandoPayouts)
+        .where(eq(mukandoPayouts.groupId, groupIdStr));
+      const sentCycles = new Set(payouts.filter((p) => p.status === 'SENT').map((p) => p.cycleNumber));
+      let currentRound = 1;
+      while (sentCycles.has(currentRound)) currentRound += 1;
+
+      const hasLockedPayout = payouts.some(
+        (p) => p.cycleNumber === currentRound && (p.status === 'QUEUED' || p.status === 'SENDING')
+      );
+      if (hasLockedPayout) {
+        return {
+          ok: false,
+          status: 409,
+          error: 'Cannot leave while a payout is queued or sending for this round.',
+        };
+      }
+
+      const activeRoundContribs = await tx
+        .select({ memberUserId: mukandoContributions.memberUserId, status: mukandoContributions.status })
+        .from(mukandoContributions)
+        .where(
+          and(
+            eq(mukandoContributions.groupId, groupIdStr),
+            eq(mukandoContributions.cycleNumber, currentRound)
+          )
+        );
+
+      const myActiveContrib = activeRoundContribs.find(
+        (c) => c.memberUserId === dbUserId && (c.status === 'PAID' || c.status === 'PENDING')
+      );
+      if (myActiveContrib) {
+        return {
+          ok: false,
+          status: 409,
+          error:
+            myActiveContrib.status === 'PAID'
+              ? 'You already paid into this round. You can leave after the round payout finishes.'
+              : 'You have a pending payment in this round. Wait for it to clear before leaving.',
+        };
+      }
+
+      if (isOwner) {
+        const anyActivePool = activeRoundContribs.some(
+          (c) => c.status === 'PAID' || c.status === 'PENDING'
+        );
+        if (anyActivePool) {
+          return {
+            ok: false,
+            status: 409,
+            error: 'Active round contributions exist. Finish this round payout before leaving the group.',
+          };
+        }
+        const linkedOthers = await tx
+          .select({ id: mukandoGroupMembers.id })
+          .from(mukandoGroupMembers)
+          .where(eq(mukandoGroupMembers.groupId, groupIdNum));
+        const hasOtherLinkedMembers = linkedOthers.some((m) => m.id !== membership?.id);
+        if (hasOtherLinkedMembers) {
+          await tx
+            .update(mukandoGroups)
+            .set({ status: 'closed' })
+            .where(eq(mukandoGroups.id, groupIdNum));
+        }
+        if (membership) {
+          await tx
+            .delete(mukandoGroupMembers)
+            .where(eq(mukandoGroupMembers.id, membership.id));
+        }
+        return { ok: true, closedGroup: true };
+      }
+
+      await tx
+        .delete(mukandoGroupMembers)
+        .where(
+          and(
+            eq(mukandoGroupMembers.groupId, groupIdNum),
+            eq(mukandoGroupMembers.memberUserId, dbUserId)
+          )
+        );
+      return { ok: true, closedGroup: false };
+    });
+
+    if (!outcome.ok) {
+      return res.status(outcome.status).json({ error: outcome.error });
+    }
+    return res.json({
+      ok: true,
+      left: true,
+      closedGroup: outcome.closedGroup,
+    });
+  } catch (err) {
+    console.error('Leave Mukando group error:', err);
+    return res.status(500).json({ error: 'Unable to leave Mukando group.' });
+  }
+});
+
 export { router as mukandoRouter };
 export default router;

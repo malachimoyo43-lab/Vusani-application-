@@ -164,9 +164,6 @@ test('Problems 6, 7 & 8: server.ts uses nonce-based prod CSP, tight frame-ancest
   assert.match(srv, /CSP_REPORT_ONLY/);
   assert.doesNotMatch(srv, /https:\/\/\*\.google\.com/);
 
-  const social = fs.readFileSync('src/server/socialAuth.ts', 'utf8');
-  assert.match(social, /<script\$\{nonceAttr\}>/);
-
   assert.equal(resolveTrustProxySetting(undefined), 1);
   assert.equal(resolveTrustProxySetting('false'), false);
   assert.equal(resolveTrustProxySetting('2'), 2);

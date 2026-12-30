@@ -21,6 +21,8 @@ import { apiFetch } from '../lib/api.ts';
 import { shareToWhatsApp } from '../lib/whatsapp.ts';
 import { getTapOrigin, MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
 import { BottomSheet, Card, EmptyState, GhostButton, Input, PrimaryButton } from './DesignSystem.tsx';
+import { HoldToConfirmButton } from './HoldToConfirmButton.tsx';
+import { MaskRise, NumberCountUp, ScrollReveal } from './MotionPrimitives.tsx';
 import { ShopRailView, type ShopfrontStyle } from './ShopRailView.tsx';
 import type { MarketplaceProduct } from './ProductDetailSheet.tsx';
 
@@ -295,7 +297,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
       setBundleSelection({});
       setBundleTitle('');
       onRefresh();
-      notify('Bundle published to Marketplace!', 'success');
+      notify('Bundle published to Marketplace.', 'success');
     } catch (err: any) {
       notify(err?.message || 'Could not create bundle.', 'error');
     } finally {
@@ -331,11 +333,11 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
             <p className="text-[12px] font-medium text-white/80 flex items-center gap-1.5">
               <Store className="w-3.5 h-3.5" /> My Shop
             </p>
-            <h2 className="text-[22px] font-bold truncate leading-tight">
-              {heroProduct ? heroProduct.title : profile?.displayName || 'Your Vusani Shop'}
+            <h2 className="text-[22px] font-semibold tracking-[-0.02em] truncate leading-tight">
+              <MaskRise>{heroProduct ? heroProduct.title : profile?.displayName || 'Your Vusani Shop'}</MaskRise>
             </h2>
             {heroProduct && (
-              <span className="inline-block px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-[13px] font-bold font-mono-num">
+              <span className="inline-block px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-[13px] font-semibold font-mono-num">
                 {money(heroProduct.priceUsd)}
               </span>
             )}
@@ -407,37 +409,41 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
         </GhostButton>
       </div>
 
-      {/* Summary Strip (hides zero vanity stats) */}
+      {/* Open hairline-divided summary strip */}
       {(sellerStats.todaySalesUsd > 0 || orders.length > 0 || totalViews > 0) && (
-        <div className="grid grid-cols-3 gap-2.5">
+        <div
+          className="grid grid-cols-3 divide-x py-3 border-y"
+          style={{ borderColor: subtleBorder }}
+        >
           {sellerStats.todaySalesUsd > 0 && (
-            <Card className="p-3 text-center">
-              <p className="text-[11px]" style={{ color: c.grey }}>Today sales</p>
-              <p className="text-[17px] font-bold font-mono-num" style={{ color: c.primary }}>
-                {money(sellerStats.todaySalesUsd)}
+            <div className="px-2 text-center">
+              <p className="text-[11.5px] font-medium" style={{ color: c.grey }}>Today sales</p>
+              <p className="text-[18px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.primary }}>
+                $<NumberCountUp value={sellerStats.todaySalesUsd} decimals={2} />
               </p>
-            </Card>
+            </div>
           )}
           {orders.length > 0 && (
-            <Card className="p-3 text-center">
-              <p className="text-[11px]" style={{ color: c.grey }}>Orders</p>
-              <p className="text-[17px] font-bold font-mono-num" style={{ color: c.text }}>
-                {orders.length}
+            <div className="px-2 text-center">
+              <p className="text-[11.5px] font-medium" style={{ color: c.grey }}>Orders</p>
+              <p className="text-[18px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+                <NumberCountUp value={orders.length} />
               </p>
-            </Card>
+            </div>
           )}
           {totalViews > 0 && (
-            <Card className="p-3 text-center">
-              <p className="text-[11px]" style={{ color: c.grey }}>Views</p>
-              <p className="text-[17px] font-bold font-mono-num" style={{ color: c.text }}>
-                {totalViews}
+            <div className="px-2 text-center">
+              <p className="text-[11.5px] font-medium" style={{ color: c.grey }}>Views</p>
+              <p className="text-[18px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+                <NumberCountUp value={totalViews} />
               </p>
-            </Card>
+            </div>
           )}
         </div>
       )}
 
       {/* Product Rows */}
+      <ScrollReveal>
       <Card className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-[16px] font-semibold" style={{ color: c.text }}>
@@ -523,6 +529,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
           </div>
         )}
       </Card>
+      </ScrollReveal>
 
       {/* Product Manage Sheet */}
       <BottomSheet
@@ -738,19 +745,25 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
             </div>
 
             {confirmDelete && (
-              <div className="p-3.5 rounded-[14px] border border-red-200 bg-red-50/70 space-y-2.5">
-                <p className="text-[13px] font-semibold text-red-700">
-                  Delete "{manageProduct.title}" permanently?
-                </p>
-                <div className="flex gap-2">
-                  <PrimaryButton
+              <div className="p-4 rounded-[16px] border border-red-200/80 bg-red-50/70 dark:bg-red-950/20 dark:border-red-900/40 space-y-3">
+                <div className="space-y-0.5">
+                  <p className="text-[14px] font-semibold text-red-700 dark:text-red-400">
+                    Delete &ldquo;{manageProduct.title}&rdquo;?
+                  </p>
+                  <p className="text-[12.5px] text-red-600/80 dark:text-red-300/75">
+                    Press and hold to confirm. This cannot be undone.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <HoldToConfirmButton
                     fullWidth
                     disabled={busyAction}
-                    onClick={handleDeleteProduct}
-                    style={{ backgroundColor: '#DC2626', color: '#FFFFFF' }}
-                  >
-                    Yes, Delete
-                  </PrimaryButton>
+                    label="Hold to Delete"
+                    holdingLabel="Keep holding to delete..."
+                    hintLabel="Hold down to delete"
+                    icon={<Trash2 className="w-4 h-4" />}
+                    onConfirm={handleDeleteProduct}
+                  />
                   <GhostButton compact onClick={() => setConfirmDelete(false)}>
                     Cancel
                   </GhostButton>

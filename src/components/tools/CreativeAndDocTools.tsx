@@ -153,7 +153,7 @@ export const CreativeStudioTool: React.FC = () => {
     <div className="grid lg:grid-cols-12 gap-6">
       <div className="lg:col-span-5 space-y-5">
         <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3.5">
-          <h2 className="font-display text-lg font-bold">AI Marketing & Design Studio</h2>
+          <h2 className="font-display text-lg font-semibold">Design Studio</h2>
           <input
             type="text"
             required
@@ -209,12 +209,12 @@ export const CreativeStudioTool: React.FC = () => {
             disabled={generating}
             className="w-full h-[52px] rounded-[16px] bg-[var(--vusani-primary,#0F5F2F)] hover:opacity-90 text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
           >
-            {generating ? 'Designing Visual & Campaign...' : 'Generate Creative Package'}
+            {generating ? 'Creating design...' : 'Create Design'}
           </button>
         </form>
 
         <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <h3 className="font-display text-sm font-bold">Saved Designs ({(assets ?? []).length})</h3>
+          <h3 className="font-display text-sm font-semibold">Saved Designs ({(assets ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
             {(assets ?? []).map((a) => (
               <button
@@ -243,7 +243,7 @@ export const CreativeStudioTool: React.FC = () => {
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-display text-xl font-bold">{selected.title}</h3>
+                <h3 className="font-display text-xl font-semibold">{selected.title}</h3>
                 <p className="text-xs text-[#0F5F2F] dark:text-[#B7F36B] font-medium">
                   Slogan: "{selected.slogan}"
                 </p>
@@ -404,7 +404,7 @@ export const DocumentGeneratorTool: React.FC = () => {
     <div className="grid lg:grid-cols-12 gap-6">
       <div className="lg:col-span-5 space-y-5">
         <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
-          <h2 className="font-display text-lg font-bold">Business Document Generator</h2>
+          <h2 className="font-display text-lg font-semibold">Business Documents</h2>
           <select
             value={form.docType}
             onChange={(e) => setForm({ ...form, docType: e.target.value })}
@@ -448,12 +448,12 @@ export const DocumentGeneratorTool: React.FC = () => {
             disabled={generating}
             className="w-full py-3 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold disabled:opacity-60"
           >
-            {generating ? 'Drafting Document...' : 'Generate Document'}
+            {generating ? 'Drafting document...' : 'Generate Document'}
           </button>
         </form>
 
         <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <h3 className="font-display text-sm font-bold">Saved Documents ({(docs ?? []).length})</h3>
+          <h3 className="font-display text-sm font-semibold">Saved Documents ({(docs ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
             {(docs ?? []).map((d) => (
               <button
@@ -493,7 +493,7 @@ export const DocumentGeneratorTool: React.FC = () => {
                 type="text"
                 value={selected.title}
                 onChange={(e) => setSelected({ ...selected, title: e.target.value })}
-                className="font-display text-lg font-bold bg-transparent border-b border-black/10 dark:border-white/10 flex-1 pb-1"
+                className="font-display text-lg font-semibold bg-transparent border-b border-black/10 dark:border-white/10 flex-1 pb-1"
               />
               <div className="flex gap-2">
                 <button onClick={handleSave} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold">

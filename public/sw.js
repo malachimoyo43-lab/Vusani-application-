@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vusani-shell-v1';
+const CACHE_NAME = 'vusani-shell-v2026-12-30-inter';
 const SHELL_URLS = ['/', '/manifest.json', '/favicon.svg', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -34,12 +34,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Network-first for navigation requests so users always get fresh app builds when online.
-  if (req.mode === 'navigate') {
+  if (req.mode === 'navigate' || url.pathname === '/index.html' || url.pathname === '/sw.js') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/', clone)).catch(() => {});
+          if (res && res.ok && req.mode === 'navigate') {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/', clone)).catch(() => {});
+          }
           return res;
         })
         .catch(() => caches.match('/'))
@@ -47,7 +49,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets.
+  const isCodeAsset =
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.mjs') ||
+    url.pathname.endsWith('.html');
+
+  // Network-first for JS/CSS bundles so design updates always appear immediately.
+  if (isCodeAsset) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for icons, images, and static media.
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)

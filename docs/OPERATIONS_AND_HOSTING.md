@@ -24,7 +24,6 @@ Set these in server secrets (never prefix private keys with `VITE_`):
 - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
 - `PAYOUT_API_URL` (public HTTPS), `PAYOUT_API_KEY`
 - `RESEND_API_KEY`, `AUTH_EMAIL_FROM="Vusani <vusanidigital@gmail.com>"`
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (or `APPLE_CLIENT_SECRET`)
 
 ## 3. Migrations & Database Backups
 Before running any migration in production:

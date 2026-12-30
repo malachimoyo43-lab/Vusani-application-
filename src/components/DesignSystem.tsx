@@ -13,17 +13,18 @@ import {
 } from '../lib/motion.ts';
 import type { SubdivisionId } from '../lib/brand.ts';
 import { VusaniLogo } from './VusaniLogo.tsx';
+import { MaskRise } from './MotionPrimitives.tsx';
 
 function surfaceColors(isDark: boolean, cardColor: string, lineColor: string) {
   return {
     cardBg: isDark ? cardColor : '#FFFFFF',
-    cardBorder: isDark ? lineColor : '#E8EDE9',
+    cardBorder: isDark ? lineColor : 'rgba(20, 24, 22, 0.08)',
     inputBg: isDark ? cardColor : '#FFFFFF',
-    inputBorder: isDark ? lineColor : '#DDE5DF',
+    inputBorder: isDark ? lineColor : 'rgba(20, 24, 22, 0.13)',
   };
 }
 
-/** 1. Compact ScreenHeader (max height ~90px, zero dark hero banner, zero ALL CAPS eyebrow). */
+/** 1. Refined ScreenHeader with MaskRise heading entrance and generous breathing room. */
 export const ScreenHeader: React.FC<{
   title: string;
   subtitle?: string;
@@ -32,23 +33,24 @@ export const ScreenHeader: React.FC<{
 }> = ({ title, subtitle, action, subdivision }) => {
   const { theme: c } = useTheme();
   return (
-    <header
-      className="flex items-center justify-between gap-3 py-1"
-      style={{ maxHeight: 90 }}
-    >
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-        {subdivision && <VusaniLogo size={30} subdivision={subdivision} />}
+    <header className="flex items-start justify-between gap-4 pt-1 pb-3">
+      <div className="flex items-start gap-3 min-w-0 flex-1">
+        {subdivision && (
+          <div className="mt-0.5 shrink-0">
+            <VusaniLogo size={26} subdivision={subdivision} />
+          </div>
+        )}
         <div className="min-w-0 flex-1">
           <h1
-            className="font-display font-bold tracking-[-0.02em] leading-[26px] truncate"
-            style={{ fontSize: 22, color: c.text }}
+            className="font-semibold tracking-[-0.025em] leading-[30px]"
+            style={{ fontSize: 24, color: c.text }}
           >
-            {title}
+            <MaskRise>{title}</MaskRise>
           </h1>
           {subtitle && (
             <p
-              className="leading-[18px] mt-0.5 line-clamp-2"
-              style={{ fontSize: 13, color: c.grey }}
+              className="leading-[20px] mt-1 line-clamp-2 max-w-2xl"
+              style={{ fontSize: 14, color: c.grey }}
             >
               {subtitle}
             </p>
@@ -161,7 +163,7 @@ export const ToolPanel: React.FC<{
   );
 };
 
-/** 3. Card: white, radius 20, padding 16, border 1px #E8EDE9, no heavy shadow. */
+/** 3. Card: clean surface, subtle hairline border, generous padding, zero heavy shadow. */
 export const Card: React.FC<
   React.HTMLAttributes<HTMLDivElement> & { padded?: boolean }
 > = ({ className = '', style, padded = true, children, ...rest }) => {
@@ -175,8 +177,8 @@ export const Card: React.FC<
         borderColor: s.cardBorder,
         borderWidth: 1,
         borderStyle: 'solid',
-        borderRadius: 20,
-        padding: padded ? 16 : 0,
+        borderRadius: 18,
+        padding: padded ? 18 : 0,
         color: c.text,
         ...style,
       }}
@@ -359,10 +361,10 @@ export const PrimaryButton: React.FC<SmartButtonProps> = ({
       aria-disabled={isDisabled}
       whileHover={!isDisabled && !reduced ? { y: -2 } : undefined}
       whileTap={!isDisabled && !reduced ? { scale: MOTION.pressedScale } : undefined}
-      animate={errorText && !reduced ? { x: [0, -6, 6, -4, 4, 0] } : { x: 0 }}
+      animate={errorText && !reduced ? { x: [0, -4, 4, -4, 4, -2, 0] } : { x: 0 }}
       transition={{
-        duration: errorText ? 0.28 : reduced ? MOTION.reduced : MOTION.press,
-        ease: MOTION.easing,
+        duration: errorText ? MOTION.shakeMs / 1000 : reduced ? MOTION.reduced : MOTION.press,
+        ease: errorText ? MOTION.easeInOut : MOTION.easing,
       }}
       onClick={(e) => {
         if (disabled) {
@@ -378,7 +380,7 @@ export const PrimaryButton: React.FC<SmartButtonProps> = ({
         triggerHaptic('light');
         onClick?.(e);
       }}
-      className={`inline-flex items-center justify-center gap-2 px-5 font-semibold text-[14px] min-h-[48px] transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${
+      className={`inline-flex items-center justify-center gap-2 px-5 font-semibold text-[14px] min-h-[52px] transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${
         isDisabled ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
       } ${fullWidth ? 'w-full' : ''} ${className}`}
       style={{
@@ -586,6 +588,8 @@ export const BottomSheet: React.FC<{
   hideHeader?: boolean;
   stickyFooter?: React.ReactNode;
   layer?: 'sheet' | 'modal';
+  /** Disable spring overshoot/bounce on money, payment, and checkout sheets (Rule 9). */
+  noBounce?: boolean;
   children: React.ReactNode;
 }> = ({
   open,
@@ -597,6 +601,7 @@ export const BottomSheet: React.FC<{
   hideHeader = false,
   stickyFooter,
   layer = 'sheet',
+  noBounce = false,
   children,
 }) => {
   const { theme: c, isDark } = useTheme();
@@ -621,21 +626,27 @@ export const BottomSheet: React.FC<{
             duration: reduced ? MOTION.reduced : MOTION.exit,
             ease: MOTION.easing,
           }}
-          className={`fixed inset-0 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs ${
+          className={`fixed inset-0 flex items-end sm:items-center justify-center bg-black/40 ${
             fullHeight ? 'p-0' : 'p-0 sm:p-4'
           }`}
           style={{ zIndex }}
           onClick={onClose}
         >
           <motion.div
-            initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 20 }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 20 }}
             animate={reduced ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
             exit={
               reduced
                 ? { opacity: 0, transition: { duration: MOTION.reduced } }
-                : { opacity: 0, scale: 0.94, y: 16, transition: { duration: MOTION.exit, ease: MOTION.exitEasing } }
+                : { opacity: 0, scale: 0.96, y: 16, transition: { duration: MOTION.exit, ease: MOTION.exitEasing } }
             }
-            transition={reduced ? { duration: MOTION.reduced } : MOTION.sheetSpring}
+            transition={
+              reduced
+                ? { duration: MOTION.reduced }
+                : noBounce
+                  ? MOTION.noBounceSheet
+                  : MOTION.sheetSpring
+            }
             style={{
               transformOrigin: resolvedOrigin,
               backgroundColor: s.cardBg,
@@ -655,7 +666,7 @@ export const BottomSheet: React.FC<{
                 style={{ borderColor: s.cardBorder }}
               >
                 <div className="min-w-0">
-                  <h2 className="font-display text-[18px] font-bold leading-snug">{title}</h2>
+                  <h2 className="text-[18px] font-semibold tracking-[-0.018em] leading-snug">{title}</h2>
                   {subtitle && (
                     <p className="text-[13px] mt-0.5" style={{ color: c.grey }}>
                       {subtitle}
@@ -667,7 +678,7 @@ export const BottomSheet: React.FC<{
                 </IconButton>
               </div>
             )}
-            <div className={`flex-1 overflow-y-auto ${hideHeader ? '' : 'px-4 sm:px-5 py-4 space-y-4'} ${stickyFooter ? 'pb-28' : 'pb-6'}`}>
+            <div className={`flex-1 overflow-y-auto motion-rubber-scroll ${hideHeader ? '' : 'px-4 sm:px-5 py-4 space-y-4'} ${stickyFooter ? 'pb-28' : 'pb-6'}`}>
               {children}
             </div>
             {stickyFooter && (
@@ -792,15 +803,35 @@ export const SuccessSheet: React.FC<{
   return (
     <BottomSheet open={open} onClose={onClose} title={title}>
       <div className="py-4 flex flex-col items-center text-center gap-3">
-        <motion.div
-          initial={reduced ? { opacity: 0 } : { scale: 0.6, opacity: 0 }}
-          animate={reduced ? { opacity: 1 } : { scale: 1, opacity: 1 }}
-          transition={reduced ? { duration: MOTION.reduced } : MOTION.sheetSpring}
-          className="w-16 h-16 rounded-full flex items-center justify-center"
-          style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
-        >
-          <Check className="w-8 h-8" strokeWidth={2.8} />
-        </motion.div>
+        <div className="relative w-16 h-16 flex items-center justify-center">
+          {!reduced && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 rounded-full motion-success-ring pointer-events-none"
+              style={{ borderWidth: 2, borderStyle: 'solid', borderColor: c.primary }}
+            />
+          )}
+          <motion.div
+            initial={reduced ? { opacity: 0 } : { scale: 0.84, opacity: 0 }}
+            animate={reduced ? { opacity: 1 } : { scale: 1, opacity: 1 }}
+            transition={reduced ? { duration: MOTION.reduced } : { duration: MOTION.enter, ease: MOTION.easing }}
+            className="w-16 h-16 rounded-full flex items-center justify-center"
+            style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              className={`w-8 h-8 ${reduced ? '' : 'motion-success-tick'}`}
+              stroke="currentColor"
+              strokeWidth={2.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5 13l4 4L19 7" />
+            </svg>
+          </motion.div>
+        </div>
         {description && (
           <p className="text-[14px] max-w-xs leading-relaxed" style={{ color: c.grey }}>
             {description}
@@ -874,7 +905,7 @@ export const SkeletonCard: React.FC<{
 }> = ({ variant = 'product', count = 1 }) => {
   const { isDark } = useTheme();
   const block = isDark ? 'bg-white/10' : 'bg-black/8';
-  const pulse = 'animate-pulse rounded-lg';
+  const pulse = 'motion-skeleton rounded-lg';
 
   const items = Array.from({ length: count });
 

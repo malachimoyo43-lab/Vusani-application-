@@ -2,6 +2,7 @@ import React from 'react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import type { SubdivisionId } from '../lib/brand.ts';
 import { VusaniLogo } from './VusaniLogo.tsx';
+import { MaskRise } from './MotionPrimitives.tsx';
 
 export const S = {
   pad: 20,
@@ -30,10 +31,10 @@ export function Screen({
           {subdivision && <VusaniLogo size={32} subdivision={subdivision} />}
           <div className="min-w-0">
             <h1
-              className="text-[28px] leading-[34px] sm:text-[32px] sm:leading-[38px] font-bold tracking-[-0.5px] whitespace-pre-line break-words"
+              className="text-[24px] leading-[30px] sm:text-[28px] sm:leading-[34px] font-semibold tracking-[-0.025em] whitespace-pre-line break-words"
               style={{ color: c.text }}
             >
-              {title}
+              <MaskRise>{title}</MaskRise>
             </h1>
             {!!sub && (
               <p className="text-[14px] leading-[20px] mt-1" style={{ color: c.grey }}>
@@ -77,7 +78,7 @@ export function Btn({
           ? { backgroundColor: c.card, color: c.text, borderColor: c.line }
           : { backgroundColor: c.primary, color: c.onPrimary }
       }
-      className={`w-full min-h-[50px] sm:h-[54px] px-6 rounded-[27px] text-[15px] sm:text-[16px] font-semibold inline-flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap ${
+      className={`w-full min-h-[52px] sm:h-[54px] px-6 rounded-[27px] text-[15px] sm:text-[16px] font-semibold inline-flex items-center justify-center gap-2 motion-press hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap ${
         isSubtle ? 'border' : ''
       } ${className}`}
     >
@@ -188,7 +189,7 @@ export function Search({
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   className?: string;
 }) {
-  const { theme: c } = useTheme();
+  const { theme: c, isDark } = useTheme();
   return (
     <input
       type="text"
@@ -197,8 +198,11 @@ export function Search({
       onKeyDown={onKeyDown}
       placeholder={placeholder}
       aria-label={placeholder}
-      style={{ backgroundColor: c.card, color: c.text }}
-      className={`w-full h-[48px] sm:h-[50px] rounded-[25px] px-[18px] text-[15px] sm:text-[16px] placeholder:opacity-60 focus:outline-none focus:ring-2 focus:ring-current/20 transition-shadow ${className}`}
+      style={{
+        backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#ECEAE3',
+        color: c.text,
+      }}
+      className={`w-full h-[46px] sm:h-[48px] rounded-[14px] px-4 text-[14.5px] sm:text-[15px] placeholder:opacity-60 focus:outline-none focus:ring-2 focus:ring-current/15 transition-shadow ${className}`}
     />
   );
 }

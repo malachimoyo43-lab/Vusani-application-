@@ -22,11 +22,6 @@ import {
 import { recordDoubleEntry, recordFinancialEntry } from './ledger.ts';
 import { processAdminRefundDecision, reconcilePendingRefund } from './refundService.ts';
 import { startCheckout } from './checkout.ts';
-import {
-  getSocialProvidersStatus,
-  startAppleOAuth,
-  startGoogleOAuth,
-} from './socialAuth.ts';
 import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
 import {
   academyCourses,
@@ -928,11 +923,6 @@ apiRouter.post('/auth/reset-password', async (req: Request, res: Response) => {
     return res.status(500).json({ error: 'Unable to reset password.' });
   }
 });
-
-// Social Sign-In (Google & Apple popup OAuth 2.0 + OIDC)
-apiRouter.get('/auth/social/providers', getSocialProvidersStatus);
-apiRouter.get('/auth/social/google/url', startGoogleOAuth);
-apiRouter.get('/auth/social/apple/url', startAppleOAuth);
 
 // Email OTP sign-in & verification (sent from vusanidigital@gmail.com)
 const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;

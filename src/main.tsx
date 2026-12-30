@@ -39,12 +39,22 @@ createRoot(document.getElementById('root')!).render(
   </HashRouter>
 );
 
-if (
-  import.meta.env.PROD &&
-  typeof window !== 'undefined' &&
-  'serviceWorker' in navigator
-) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  if (import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          void reg.update();
+        })
+        .catch(() => {});
+    });
+  } else {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => void reg.unregister());
+      })
+      .catch(() => {});
+  }
 }

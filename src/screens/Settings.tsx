@@ -74,6 +74,7 @@ import {
   Select,
   Textarea,
 } from '../components/DesignSystem.tsx';
+import { ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 const ALL_NAV_CHOICES = [
   { path: '/', label: 'Home' },
@@ -329,12 +330,13 @@ export const SettingsScreen: React.FC = () => {
       />
 
       {/* SECTION A: MY PROFILE */}
+      <ScrollReveal>
       <Card>
         <form onSubmit={handleSaveProfileMemory} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
               <User className="w-4 h-4" style={{ color: c.primary }} />
-              A. Profile & Business Memory
+              Profile & Business Memory
             </h2>
             <div className="flex items-center gap-2">
               {settings.photoDataUrl && (
@@ -416,11 +418,13 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </form>
       </Card>
+      </ScrollReveal>
 
       {/* SECTION B: HOW VUSANI TALKS TO ME */}
+      <ScrollReveal delayMs={30}>
       <Card className="space-y-4">
         <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
-          B. How Vusani Talks To Me
+          How Vusani Talks To Me
         </h2>
 
         <div className="grid sm:grid-cols-2 gap-3">
@@ -581,7 +585,7 @@ export const SettingsScreen: React.FC = () => {
             onClick={() => {
               stopSpeaking();
               speakNaturally(
-                `Hello ${mem.fullName || 'there'}! This is Vusani speaking in a natural voice.`,
+                `Hello ${mem.fullName || 'there'}. This is Vusani speaking in your selected voice.`,
                 {
                   force: true,
                   expressive: true,
@@ -601,13 +605,15 @@ export const SettingsScreen: React.FC = () => {
           </GhostButton>
         </div>
       </Card>
+      </ScrollReveal>
 
       {/* SECTION C: MY DAY + NOTIFICATIONS + PERMISSIONS */}
+      <ScrollReveal delayMs={50}>
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
             <Bell className="w-4 h-4" style={{ color: c.primary }} />
-            C. Reminders, Streaks ({streak.currentStreak}d) & Permissions
+            Reminders, Streaks ({streak.currentStreak}d) & Permissions
           </h2>
           <GhostButton
             compact
@@ -679,12 +685,14 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
       </Card>
+      </ScrollReveal>
 
       {/* SECTION D: APP, DATA & CUSTOMIZATION */}
+      <ScrollReveal delayMs={70}>
       <Card className="space-y-4">
         <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
           <Database className="w-4 h-4" style={{ color: c.primary }} />
-          D. App, Data Saver & Layout
+          App, Data Saver & Layout
         </h2>
 
         <div className="grid sm:grid-cols-3 gap-3 text-[13px]">
@@ -953,12 +961,14 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
       </Card>
+      </ScrollReveal>
 
       {/* SECTION E: HELP, SCAM CHECKER & SUPPORT */}
+      <ScrollReveal delayMs={90}>
       <Card className="space-y-4">
         <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
           <HelpCircle className="w-4 h-4" style={{ color: c.primary }} />
-          E. Help, Scam Checker & Support
+          Help, Scam Checker & Support
         </h2>
 
         <div className="p-4 rounded-[16px] border space-y-3" style={{ borderColor: subtleBorder }}>
@@ -1029,12 +1039,14 @@ export const SettingsScreen: React.FC = () => {
           </GhostButton>
         </div>
       </Card>
+      </ScrollReveal>
 
       {/* SECTION F: LEGAL, PRIVACY & ACCOUNT DATA */}
+      <ScrollReveal delayMs={110}>
       <Card className="space-y-4">
         <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
           <ShieldCheck className="w-4 h-4" style={{ color: c.primary }} />
-          F. Legal, Privacy & Account Data
+          Legal, Privacy & Account Data
         </h2>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1112,6 +1124,7 @@ export const SettingsScreen: React.FC = () => {
           </GhostButton>
         </div>
       </Card>
+      </ScrollReveal>
 
       {/* Confirm Reset BottomSheet */}
       <BottomSheet

@@ -35,6 +35,7 @@ import {
   ToolChips,
   ToolPanel,
 } from '../components/DesignSystem.tsx';
+import { NumberCountUp, ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 const TYPE_CHIPS: Array<ToolChipItem<PlannerItemType>> = [
   { id: 'Task', label: 'Task', icon: CheckSquare },
@@ -121,7 +122,7 @@ export const PlannerScreen: React.FC = () => {
     <div className="space-y-4">
       <ScreenHeader
         title="My Day"
-        subtitle={`${todayDone} of ${todayAll.length} done today · Offline reminders ready`}
+        subtitle={`${todayDone} of ${todayAll.length} completed today`}
         action={
           <GhostButton compact onClick={handleTestReminder}>
             <Bell className="w-4 h-4" />
@@ -175,7 +176,29 @@ export const PlannerScreen: React.FC = () => {
         </Card>
       )}
 
-      <div className="grid lg:grid-cols-12 gap-3">
+      <div className="flex items-center gap-8 py-3 border-y" style={{ borderColor: subtleBorder }}>
+        <div>
+          <p className="text-[12px] font-medium" style={{ color: c.grey }}>Today</p>
+          <p className="text-[20px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+            <NumberCountUp value={todayAll.length} />
+          </p>
+        </div>
+        <div>
+          <p className="text-[12px] font-medium" style={{ color: c.grey }}>Completed</p>
+          <p className="text-[20px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.primary }}>
+            <NumberCountUp value={todayDone} />
+          </p>
+        </div>
+        <div>
+          <p className="text-[12px] font-medium" style={{ color: c.grey }}>Overdue</p>
+          <p className="text-[20px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: missedItems.length > 0 ? '#B45309' : c.text }}>
+            <NumberCountUp value={missedItems.length} />
+          </p>
+        </div>
+      </div>
+
+      <ScrollReveal>
+      <div className="grid lg:grid-cols-12 gap-4">
         {/* Add Form */}
         <Card className="lg:col-span-5 h-fit">
           <form onSubmit={handleAdd} className="space-y-3">
@@ -312,6 +335,7 @@ export const PlannerScreen: React.FC = () => {
           </ToolPanel>
         </Card>
       </div>
+      </ScrollReveal>
     </div>
   );
 };

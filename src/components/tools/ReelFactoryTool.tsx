@@ -290,7 +290,7 @@ export const ReelFactoryTool: React.FC = () => {
       setPreviewReady(true);
       setPlayIdx(0);
       setPlaying(true);
-      notify('Animated 9:16 Reel preview ready!', 'success');
+      notify('Reel preview ready.', 'success');
     } catch (err: any) {
       notify(err?.message || 'Could not build reel preview. Please retry.', 'error');
     } finally {
@@ -316,15 +316,15 @@ export const ReelFactoryTool: React.FC = () => {
             </div>
             <div>
               <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
-                Reel Factory, Voice to Ad Reel
+                Reel Factory
               </h2>
               <p className="text-[12px]" style={{ color: c.grey }}>
-                Turn customer questions or a 30s voice note into a 9:16 animated ad preview
+                Turn customer questions or a voice note into a vertical ad preview.
               </p>
             </div>
           </div>
           <span
-            className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0"
+            className="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0"
             style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
           >
             {RENDER_CREDIT_COST} credits
@@ -660,7 +660,7 @@ export const ReelFactoryTool: React.FC = () => {
               transition={{ duration: reduced ? 0.1 : 0.25, ease: MOTION.easing }}
               className="relative space-y-2 text-center pb-4"
             >
-              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] uppercase tracking-wider bg-white/20">
+              <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-medium capitalize bg-white/20">
                 {activeLine.role}
               </span>
               <p className="text-[17px] font-bold leading-snug drop-shadow">{activeLine.text}</p>

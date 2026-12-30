@@ -4,18 +4,28 @@ import {
   ArrowLeftRight,
   Bookmark,
   BookOpen,
+  Briefcase,
   BriefcaseBusiness,
+  Calculator,
   Calendar,
   Check,
   ChevronRight,
+  Clapperboard,
   Coins,
+  Compass,
+  FileText,
+  GraduationCap,
   HelpCircle,
+  Lightbulb,
   LogOut,
   MessageSquare,
   Package,
   Palette,
+  Phone,
+  PiggyBank,
   Settings,
   Store,
+  Tag,
   Users,
   Video,
   Wallet,
@@ -24,10 +34,12 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { useAppMode } from '../lib/appMode.ts';
+import { getRoleRooms, type RoomId, useRoleRooms } from '../lib/rooms.ts';
 import { getAiCreditsState } from '../lib/aiCredits.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { Card } from '../components/DesignSystem.tsx';
 import { GuestGateSheet } from '../components/GuestGateSheet.tsx';
+import { MaskRise, ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 const THEME_SWATCHES = [
   { id: 'green', label: 'Green', hex: '#0A3D2C', preset: 'Forest Green', dark: false },
@@ -91,8 +103,47 @@ export const MeScreen: React.FC = () => {
   const { profile, logout, notify } = useAuth();
   const { theme: c, isDark, name: themeName, setName, setDarkMode } = useTheme();
   const [mode, setMode] = useAppMode();
+  const { role, isActive: isRoomActive, setActive: setRoomActive } = useRoleRooms();
   const [balance, setBalance] = useState(0);
   const [guestGateOpen, setGuestGateOpen] = useState(false);
+
+  const roleRooms = getRoleRooms(role);
+  const roomIcon = (id: RoomId) => {
+    switch (id) {
+      case 'reels':
+        return Video;
+      case 'call_vusani':
+        return Phone;
+      case 'ai_partner':
+        return MessageSquare;
+      case 'business_studios':
+        return Palette;
+      case 'reel_factory':
+        return Clapperboard;
+      case 'documents':
+        return FileText;
+      case 'academy':
+        return GraduationCap;
+      case 'finance':
+      case 'pricing':
+      case 'loan_helper':
+        return Calculator;
+      case 'idea_lab':
+        return Lightbulb;
+      case 'business_plan':
+        return Briefcase;
+      case 'credits':
+        return Coins;
+      case 'price_checker':
+        return Tag;
+      case 'mentors':
+        return Compass;
+      case 'emergency_fund':
+        return PiggyBank;
+      case 'planner':
+        return Calendar;
+    }
+  };
 
   const credits = getAiCreditsState().balance;
   const subtleBorder = isDark ? c.line : '#E4EAE5';
@@ -117,7 +168,13 @@ export const MeScreen: React.FC = () => {
 
   const balanceLabel = `$${balance.toFixed(balance % 1 === 0 ? 0 : 2)}`;
 
+  const isGuest = Boolean(profile?.isGuest);
+
   const handleModeSwitch = () => {
+    if (isGuest) {
+      setGuestGateOpen(true);
+      return;
+    }
     const next = mode === 'selling' ? 'buying' : 'selling';
     triggerHaptic('medium');
     setMode(next);
@@ -127,24 +184,24 @@ export const MeScreen: React.FC = () => {
 
   return (
     <div className="max-w-2xl mx-auto px-0.5 sm:px-2 pt-1 pb-10 space-y-5">
-      {/* 1. Profile Header */}
-      <Card className="p-4 flex items-center justify-between gap-3">
+      {/* 1. Open Profile Header (no unnecessary bordered box) */}
+      <div className="flex items-center justify-between gap-3 py-2 border-b" style={{ borderColor: subtleBorder }}>
         <button
           type="button"
           onClick={() => navigate('/profile')}
-          className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+          className="flex items-center gap-3.5 min-w-0 text-left cursor-pointer"
         >
           <div
-            className="w-12 h-12 rounded-full flex items-center justify-center font-bold text-[18px] shrink-0"
+            className="w-12 h-12 rounded-full flex items-center justify-center font-semibold text-[18px] shrink-0"
             style={{ backgroundColor: c.primary, color: c.onPrimary }}
           >
             {initial}
           </div>
           <div className="min-w-0">
-            <h1 className="text-[18px] font-bold truncate" style={{ color: c.text }}>
-              {displayName}
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] truncate" style={{ color: c.text }}>
+              <MaskRise>{displayName}</MaskRise>
             </h1>
-            <p className="text-[12.5px] truncate" style={{ color: c.grey }}>
+            <p className="text-[13px] truncate" style={{ color: c.grey }}>
               {profile?.isGuest ? 'Guest · Tap to create account' : `${profile?.xp ?? 0} XP · ${mode === 'selling' ? 'Selling' : 'Buying'} mode`}
             </p>
           </div>
@@ -152,32 +209,47 @@ export const MeScreen: React.FC = () => {
         <button
           type="button"
           onClick={() => navigate('/profile')}
-          className="text-[13px] font-semibold cursor-pointer shrink-0 hover:underline"
+          className="text-[13.5px] font-medium cursor-pointer shrink-0 hover:underline"
           style={{ color: c.primary }}
         >
           Profile
         </button>
-      </Card>
+      </div>
 
-      {/* 2. Big Switch Buying / Selling Button */}
-      <button
-        type="button"
-        onClick={handleModeSwitch}
-        className="w-full h-14 px-5 rounded-2xl text-[15px] font-bold flex items-center justify-between cursor-pointer active:scale-[0.99] transition-transform shadow-sm"
-        style={{ backgroundColor: c.primary, color: c.onPrimary }}
-      >
-        <span className="flex items-center gap-2.5">
-          <ArrowLeftRight className="w-5 h-5" />
-          {mode === 'selling' ? 'Switch to Buying' : 'Switch to Selling'}
-        </span>
-        <span className="text-[12px] font-semibold opacity-85">
-          {mode === 'selling' ? 'Marketplace' : 'My Shop & AI'}
-        </span>
-      </button>
+      {/* 2. Mode switch (signed-in users only) or clean Guest upgrade action */}
+      {isGuest ? (
+        <button
+          type="button"
+          onClick={() => setGuestGateOpen(true)}
+          className="w-full h-[52px] px-5 rounded-2xl text-[14.5px] font-semibold flex items-center justify-between cursor-pointer active:scale-[0.99] transition-transform"
+          style={{ backgroundColor: c.primary, color: c.onPrimary }}
+        >
+          <span>Create Account or Login</span>
+          <ChevronRight className="w-[18px] h-[18px]" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={handleModeSwitch}
+          className="w-full h-[52px] px-5 rounded-2xl text-[14.5px] font-semibold flex items-center justify-between cursor-pointer active:scale-[0.99] transition-transform"
+          style={{ backgroundColor: c.primary, color: c.onPrimary }}
+        >
+          <span className="flex items-center gap-2.5">
+            <ArrowLeftRight className="w-[18px] h-[18px]" />
+            {mode === 'selling' ? 'Switch to Buying' : 'Switch to Selling'}
+          </span>
+          <span className="text-[12px] font-medium opacity-85">
+            {mode === 'selling' ? 'Marketplace' : 'My Shop'}
+          </span>
+        </button>
+      )}
 
       {/* 3. Theme Colour quick swatches */}
-      <Card className="p-4 flex items-center justify-between gap-3">
-        <span className="text-[14px] font-semibold" style={{ color: c.text }}>
+      <div
+        className="py-3 border-b flex items-center justify-between gap-3"
+        style={{ borderColor: subtleBorder }}
+      >
+        <span className="text-[14px] font-medium" style={{ color: c.text }}>
           Theme colour
         </span>
         <div className="flex items-center gap-2">
@@ -196,10 +268,10 @@ export const MeScreen: React.FC = () => {
                     setName(sw.preset);
                   }
                 }}
-                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
                 style={{
                   backgroundColor: sw.hex,
-                  borderWidth: active ? 2.5 : 1,
+                  borderWidth: active ? 2 : 1,
                   borderStyle: 'solid',
                   borderColor: active ? c.primary : subtleBorder,
                 }}
@@ -209,77 +281,164 @@ export const MeScreen: React.FC = () => {
             );
           })}
         </div>
-      </Card>
+      </div>
 
-      {/* 4. Make Money */}
-      <section className="space-y-2">
-        <p className="px-1 text-[12px] font-semibold uppercase tracking-wider" style={{ color: c.grey }}>
-          Make Money
-        </p>
-        <Card padded={false} className="overflow-hidden">
-          <RoomRow
-            icon={Store}
-            title="My Shop"
-            right={mode === 'selling' ? 'Open' : 'Switch'}
-            onPress={() => {
-              setMode('selling');
-              navigate('/market');
-            }}
-          />
-          <RoomRow icon={BriefcaseBusiness} title="Jobs" onPress={() => navigate('/jobs')} />
-          <RoomRow
-            icon={Palette}
-            title="Studios"
-            onPress={() => {
-              setMode('selling');
-              navigate('/studios');
-            }}
-          />
-        </Card>
-      </section>
+      {/* 4. Business / Explore */}
+      <ScrollReveal>
+        <section className="space-y-2">
+          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+            {isGuest ? 'Explore' : 'Business'}
+          </p>
+          <Card padded={false} className="overflow-hidden">
+            {!isGuest && (
+              <RoomRow
+                icon={Store}
+                title="My Shop"
+                right={mode === 'selling' ? 'Open' : 'Switch'}
+                onPress={() => {
+                  setMode('selling');
+                  navigate('/market');
+                }}
+              />
+            )}
+            <RoomRow icon={BriefcaseBusiness} title="Jobs" onPress={() => navigate('/jobs')} />
+            {!isGuest && isRoomActive('business_studios') && (
+              <RoomRow
+                icon={Palette}
+                title="Studios"
+                onPress={() => {
+                  setMode('selling');
+                  navigate('/studios');
+                }}
+              />
+            )}
+          </Card>
+        </section>
+      </ScrollReveal>
 
-      {/* 5. Money */}
-      <section className="space-y-2">
-        <p className="px-1 text-[12px] font-semibold uppercase tracking-wider" style={{ color: c.grey }}>
-          Money
-        </p>
-        <Card padded={false} className="overflow-hidden">
-          <RoomRow icon={Users} title="Mukando" onPress={() => navigate('/ecosystem')} />
-          <RoomRow icon={Wallet} title="Wallet" right={balanceLabel} onPress={() => navigate('/ecosystem?tab=wallet')} />
-          <RoomRow icon={Coins} title="Credits" right={`${credits}`} onPress={() => navigate('/ecosystem?tab=credits')} />
-          <RoomRow icon={Package} title="Orders" onPress={() => navigate('/market?tab=orders')} />
-          <RoomRow icon={Bookmark} title="Saved" onPress={() => navigate('/reels?saved=1')} />
-        </Card>
-      </section>
+      {/* 5. Finance */}
+      <ScrollReveal delayMs={40}>
+        <section className="space-y-2">
+          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+            Finance
+          </p>
+          <Card padded={false} className="overflow-hidden">
+            <RoomRow icon={Users} title="Mukando" onPress={() => navigate('/ecosystem')} />
+            <RoomRow icon={Wallet} title="Wallet" right={balanceLabel} onPress={() => navigate('/ecosystem?tab=wallet')} />
+            {isRoomActive('credits') && (
+              <RoomRow icon={Coins} title="Credits" right={`${credits}`} onPress={() => navigate('/ecosystem?tab=credits')} />
+            )}
+            <RoomRow icon={Package} title="Orders" onPress={() => navigate('/market?tab=orders')} />
+            {isRoomActive('reels') && (
+              <RoomRow icon={Bookmark} title="Saved" onPress={() => navigate('/reels?saved=1')} />
+            )}
+          </Card>
+        </section>
+      </ScrollReveal>
 
-      {/* 6. Grow */}
-      <section className="space-y-2">
-        <p className="px-1 text-[12px] font-semibold uppercase tracking-wider" style={{ color: c.grey }}>
-          Grow
-        </p>
-        <Card padded={false} className="overflow-hidden">
-          <RoomRow icon={MessageSquare} title="AI Partner" onPress={() => navigate('/ai')} />
-          <RoomRow icon={BookOpen} title="Tutorials" onPress={() => navigate('/tutorials')} />
-          <RoomRow icon={Calendar} title="Planner" onPress={() => navigate('/planner')} />
-          <RoomRow icon={Video} title="Community" onPress={() => navigate('/reels')} />
-        </Card>
-      </section>
+      {/* 5b. Rooms */}
+      <ScrollReveal delayMs={60}>
+        <section className="space-y-2">
+          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+            Rooms
+          </p>
+          <Card padded={false} className="overflow-hidden">
+            {roleRooms.map((room) => {
+              const active = isRoomActive(room.id);
+              return (
+                <div
+                  key={`${role}-${room.id}`}
+                  className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 border-b last:border-b-0"
+                  style={{ borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(20,24,22,0.07)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      if (!active) {
+                        setRoomActive(room.id, true);
+                        notify(`${room.label} activated`, 'success');
+                      }
+                      navigate(room.path);
+                    }}
+                    className="flex items-center gap-3 min-w-0 text-left cursor-pointer flex-1"
+                  >
+                    <span
+                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `${c.primary}14`,
+                        color: c.primary,
+                      }}
+                    >
+                      {React.createElement(roomIcon(room.id), { className: 'w-4 h-4' })}
+                    </span>
+                    <span className="text-[14.5px] font-medium truncate" style={{ color: c.text }}>
+                      {room.label}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      const next = !active;
+                      setRoomActive(room.id, next);
+                      notify(next ? `${room.label} activated` : `${room.label} moved to Rooms`, 'info');
+                    }}
+                    className="px-3 h-8 rounded-full text-[12px] font-semibold cursor-pointer shrink-0 border transition-colors"
+                    style={
+                      active
+                        ? { backgroundColor: c.primary, color: c.onPrimary, borderColor: c.primary }
+                        : { backgroundColor: 'transparent', color: c.primary, borderColor: subtleBorder }
+                    }
+                  >
+                    {active ? 'Active' : 'Activate'}
+                  </button>
+                </div>
+              );
+            })}
+          </Card>
+        </section>
+      </ScrollReveal>
+
+      {/* 6. Learning and tools */}
+      <ScrollReveal delayMs={80}>
+        <section className="space-y-2">
+          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+            Learning and tools
+          </p>
+          <Card padded={false} className="overflow-hidden">
+            {isRoomActive('ai_partner') && (
+              <RoomRow icon={MessageSquare} title="AI Partner" onPress={() => navigate('/ai')} />
+            )}
+            <RoomRow icon={BookOpen} title="Tutorials" onPress={() => navigate('/tutorials')} />
+            {isRoomActive('planner') && (
+              <RoomRow icon={Calendar} title="Planner" onPress={() => navigate('/planner')} />
+            )}
+            {isRoomActive('reels') && (
+              <RoomRow icon={Video} title="Community" onPress={() => navigate('/reels')} />
+            )}
+          </Card>
+        </section>
+      </ScrollReveal>
 
       {/* 7. Account */}
-      <section className="space-y-2">
-        <p className="px-1 text-[12px] font-semibold uppercase tracking-wider" style={{ color: c.grey }}>
-          Account
-        </p>
-        <Card padded={false} className="overflow-hidden">
-          <RoomRow icon={Settings} title="Settings" onPress={() => navigate('/settings')} />
-          <RoomRow icon={HelpCircle} title="Help" onPress={() => navigate('/settings')} />
-          {profile?.isGuest ? (
-            <RoomRow icon={LogOut} title="Create Account / Login" onPress={() => setGuestGateOpen(true)} />
-          ) : (
-            <RoomRow icon={LogOut} title="Logout" danger onPress={() => void logout()} />
-          )}
-        </Card>
-      </section>
+      <ScrollReveal delayMs={100}>
+        <section className="space-y-2">
+          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+            Account
+          </p>
+          <Card padded={false} className="overflow-hidden">
+            <RoomRow icon={Settings} title="Settings" onPress={() => navigate('/settings')} />
+            <RoomRow icon={HelpCircle} title="Help" onPress={() => navigate('/settings')} />
+            {profile?.isGuest ? (
+              <RoomRow icon={LogOut} title="Create Account / Login" onPress={() => setGuestGateOpen(true)} />
+            ) : (
+              <RoomRow icon={LogOut} title="Logout" danger onPress={() => void logout()} />
+            )}
+          </Card>
+        </section>
+      </ScrollReveal>
 
       <GuestGateSheet
         open={guestGateOpen}

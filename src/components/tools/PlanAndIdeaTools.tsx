@@ -325,9 +325,9 @@ export const BusinessPlanGenerator: React.FC<{
         )}
 
         {/* 6 Real Zim Business Templates (USD + ZiG) */}
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5 space-y-3">
-          <p className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">
-            Zim Business Templates (USD + ZiG)
+        <div className="rounded-2xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#161B18] p-5 space-y-3">
+          <p className="text-[13px] font-semibold text-[#0A3D2C] dark:text-[#A8C61A]">
+            Zimbabwe Business Templates (USD + ZiG)
           </p>
           <div className="flex flex-wrap gap-2">
             {ZIM_BUSINESS_TEMPLATES.map((tpl) => (
@@ -347,7 +347,7 @@ export const BusinessPlanGenerator: React.FC<{
                   });
                   notify(`Loaded "${tpl.label}" Zimbabwe template (USD + ZiG).`, 'info');
                 }}
-                className="px-3.5 h-[38px] rounded-full bg-white dark:bg-[#0D1310] border border-[#DDE5DF] dark:border-white/15 text-[13px] font-medium hover:border-[#0F5F2F] cursor-pointer"
+                className="px-3.5 h-[36px] rounded-full bg-[#ECEAE3] dark:bg-white/[0.07] text-[13px] font-medium hover:bg-[#0A3D2C]/10 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
               >
                 {tpl.label}
               </button>
@@ -356,7 +356,7 @@ export const BusinessPlanGenerator: React.FC<{
         </div>
 
         <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold">Generate 13-Section Business Plan</h2>
+          <h2 className="font-display text-lg font-semibold">Business Plan Builder</h2>
           <div className="grid sm:grid-cols-2 gap-3">
             <input
               type="text"
@@ -435,12 +435,12 @@ export const BusinessPlanGenerator: React.FC<{
             disabled={generating}
             className="w-full h-[52px] rounded-[16px] bg-[#0F5F2F] hover:opacity-90 text-white font-semibold text-[14px] disabled:opacity-60 cursor-pointer"
           >
-            {generating ? 'Drafting 13 Sections with AI...' : 'Generate Complete Business Plan'}
+            {generating ? 'Drafting business plan...' : 'Generate Business Plan'}
           </button>
         </form>
 
         <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <h3 className="font-display text-base font-bold">Saved Plans ({(plans ?? []).length})</h3>
+          <h3 className="font-display text-base font-semibold">Saved Plans ({(plans ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-60 overflow-y-auto">
             {(plans ?? []).length === 0 ? (
               <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">No business plans generated yet.</p>
@@ -471,16 +471,16 @@ export const BusinessPlanGenerator: React.FC<{
         {!selectedPlan ? (
           <div className="py-16 text-center">
             <FileText className="w-10 h-10 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
-            <p className="mt-3 font-display text-lg font-bold">No Business Plan Selected</p>
+            <p className="mt-3 font-display text-lg font-semibold">No Plan Selected</p>
             <p className="text-sm text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-1">
-              Fill out your venture details on the left to generate an editable 13-section plan.
+              Enter your business details on the left to create an editable plan.
             </p>
           </div>
         ) : (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-black/10 dark:border-white/10">
               <div>
-                <h2 className="font-display text-xl font-bold">{selectedPlan.businessName}</h2>
+                <h2 className="font-display text-xl font-semibold">{selectedPlan.businessName}</h2>
                 <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">
                   {selectedPlan.industry} · {selectedPlan.location} · Capital: {selectedPlan.availableCapital} ({selectedPlan.currency})
                 </p>
@@ -634,9 +634,9 @@ export const BusinessIdeaLab: React.FC<{
   return (
     <div className="space-y-6">
       <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
-        <h2 className="font-display text-lg font-bold">Business Idea Lab</h2>
+        <h2 className="font-display text-lg font-semibold">Business Idea Lab</h2>
         <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-1">
-          Discover zero-capital, low-capital, or growth opportunities customized for your city and skills.
+          Explore practical business ideas matched to your budget, city, and skills.
         </p>
 
         <div className="mt-4 grid sm:grid-cols-4 gap-3">
@@ -677,7 +677,7 @@ export const BusinessIdeaLab: React.FC<{
           disabled={generating}
           className="mt-4 px-5 h-[52px] rounded-[16px] bg-[#0F5F2F] hover:opacity-90 text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
         >
-          {generating ? 'Generating Ideas...' : 'Generate Tailored Business Ideas'}
+          {generating ? 'Generating ideas...' : 'Generate Ideas'}
         </button>
       </form>
 
@@ -685,7 +685,7 @@ export const BusinessIdeaLab: React.FC<{
         <div className="rounded-2xl border border-dashed border-black/15 dark:border-white/15 p-10 text-center">
           <Lightbulb className="w-8 h-8 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
           <p className="mt-2 font-semibold text-sm">No saved ideas yet</p>
-          <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">Generate your first batch above and convert winners into full plans.</p>
+          <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">Generate ideas above to compare options and build a plan.</p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-5">
@@ -700,7 +700,7 @@ export const BusinessIdeaLab: React.FC<{
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-                <h3 className="font-display text-lg font-bold mt-2">{idea.title}</h3>
+                <h3 className="font-display text-lg font-semibold mt-2">{idea.title}</h3>
                 <p className="text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75 mt-2 leading-relaxed">{idea.description}</p>
                 <div className="mt-4 pt-3 border-t border-black/10 dark:border-white/10 space-y-1 text-xs text-[#171C19]/70 dark:text-[#F7F7F0]/70">
                   <p><strong>Target Market:</strong> {idea.targetMarket}</p>
@@ -712,7 +712,7 @@ export const BusinessIdeaLab: React.FC<{
                 onClick={() => onTurnIntoPlan(idea)}
                 className="mt-5 w-full h-[52px] rounded-[16px] bg-[#0F5F2F] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
               >
-                Turn Into 13-Section Business Plan
+                Create Business Plan
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

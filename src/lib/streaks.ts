@@ -96,8 +96,8 @@ export async function scheduleDailyStreakNotification(state?: StreakState): Prom
       notifications: [
         {
           id: 8001,
-          title: '🔥 Your Vusani streak is at risk!',
-          body: `Open today for 1 lesson or log 1 sale to keep your ${current.currentStreak}-day streak alive!`,
+          title: 'Daily streak reminder',
+          body: `Complete a task or log a sale today to continue your ${current.currentStreak}-day streak.`,
           schedule: { at: tomorrowMorning, repeats: true, every: 'day' },
         },
       ],

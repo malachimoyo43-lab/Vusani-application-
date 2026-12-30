@@ -36,6 +36,7 @@ import { exportTextPDF } from '../lib/export.ts';
 import { enqueueSync, readJson, STORAGE_KEYS, writeJson } from '../lib/offlineStore.ts';
 import { streamAiChat } from '../lib/streamAi.ts';
 import { shareViaIOSSheet, triggerHaptic } from '../hooks/useIOSExperience.tsx';
+import { MaskRise } from './MotionPrimitives.tsx';
 import {
   getLiveBusinessSnapshot,
   getUserMemory,
@@ -795,7 +796,7 @@ export const AIAssistantView: React.FC = () => {
   );
 
   return (
-    <div className="relative flex flex-col w-full" style={{ minHeight: 'calc(100dvh - 8.5rem)' }}>
+    <div className="relative flex flex-col w-full" style={{ minHeight: 'calc(100dvh - 5rem)' }}>
       {/* Single clean sub-bar under App top bar: Menu/History + Friend/Pro left, full credits pill right */}
       <div className="flex items-center justify-between gap-2 pb-3 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -1093,10 +1094,10 @@ export const AIAssistantView: React.FC = () => {
                   <ChatAIBall onPress={openVoiceOverlay} reduced={reduced} />
 
                   <h1
-                    className="mt-2 font-display font-bold tracking-[-0.02em] text-center leading-tight max-w-md"
-                    style={{ fontSize: 24, color: c.text }}
+                    className="mt-2 font-semibold tracking-[-0.025em] text-center leading-tight max-w-md"
+                    style={{ fontSize: 25, color: c.text }}
                   >
-                    How can I help your business today?
+                    <MaskRise>How can I help your business today?</MaskRise>
                   </h1>
                   <p
                     className="mt-1.5 text-[13px] text-center"

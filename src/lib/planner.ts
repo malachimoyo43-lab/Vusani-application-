@@ -104,8 +104,8 @@ export function togglePlannerItemDone(id: string): {
     const celebrationMessage =
       mode === 'friend'
         ? leftCount === 0
-          ? `✅ Boom! All ${doneCount} done for today — sharp sharp!`
-          : `✅ Done! ${doneCount} down, ${leftCount} to go — you're moving!`
+          ? `All ${doneCount} tasks completed for today.`
+          : `${doneCount} done, ${leftCount} remaining today.`
         : `Completed (${doneCount} of ${todayList.length} tasks finished today).`;
     return { items: next, toggled, celebrationMessage };
   }
@@ -146,24 +146,24 @@ export async function schedulePlannerItemReminders(item: PlannerItem): Promise<v
       if (thirtyBefore.getTime() > now) {
         batch.push({
           id: baseId + 1,
-          title: `⏰ 30 mins until: ${item.title}`,
-          body: `Friendly nudge from Vusani: get ready for "${item.title}" at ${item.time}.`,
+          title: `Upcoming in 30 min: ${item.title}`,
+          body: `Scheduled for ${item.time}.`,
           schedule: { at: thirtyBefore },
         });
       }
       if (target.getTime() > now) {
         batch.push({
           id: baseId + 2,
-          title: `📌 Time for: ${item.title}`,
-          body: `It's ${item.time}! Open Vusani My Day when you finish.`,
+          title: `Scheduled now: ${item.title}`,
+          body: `Open My Day when complete.`,
           schedule: { at: target },
         });
       }
       if (oneHourAfter.getTime() > now) {
         batch.push({
           id: baseId + 3,
-          title: `Did you finish "${item.title}"?`,
-          body: `Tap to mark Done or move it to tomorrow — no stress!`,
+          title: `Follow up: ${item.title}`,
+          body: `Mark this item complete or reschedule it for tomorrow.`,
           schedule: { at: oneHourAfter },
         });
       }
@@ -191,8 +191,8 @@ export async function scheduleDailyFriendNotifications(): Promise<void> {
       if (morning.getTime() <= Date.now()) morning.setDate(morning.getDate() + 1);
       batch.push({
         id: 7101,
-        title: '☀️ Mhoro! Your Vusani morning plan',
-        body: 'Tap to see today’s quick business tip and your My Day tasks.',
+        title: 'Morning plan',
+        body: 'Review today’s business tasks and priorities.',
         schedule: { at: morning, repeats: true, every: 'day' },
       });
     }
@@ -202,8 +202,8 @@ export async function scheduleDailyFriendNotifications(): Promise<void> {
       if (evening.getTime() <= Date.now()) evening.setDate(evening.getDate() + 1);
       batch.push({
         id: 7102,
-        title: '🌙 How was business today?',
-        body: 'Take 20 seconds to log today’s sales in Vusani.',
+        title: 'Evening check-in',
+        body: 'Log today’s sales and expenses before closing.',
         schedule: { at: evening, repeats: true, every: 'day' },
       });
     }
@@ -226,13 +226,13 @@ export async function sendTestFriendNotification(): Promise<{ sent: boolean; mes
         notifications: [
           {
             id: 9999,
-            title: '🦅 Mhoro from Vusani!',
-            body: 'Notifications work offline! Your reminders and streak alerts are ready.',
+            title: 'Vusani reminder',
+            body: 'Offline reminders and alerts are ready.',
             schedule: { at: new Date(Date.now() + 1500) },
           },
         ],
       });
-      return { sent: true, message: 'Test notification scheduled for 1.5 seconds!' };
+      return { sent: true, message: 'Test notification scheduled.' };
     } catch {
       return { sent: false, message: 'Could not schedule native notification.' };
     }
@@ -240,11 +240,11 @@ export async function sendTestFriendNotification(): Promise<{ sent: boolean; mes
   if (typeof Notification !== 'undefined') {
     const p = await Notification.requestPermission();
     if (p === 'granted') {
-      new Notification('🦅 Mhoro from Vusani!', {
-        body: 'Notifications are active! Reminders & streak alerts are ready.',
+      new Notification('Vusani reminder', {
+        body: 'Reminders and alerts are active.',
       });
-      return { sent: true, message: 'Test browser notification sent!' };
+      return { sent: true, message: 'Test browser notification sent.' };
     }
   }
-  return { sent: true, message: 'In-app test reminder fired: "Mhoro! Vusani reminders are active."' };
+  return { sent: true, message: 'Reminders are active.' };
 }

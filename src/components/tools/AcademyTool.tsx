@@ -222,7 +222,7 @@ export const AcademyTool: React.FC = () => {
                 <p className="text-xs font-medium text-[#0F5F2F] dark:text-[#B7F36B]">
                   {c.category} · {c.level} · {c.durationMinutes} min
                 </p>
-                <h3 className="font-display text-sm font-bold mt-1">{c.title}</h3>
+                <h3 className="font-display text-sm font-semibold mt-1">{c.title}</h3>
                 <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60 mt-2">
                   Progress: {doneCount}/{totalLessons} lessons
                   {enr?.certificateCode ? ' · Certified' : ''}
@@ -242,7 +242,7 @@ export const AcademyTool: React.FC = () => {
             <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-black/10 dark:border-white/10">
               <div>
                 <p className="text-xs text-[#0F5F2F] dark:text-[#B7F36B] font-medium">{activeCourse.instructor}</p>
-                <h2 className="font-display text-2xl font-bold mt-1">{activeCourse.title}</h2>
+                <h2 className="font-display text-2xl font-semibold mt-1">{activeCourse.title}</h2>
                 <p className="text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75 mt-1">{activeCourse.description}</p>
               </div>
               {activeEnrollment?.certificateCode && (
@@ -294,7 +294,7 @@ export const AcademyTool: React.FC = () => {
                 }}
               >
                 <div className="flex items-center justify-between gap-4">
-                  <h3 className="font-display text-lg font-bold">{currentLesson.title}</h3>
+                  <h3 className="font-display text-lg font-semibold">{currentLesson.title}</h3>
                   <span className="text-xs font-mono-num text-[#171C19]/60 dark:text-[#F7F7F0]/60">
                     {currentLesson.videoDuration}
                   </span>
@@ -324,7 +324,7 @@ export const AcademyTool: React.FC = () => {
             {/* Assessment Quiz */}
             <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold">Course Assessment Quiz</h3>
+                <h3 className="font-display text-base font-semibold">Course Assessment</h3>
                 {activeEnrollment?.quizScore !== null && activeEnrollment?.quizScore !== undefined && (
                   <span className="font-mono-num text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">
                     Latest Score: {activeEnrollment.quizScore}%

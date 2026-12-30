@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
+import { getLastTapOrigin, MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
 
 export type IOSActionIconKey =
   | 'gold'
@@ -86,6 +87,9 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
   onAction,
   actions = [],
 }) => {
+  const reduced = usePrefersReducedMotion();
+  const tapOrigin = getLastTapOrigin();
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -102,18 +106,19 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: reduced ? MOTION.reduced : MOTION.exit, ease: MOTION.exitEasing }}
           className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm p-0 sm:p-4"
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, y: 36, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 12 }}
+            animate={reduced ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8, transition: { duration: MOTION.exit, ease: MOTION.exitEasing } }}
+            transition={{ duration: reduced ? MOTION.reduced : MOTION.menu, ease: MOTION.easing }}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border border-black/10 dark:border-white/15 bg-white/95 dark:bg-[#171C19]/95 p-5 sm:p-6 shadow-2xl max-h-[86dvh] flex flex-col"
             style={{
+              transformOrigin: tapOrigin,
               backdropFilter: 'blur(24px)',
               WebkitBackdropFilter: 'blur(24px)',
               paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 1.25rem))',
@@ -124,10 +129,10 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
 
             <div className="flex items-start justify-between gap-3 shrink-0">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F5F2F] dark:text-[#B7F36B]">
-                  Easy Vusani Menu
+                <p className="text-[12px] font-medium text-[#0F5F2F] dark:text-[#B7F36B]">
+                  Quick Menu
                 </p>
-                <h2 className="font-display text-lg font-bold mt-0.5 text-[#171C19] dark:text-[#F7F7F0]">
+                <h2 className="font-display text-lg font-semibold mt-0.5 text-[#171C19] dark:text-[#F7F7F0]">
                   {title}
                 </h2>
                 {subtitle && (
@@ -140,7 +145,7 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close panel"
-                className="w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-black/5 dark:bg-white/10 flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/15 transition-colors motion-press cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -194,7 +199,7 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
 
               {/* All Features in 1 Tap */}
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider opacity-60 mb-2">
+                <p className="text-[12px] font-medium opacity-65 mb-2">
                   All Features
                 </p>
                 <div className="grid grid-cols-2 gap-2">

@@ -37,6 +37,7 @@ import {
   ToolChips,
   ToolPanel,
 } from './DesignSystem.tsx';
+import { NumberCountUp, ScrollReveal } from './MotionPrimitives.tsx';
 
 type ProfileTab = 'profile' | 'businesses' | 'rewards' | 'admin';
 
@@ -348,7 +349,7 @@ export const ProfileAndAdminView: React.FC<{
     <div className="space-y-4">
       <ScreenHeader
         title="Profile"
-        subtitle={profile?.email || 'Manage your account, businesses, and rewards'}
+        subtitle={profile?.email || 'Account, businesses, and rewards'}
         action={
           <GhostButton compact onClick={logout}>
             <LogOut className="w-4 h-4" />
@@ -635,32 +636,32 @@ export const ProfileAndAdminView: React.FC<{
                     <Gift className="w-3.5 h-3.5" />
                     Refer & Earn
                   </p>
-                  <h2 className="text-[18px] font-bold mt-0.5" style={{ color: c.text }}>
-                    Invite Founders, Earn Pro Free
+                  <h2 className="text-[18px] font-semibold mt-0.5" style={{ color: c.text }}>
+                    Invite Founders
                   </h2>
                 </div>
-                <span className="font-mono-num text-[13px] font-bold" style={{ color: c.primary }}>
+                <span className="font-mono-num text-[13px] font-semibold" style={{ color: c.primary }}>
                   {referralSummary?.referralCode || profile?.referralCode || 'VUS-INVITE'}
                 </span>
               </div>
               <p className="text-[14px] leading-relaxed" style={{ color: c.grey }}>
-                Friend signs up = +100 XP. Friend lists a product on Marketplace = 1 week Pro free.
+                Earn 100 XP when a friend joins, and one week of Pro when they list a product.
               </p>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-[14px] border p-3" style={{ borderColor: subtleBorder }}>
-                  <p className="text-[12px]" style={{ color: c.grey }}>
+              <div className="grid grid-cols-2 border-y py-3" style={{ borderColor: subtleBorder }}>
+                <div className="pr-4">
+                  <p className="text-[12px] font-medium" style={{ color: c.grey }}>
                     Friends joined
                   </p>
-                  <p className="font-mono-num text-[20px] font-bold" style={{ color: c.primary }}>
-                    {referralSummary?.friendsJoined ?? 0}
+                  <p className="text-[22px] font-semibold tracking-[-0.02em]" style={{ color: c.primary }}>
+                    <NumberCountUp value={referralSummary?.friendsJoined ?? 0} />
                   </p>
                 </div>
-                <div className="rounded-[14px] border p-3" style={{ borderColor: subtleBorder }}>
-                  <p className="text-[12px]" style={{ color: c.grey }}>
+                <div className="pl-4 border-l" style={{ borderColor: subtleBorder }}>
+                  <p className="text-[12px] font-medium" style={{ color: c.grey }}>
                     Pro weeks earned
                   </p>
-                  <p className="font-mono-num text-[20px] font-bold" style={{ color: c.primary }}>
-                    {referralSummary?.proWeeksEarned ?? profile?.referralProWeeksGranted ?? 0}
+                  <p className="text-[22px] font-semibold tracking-[-0.02em]" style={{ color: c.primary }}>
+                    <NumberCountUp value={referralSummary?.proWeeksEarned ?? profile?.referralProWeeksGranted ?? 0} />
                   </p>
                 </div>
               </div>
@@ -679,7 +680,7 @@ export const ProfileAndAdminView: React.FC<{
                 <GhostButton
                   onClick={() => {
                     const code = referralSummary?.referralCode || profile?.referralCode || '';
-                    const msg = `Join me on Vusani Business Assistant! Sign up with code ${code}: ${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+                    const msg = `Join me on Vusani Business Assistant. Sign up with code ${code}: ${window.location.origin}/?ref=${encodeURIComponent(code)}`;
                     window.location.href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
                   }}
                 >
@@ -824,22 +825,33 @@ export const ProfileAndAdminView: React.FC<{
       {/* ADMIN PANEL */}
       {tab === 'admin' && profile?.role === 'admin' && adminData && (
         <ToolPanel panelKey="admin" className="space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            {[
-              { label: 'Users', val: (adminData?.users ?? []).length },
-              { label: 'Businesses', val: (adminData?.businesses ?? []).length },
-              { label: 'Listings', val: (adminData?.listings ?? []).length },
-              { label: 'Payments', val: (adminData?.payments ?? []).length },
-              { label: 'Open Reports', val: (adminData?.reports ?? []).filter((r: any) => r?.status === 'open').length },
-            ].map((stat) => (
-              <Card key={stat.label}>
-                <p className="text-[12px]" style={{ color: c.grey }}>
-                  {stat.label}
-                </p>
-                <p className="font-mono-num text-[20px] font-bold mt-1">{stat.val}</p>
-              </Card>
-            ))}
-          </div>
+          <ScrollReveal>
+            <div
+              className="grid grid-cols-2 sm:grid-cols-5 border-y py-2 gap-y-4"
+              style={{ borderColor: subtleBorder }}
+            >
+              {[
+                { label: 'Users', val: (adminData?.users ?? []).length },
+                { label: 'Businesses', val: (adminData?.businesses ?? []).length },
+                { label: 'Listings', val: (adminData?.listings ?? []).length },
+                { label: 'Payments', val: (adminData?.payments ?? []).length },
+                { label: 'Open Reports', val: (adminData?.reports ?? []).filter((r: any) => r?.status === 'open').length },
+              ].map((stat, idx) => (
+                <div
+                  key={stat.label}
+                  className={`py-2 px-3 ${idx > 0 ? 'sm:border-l' : 'sm:pl-0'}`}
+                  style={{ borderColor: subtleBorder }}
+                >
+                  <p className="text-[12px] font-medium" style={{ color: c.grey }}>
+                    {stat.label}
+                  </p>
+                  <p className="text-[22px] font-semibold tracking-[-0.02em] mt-0.5" style={{ color: c.text }}>
+                    <NumberCountUp value={stat.val} />
+                  </p>
+                </div>
+              ))}
+            </div>
+          </ScrollReveal>
 
           <Card className="space-y-2.5">
             <h3 className="text-[16px] font-semibold">

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Home, ShoppingBag, Store, User, Users, Video } from 'lucide-react';
+import { BriefcaseBusiness, Home, ShoppingBag, Store, User, Users } from 'lucide-react';
+import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { useAppMode } from '../lib/appMode.ts';
@@ -23,14 +24,14 @@ interface TabItem {
 
 const BUYER_TABS: TabItem[] = [
   { id: 'marketplace', path: '/', label: 'Marketplace', icon: ShoppingBag },
-  { id: 'reels', path: '/reels', label: 'Reels', icon: Video },
   { id: 'mukando', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'jobs', path: '/jobs', label: 'Jobs', icon: BriefcaseBusiness },
   { id: 'me', path: '/me', label: 'Me', icon: User },
 ];
 
 const SELLER_TABS: TabItem[] = [
-  { id: 'home-ai', path: '/', label: 'Home AI', icon: Home, isAIBall: true },
-  { id: 'my-shop', path: '/market', label: 'My Shop', icon: Store },
+  { id: 'home', path: '/', label: 'Home', icon: Home },
+  { id: 'my_shop', path: '/market', label: 'My Shop', icon: Store },
   { id: 'mukando', path: '/ecosystem', label: 'Mukando', icon: Users },
   { id: 'me', path: '/me', label: 'Me', icon: User },
 ];
@@ -68,6 +69,7 @@ const MiniAIBall: React.FC<{ active: boolean; compact: boolean }> = ({ active, c
 };
 
 export const GhostTabBar: React.FC = () => {
+  const { profile } = useAuth();
   const { theme: c, isDark } = useTheme();
   const [mode] = useAppMode();
   const location = useLocation();
@@ -88,8 +90,9 @@ export const GhostTabBar: React.FC = () => {
   const hidden = keyboard.open || hasOpenOverlay || isVoiceRoute;
   const effectiveCompact = isReelsRoute ? false : compact;
 
-  // Strictly fixed 4 tabs per mode — never changes per user
-  const tabs = mode === 'selling' ? SELLER_TABS : BUYER_TABS;
+  // Strictly 4 role-scoped bottom tabs per mode (guests stay Buyer-only)
+  const effectiveMode = profile?.isGuest ? 'buying' : mode;
+  const tabs = effectiveMode === 'selling' ? SELLER_TABS : BUYER_TABS;
 
   useEffect(() => {
     setCompact(false);
@@ -128,7 +131,8 @@ export const GhostTabBar: React.FC = () => {
   const handleTabPress = (tab: TabItem) => {
     triggerHaptic('light');
     setTapPulse((prev) => ({ ...prev, [tab.id]: (prev[tab.id] || 0) + 1 }));
-    if (tab.path !== pathname) {
+    const currentFull = `${pathname}${location.search || ''}`;
+    if (tab.path !== currentFull) {
       navigate(tab.path);
     }
   };
@@ -148,7 +152,7 @@ export const GhostTabBar: React.FC = () => {
           }}
         >
           <motion.nav
-            aria-label={mode === 'selling' ? 'Seller navigation' : 'Buyer navigation'}
+            aria-label={effectiveMode === 'selling' ? 'Seller navigation' : 'Buyer navigation'}
             initial={false}
             animate={{
               maxWidth: effectiveCompact ? 236 : 420,
@@ -182,15 +186,16 @@ export const GhostTabBar: React.FC = () => {
           >
             {tabs.map((tab) => {
               const Icon = tab.icon;
+              const basePath = tab.path.split('?')[0];
               const active =
-                tab.path === '/'
-                  ? pathname === '/' || (mode === 'buying' && pathname.startsWith('/market'))
-                  : pathname.startsWith(tab.path);
+                basePath === '/'
+                  ? pathname === '/' || (effectiveMode === 'buying' && pathname.startsWith('/market'))
+                  : pathname.startsWith(basePath);
               const pulseKey = tapPulse[tab.id] || 0;
 
               return (
                 <button
-                  key={`${mode}-${tab.id}`}
+                  key={`${effectiveMode}-${tab.id}`}
                   type="button"
                   onClick={() => handleTabPress(tab)}
                   aria-current={active ? 'page' : undefined}

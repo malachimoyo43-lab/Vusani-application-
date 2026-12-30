@@ -203,15 +203,15 @@ export const VusaniDigitalLogo: React.FC<{
       <circle cx="61" cy="36" r="5" fill={nodeColor} />
       <circle cx="61" cy="36" r="2" fill={holeColor} />
 
-      {/* VUSANI bold */}
+      {/* VUSANI semibold/bold */}
       <text
         x="82"
         y="31"
         fill={wordColor}
-        fontFamily="'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif"
+        fontFamily="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
         fontSize="24"
-        fontWeight="800"
-        letterSpacing="0.04em"
+        fontWeight="700"
+        letterSpacing="0.03em"
       >
         VUSANI
       </text>
@@ -221,10 +221,10 @@ export const VusaniDigitalLogo: React.FC<{
         y="48"
         fill={wordColor}
         fillOpacity="0.82"
-        fontFamily="'Plus Jakarta Sans', 'Inter', sans-serif"
+        fontFamily="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
         fontSize="11"
-        fontWeight="700"
-        letterSpacing="0.34em"
+        fontWeight="600"
+        letterSpacing="0.32em"
       >
         DIGITAL
       </text>

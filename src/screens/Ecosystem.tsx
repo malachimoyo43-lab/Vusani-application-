@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Calculator,
   CheckCircle2,
   Coins,
   Compass,
+  LogOut,
   MessageCircle,
   PiggyBank,
   RefreshCw,
@@ -18,7 +19,10 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { getAiCreditsState } from '../lib/aiCredits.ts';
 import { apiCall, apiFetch } from '../lib/api.ts';
+import { type RoomId, useRoleRooms } from '../lib/rooms.ts';
+import { RoomGate } from '../components/RoomGate.tsx';
 import { Withdraw } from '../components/Withdraw.tsx';
+import { HoldToConfirmButton } from '../components/HoldToConfirmButton.tsx';
 import {
   addEmergencyDeposit,
   getEmergencyFund,
@@ -40,11 +44,12 @@ import {
   ToolChips,
   ToolPanel,
 } from '../components/DesignSystem.tsx';
+import { NumberCountUp, ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 type EcoTab = 'mukando' | 'wallet' | 'credits' | 'emergency' | 'prices' | 'loan' | 'mentors';
 
 const ECO_CHIPS: Array<ToolChipItem<EcoTab>> = [
-  { id: 'mukando', label: 'Mukando', icon: Users },
+  { id: 'mukando', label: 'Mukando Group', icon: Users },
   { id: 'wallet', label: 'Wallet', icon: Wallet },
   { id: 'credits', label: 'Credits', icon: Coins },
   { id: 'emergency', label: 'Savings', icon: PiggyBank },
@@ -53,16 +58,40 @@ const ECO_CHIPS: Array<ToolChipItem<EcoTab>> = [
   { id: 'mentors', label: 'Mentors', icon: Compass },
 ];
 
+const ECO_TAB_ROOM: Partial<Record<EcoTab, RoomId>> = {
+  credits: 'credits',
+  emergency: 'emergency_fund',
+  prices: 'price_checker',
+  loan: 'loan_helper',
+  mentors: 'mentors',
+};
+
 export const EcosystemScreen: React.FC = () => {
   const { profile, notify } = useAuth();
   const { theme: c, isDark } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { isActive: isRoomActive } = useRoleRooms();
   const [tab, setTab] = useState<EcoTab>(() => {
-    if (typeof window === 'undefined') return 'mukando';
-    const t = new URLSearchParams(window.location.search).get('tab');
+    const search = location.search || (typeof window !== 'undefined' ? window.location.search : '');
+    const t = new URLSearchParams(search).get('tab');
     const valid: EcoTab[] = ['mukando', 'wallet', 'credits', 'emergency', 'prices', 'loan', 'mentors'];
     return t && valid.includes(t as EcoTab) ? (t as EcoTab) : 'mukando';
   });
+
+  useEffect(() => {
+    const t = new URLSearchParams(location.search).get('tab');
+    const valid: EcoTab[] = ['mukando', 'wallet', 'credits', 'emergency', 'prices', 'loan', 'mentors'];
+    if (t && valid.includes(t as EcoTab)) {
+      setTab(t as EcoTab);
+    }
+  }, [location.search]);
+
+  const visibleChips = ECO_CHIPS.filter((chip) => {
+    const room = ECO_TAB_ROOM[chip.id];
+    return !room || isRoomActive(room);
+  });
+  const activeTabRoom = ECO_TAB_ROOM[tab];
   const creditsState = getAiCreditsState();
 
   interface ApiMukandoGroup {
@@ -261,6 +290,20 @@ export const EcosystemScreen: React.FC = () => {
     }
   };
 
+  const [leavingGroupId, setLeavingGroupId] = useState<number | null>(null);
+  const handleLeaveGroup = async (g: ApiMukandoGroup) => {
+    setLeavingGroupId(g.id);
+    try {
+      await apiFetch(`/api/mukando/groups/${g.id}/leave`, { method: 'POST' });
+      notify(`Left ${g.name}.`, 'info');
+      await loadMukandoGroups();
+    } catch (err: any) {
+      notify(err?.message || 'Could not leave this group right now.', 'error');
+    } finally {
+      setLeavingGroupId(null);
+    }
+  };
+
   const handleDepositEmergency = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = Number(depAmt);
@@ -290,17 +333,25 @@ export const EcosystemScreen: React.FC = () => {
     <div className="space-y-4">
       <ScreenHeader
         title="Mukando & Money"
-        subtitle="Group savings, safety vault, prices, loan checks, and mentors"
+        subtitle="Group savings, wallet activity, and optional financial tools."
         subdivision="pay"
         action={
-          <GhostButton compact onClick={() => navigate('/studios')}>
-            <Sparkles className="w-4 h-4" />
-            <span className="hidden sm:inline">Studios</span>
-          </GhostButton>
+          isRoomActive('business_studios') ? (
+            <GhostButton compact onClick={() => navigate('/studios')}>
+              <Sparkles className="w-4 h-4" />
+              <span className="hidden sm:inline">Studios</span>
+            </GhostButton>
+          ) : undefined
         }
       />
 
-      <ToolChips items={ECO_CHIPS} value={tab} onChange={setTab} ariaLabel="Mukando and money tools" />
+      <ToolChips items={visibleChips} value={tab} onChange={setTab} ariaLabel="Mukando and money tools" />
+
+      {activeTabRoom && !isRoomActive(activeTabRoom) && (
+        <RoomGate room={activeTabRoom}>
+          <div />
+        </RoomGate>
+      )}
 
       {/* 1. MUKANDO */}
       {tab === 'mukando' && (
@@ -427,8 +478,8 @@ export const EcosystemScreen: React.FC = () => {
                         <p className="text-[12px]" style={{ color: c.grey }}>
                           Verified pool ledger
                         </p>
-                        <p className="font-mono-num text-[20px] font-bold" style={{ color: c.primary }}>
-                          ${g.poolHeldUsd.toFixed(2)} / ${fullPool.toFixed(2)}
+                        <p className="font-mono-num text-[20px] font-semibold tracking-[-0.02em]" style={{ color: c.primary }}>
+                          $<NumberCountUp value={g.poolHeldUsd} decimals={2} /> / ${fullPool.toFixed(2)}
                         </p>
                       </div>
                     </div>
@@ -523,21 +574,62 @@ export const EcosystemScreen: React.FC = () => {
 
                     {g.payouts.length > 0 && (
                       <div
-                        className="pt-3 border-t text-[12px] space-y-1"
-                        style={{ borderColor: subtleBorder, color: c.grey }}
+                        className="pt-3 border-t space-y-2.5"
+                        style={{ borderColor: subtleBorder }}
                       >
-                        <p className="font-semibold" style={{ color: c.text }}>
-                          Round payouts
+                        <p className="text-[12px] font-semibold uppercase tracking-[0.08em]" style={{ color: c.grey }}>
+                          Payout receipts
                         </p>
                         {g.payouts.slice(0, 3).map((ph) => (
-                          <p key={ph.id}>
-                            Round {ph.cycleNumber}: ${Number(ph.amountUsd).toFixed(2)} net (Fee $
-                            {Number(ph.feeUsd).toFixed(2)}) · {ph.status}
-                            {ph.providerReference ? ` · Ref ${ph.providerReference}` : ''}
-                          </p>
+                          <div
+                            key={ph.id}
+                            className="p-3.5 rounded-2xl border space-y-1.5 text-[13px]"
+                            style={{ borderColor: subtleBorder, backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8F9F7' }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold" style={{ color: c.text }}>
+                                Round {ph.cycleNumber} Payout
+                              </span>
+                              <span className="text-[11.5px] font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor: `${c.primary}15`, color: c.primary }}>
+                                {ph.status}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between" style={{ color: c.grey }}>
+                              <span>Gross pool</span>
+                              <span className="font-mono-num">${Number(ph.grossAmountUsd).toFixed(2)}</span>
+                            </div>
+                            <div className="flex items-center justify-between" style={{ color: c.grey }}>
+                              <span>Fee</span>
+                              <span className="font-mono-num">-${Number(ph.feeUsd).toFixed(2)}</span>
+                            </div>
+                            <div className="flex items-center justify-between pt-1.5 border-t font-semibold" style={{ borderColor: subtleBorder, color: c.text }}>
+                              <span>Net payout</span>
+                              <span className="font-mono-num" style={{ color: c.primary }}>
+                                ${Number(ph.amountUsd).toFixed(2)}
+                              </span>
+                            </div>
+                            {ph.providerReference && (
+                              <p className="text-[11px] font-mono-num pt-0.5" style={{ color: c.grey }}>
+                                Ref: {ph.providerReference}
+                              </p>
+                            )}
+                          </div>
                         ))}
                       </div>
                     )}
+
+                    {/* Hold-to-confirm leave group */}
+                    <div className="pt-3 border-t" style={{ borderColor: subtleBorder }}>
+                      <HoldToConfirmButton
+                        fullWidth
+                        disabled={leavingGroupId === g.id}
+                        label={leavingGroupId === g.id ? 'Leaving...' : 'Hold to Leave Group'}
+                        holdingLabel="Keep holding to leave..."
+                        hintLabel="Hold down to leave group"
+                        icon={<LogOut className="w-4 h-4" />}
+                        onConfirm={() => handleLeaveGroup(g)}
+                      />
+                    </div>
                   </Card>
                 );
               })
@@ -554,15 +646,15 @@ export const EcosystemScreen: React.FC = () => {
       )}
 
       {/* 1C. CREDITS */}
-      {tab === 'credits' && (
+      {tab === 'credits' && isRoomActive('credits') && (
         <ToolPanel panelKey="credits">
           <Card className="max-w-2xl space-y-4">
             <div className="space-y-1">
               <p className="text-[12px] font-medium" style={{ color: c.primary }}>
                 Vusani Credits
               </p>
-              <p className="text-[34px] font-bold tabular-nums leading-none" style={{ color: c.text }}>
-                {creditsState.balance}{' '}
+              <p className="text-[34px] font-semibold font-mono-num tracking-[-0.03em] leading-none" style={{ color: c.text }}>
+                <NumberCountUp value={creditsState.balance} />{' '}
                 <span className="text-[15px] font-normal" style={{ color: c.grey }}>
                   credits
                 </span>
@@ -584,8 +676,9 @@ export const EcosystemScreen: React.FC = () => {
       )}
 
       {/* 2. EMERGENCY FUND */}
-      {tab === 'emergency' && (
+      {tab === 'emergency' && isRoomActive('emergency_fund') && (
         <ToolPanel panelKey="emergency">
+          <ScrollReveal>
           <Card className="max-w-2xl space-y-4">
             <div className="space-y-1">
               <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
@@ -599,13 +692,13 @@ export const EcosystemScreen: React.FC = () => {
 
             <div
               className="p-4 rounded-[16px] border space-y-2.5"
-              style={{ borderColor: subtleBorder, backgroundColor: `${c.primary}0D` }}
+              style={{ borderColor: subtleBorder, backgroundColor: `${c.primary}0A` }}
             >
               <p className="text-[12px] font-medium" style={{ color: c.primary }}>
                 Saved balance
               </p>
-              <p className="font-mono-num text-[24px] font-bold" style={{ color: c.text }}>
-                ${fund.savedUsd.toFixed(2)}{' '}
+              <p className="font-mono-num text-[24px] font-semibold tracking-[-0.02em]" style={{ color: c.text }}>
+                $<NumberCountUp value={fund.savedUsd} decimals={2} />{' '}
                 <span className="text-[14px] font-normal" style={{ color: c.grey }}>
                   / ${fund.goalUsd} goal
                 </span>
@@ -639,11 +732,12 @@ export const EcosystemScreen: React.FC = () => {
               </PrimaryButton>
             </form>
           </Card>
+          </ScrollReveal>
         </ToolPanel>
       )}
 
       {/* 3. ZIM PRICE CHECKER */}
-      {tab === 'prices' && (
+      {tab === 'prices' && isRoomActive('price_checker') && (
         <ToolPanel panelKey="prices">
           <Card className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -699,7 +793,7 @@ export const EcosystemScreen: React.FC = () => {
       )}
 
       {/* 4. LOAN HELPER */}
-      {tab === 'loan' && (
+      {tab === 'loan' && isRoomActive('loan_helper') && (
         <ToolPanel panelKey="loan">
           <Card className="max-w-2xl space-y-4">
             <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
@@ -782,7 +876,7 @@ export const EcosystemScreen: React.FC = () => {
       )}
 
       {/* 5. MENTOR MATCH */}
-      {tab === 'mentors' && (
+      {tab === 'mentors' && isRoomActive('mentors') && (
         <ToolPanel panelKey="mentors" className="grid md:grid-cols-3 gap-3">
           {ZIM_MENTORS.map((m) => (
             <Card key={m.name} className="flex flex-col justify-between gap-4">

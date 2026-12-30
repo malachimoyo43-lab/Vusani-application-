@@ -280,7 +280,7 @@ export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin })
       loggedSalesCount > 0
         ? `Auto-logged ${loggedSalesCount} sale(s) straight into your Finance Ledger.`
         : `Talked about: ${userLines[0]?.slice(0, 80) || 'Business check-in & planning'}`,
-      vusaniLines[vusaniLines.length - 1]?.slice(0, 140) || 'Keep tracking your sales daily!',
+      vusaniLines[vusaniLines.length - 1]?.slice(0, 140) || 'Continue tracking daily sales.',
     ];
 
     saveCallLog({
@@ -599,7 +599,7 @@ export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin })
                     date: new Date().toISOString().slice(0, 10),
                     type: 'Reminder',
                   });
-                  notify('Saved Call Summary to My Day!', 'success');
+                  notify('Call summary saved to My Day.', 'success');
                 }}
               >
                 Save to My Day

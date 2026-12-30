@@ -3,6 +3,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { Btn, Row } from './CleanUI.tsx';
+import { NumberCountUp } from './MotionPrimitives.tsx';
 
 interface WithdrawalRecord {
   id: number;
@@ -142,10 +143,14 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
   return (
     <div className="flex flex-col gap-6">
       <div
-        className="text-[40px] leading-[46px] font-bold tracking-[-0.02em] tabular-nums"
+        className="text-[40px] leading-[46px] font-semibold tracking-[-0.03em] tabular-nums"
         style={{ color: c.text }}
       >
-        {formattedBalance}
+        <NumberCountUp
+          value={balance}
+          prefix="$"
+          decimals={balance === 0 || balance % 1 === 0 ? 0 : 2}
+        />
       </div>
 
       {successMsg && (
@@ -277,45 +282,87 @@ export const Withdraw: React.FC<{ onBalanceChange?: (nextBalance: number) => voi
         </form>
       )}
 
-      <div className="pt-2">
+      <div className="pt-2 space-y-3">
         {loading ? (
           <div className="space-y-3 py-2">
             <div
-              className="h-14 rounded-xl animate-pulse"
+              className="h-20 rounded-2xl animate-pulse"
               style={{ backgroundColor: c.card }}
             />
           </div>
         ) : history.length === 0 ? (
-          <Row title="History" sub="No payments yet" />
+          <Row title="Receipts" sub="No payouts or withdrawals yet" />
         ) : (
-          <div>
-            <p className="text-[14px] mb-2" style={{ color: c.grey }}>
-              History
+          <div className="space-y-2.5">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em]" style={{ color: c.grey }}>
+              Withdrawal receipts
             </p>
             {history.map((w) => (
-              <Row
+              <div
                 key={w.id}
-                title={`${w.method} · ${w.phone}`}
-                sub={`${new Date(w.createdAt).toLocaleDateString()} · ${w.status}`}
-                right={`-$${Number(w.amountUsd).toFixed(2)}`}
-              />
+                className="p-4 rounded-2xl border space-y-2 text-[13.5px]"
+                style={{ borderColor: c.line, backgroundColor: c.card }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold truncate" style={{ color: c.text }}>
+                      {w.method} Payout
+                    </p>
+                    <p className="text-[12.5px] font-mono-num" style={{ color: c.grey }}>
+                      {w.phone} · {new Date(w.createdAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-[16px] font-semibold font-mono-num" style={{ color: c.text }}>
+                      -${Number(w.amountUsd).toFixed(2)}
+                    </p>
+                    <span
+                      className="inline-block mt-0.5 text-[11px] font-medium px-2 py-0.5 rounded-full"
+                      style={{ backgroundColor: `${c.primary}15`, color: c.primary }}
+                    >
+                      {w.status}
+                    </span>
+                  </div>
+                </div>
+                {w.reference && (
+                  <div className="pt-2 border-t flex items-center justify-between text-[11.5px] font-mono-num" style={{ borderColor: c.line, color: c.grey }}>
+                    <span>Reference</span>
+                    <span>{w.reference}</span>
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         )}
       </div>
 
       {ledger.length > 0 && (
-        <div className="pt-2">
-          <p className="text-[14px] mb-2" style={{ color: c.grey }}>
-            Verified ledger (read-only)
+        <div className="pt-2 space-y-2.5">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.08em]" style={{ color: c.grey }}>
+            Ledger receipts
           </p>
           {ledger.slice(0, 10).map((entry) => (
-            <Row
+            <div
               key={entry.id}
-              title={`${entry.type} · ${entry.reference}`}
-              sub={`${new Date(entry.createdAt).toLocaleDateString()}${entry.groupId ? ` · Group #${entry.groupId}` : ''}`}
-              right={`${entry.direction === 'CREDIT' ? '+' : '-'}$${Number(entry.amountUsd).toFixed(2)}`}
-            />
+              className="p-3.5 rounded-2xl border space-y-1.5 text-[13px]"
+              style={{ borderColor: c.line, backgroundColor: c.card }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-medium truncate" style={{ color: c.text }}>
+                  {entry.type}
+                </span>
+                <span
+                  className="font-semibold font-mono-num shrink-0"
+                  style={{ color: entry.direction === 'CREDIT' ? c.primary : c.text }}
+                >
+                  {entry.direction === 'CREDIT' ? '+' : '-'}${Number(entry.amountUsd).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11.5px] font-mono-num" style={{ color: c.grey }}>
+                <span>{new Date(entry.createdAt).toLocaleDateString()}{entry.groupId ? ` · Group #${entry.groupId}` : ''}</span>
+                <span className="truncate">{entry.reference}</span>
+              </div>
+            </div>
           ))}
         </div>
       )}

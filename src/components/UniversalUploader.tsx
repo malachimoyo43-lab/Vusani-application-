@@ -43,7 +43,7 @@ export default function UniversalUploader() {
       });
 
       setUploadedUrl(isSafeHttpUrl(result.url) ? result.url : '');
-      setStatus('Upload successful!');
+      setStatus('Upload complete.');
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Upload failed.');
     } finally {
@@ -54,7 +54,7 @@ export default function UniversalUploader() {
 
   return (
     <div className="w-full rounded-2xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
-      <h2 className="text-xl font-bold">Upload to Vusani</h2>
+      <h2 className="text-xl font-semibold">Upload to Vusani</h2>
       <p className="text-sm text-gray-500 dark:text-gray-400">
         Upload product pictures and videos using Wi-Fi or mobile data.
       </p>
@@ -71,8 +71,8 @@ export default function UniversalUploader() {
         <div className="space-y-2">
           <div className="h-3 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-800">
             <div
-              className="h-full bg-green-600 transition-all"
-              style={{ width: `${progress}%` }}
+              className="h-full w-full bg-green-600 motion-progress-linear"
+              style={{ transform: `scaleX(${Math.max(0, Math.min(100, progress)) / 100})` }}
             />
           </div>
           <p className="text-sm tabular-nums">{progress}% uploaded</p>
@@ -81,15 +81,35 @@ export default function UniversalUploader() {
 
       {status && <p className="text-sm">{status}</p>}
 
-      {uploadedUrl && (
-        <a
-          href={uploadedUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-green-600 underline text-sm font-medium"
-        >
-          View uploaded file
-        </a>
+      {uploadedUrl && !busy && (
+        <div className="flex items-center gap-2.5 pt-1">
+          <span className="relative w-6 h-6 inline-flex items-center justify-center rounded-full bg-green-600/15 text-green-600 shrink-0">
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 rounded-full border border-green-600/50 motion-success-ring pointer-events-none"
+            />
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              className="w-3.5 h-3.5 motion-success-tick"
+              stroke="currentColor"
+              strokeWidth={2.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5 13l4 4L19 7" />
+            </svg>
+          </span>
+          <a
+            href={uploadedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-green-600 underline text-sm font-medium motion-press"
+          >
+            View uploaded file
+          </a>
+        </div>
       )}
     </div>
   );

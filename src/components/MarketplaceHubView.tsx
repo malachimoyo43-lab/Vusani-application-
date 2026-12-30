@@ -512,10 +512,10 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       : 'Marketplace';
 
   const headerSubtitle = isAdmin
-    ? 'Internal rider order status management'
+    ? 'Order status and delivery dispatch management.'
     : isSeller
-      ? 'Products, orders to prepare, and 10% delivery bonus'
-      : 'Browse products and track deliveries';
+      ? 'Products, incoming orders, and delivery options.'
+      : 'Browse local products and track your orders.';
 
   return (
     <div className="space-y-4 min-w-0">
@@ -618,7 +618,11 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search products, sellers, city..."
-                  className="pl-10"
+                  className="pl-10 border-transparent"
+                  style={{
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#ECEAE3',
+                    borderColor: 'transparent',
+                  }}
                 />
               </div>
 

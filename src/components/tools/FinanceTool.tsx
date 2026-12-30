@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Calculator, Camera, Download, Image as ImageIcon, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useTheme } from '../../context/ThemeContext.tsx';
@@ -16,6 +17,7 @@ import {
 import { pickOrTakePhoto } from '../../lib/settings.ts';
 import { touchStreak } from '../../lib/streaks.ts';
 import { earnAiCredits } from '../../lib/aiCredits.ts';
+import { NumberCountUp, ScrollReveal } from '../MotionPrimitives.tsx';
 
 interface TxRecord {
   id: number;
@@ -60,7 +62,7 @@ function parseQuickSalePrompt(input: string): { qty: number; item: string; total
   return { qty, item, total };
 }
 
-export const FinanceTool: React.FC = () => {
+export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculatorOnly = false }) => {
   const { activeBusiness, notify, refreshWorkspace } = useAuth();
   const isOnline = useOnlineStatus();
 
@@ -71,14 +73,27 @@ export const FinanceTool: React.FC = () => {
   const [budgets, setBudgets] = useState<BudgetRecord[]>(initialFin.budgets);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialFin.invoices);
   const [offlineQueueCount, setOfflineQueueCount] = useState(() => getSyncQueue().length);
+  const location = useLocation();
   const [subTab, setSubTab] = useState<'ledger' | 'budgets' | 'invoices' | 'calculator'>(() => {
-    if (typeof window === 'undefined') return 'ledger';
-    const sub = new URLSearchParams(window.location.search).get('sub');
+    if (calculatorOnly) return 'calculator';
+    const search = location.search || (typeof window !== 'undefined' ? window.location.search : '');
+    const sub = new URLSearchParams(search).get('sub');
     if (sub === 'invoices' || sub === 'calculator' || sub === 'budgets' || sub === 'ledger') {
       return sub;
     }
     return 'ledger';
   });
+
+  useEffect(() => {
+    if (calculatorOnly) {
+      setSubTab('calculator');
+      return;
+    }
+    const sub = new URLSearchParams(location.search).get('sub');
+    if (sub === 'invoices' || sub === 'calculator' || sub === 'budgets' || sub === 'ledger') {
+      setSubTab(sub);
+    }
+  }, [location.search, calculatorOnly]);
 
   const [txForm, setTxForm] = useState({
     type: 'sale' as 'income' | 'expense' | 'sale',
@@ -100,7 +115,7 @@ export const FinanceTool: React.FC = () => {
       if (!txForm.receiptRef) {
         setTxForm((p) => ({ ...p, receiptRef: `PHOTO-${Date.now().toString().slice(-5)}` }));
       }
-      notify('Receipt photo attached!', 'success');
+      notify('Receipt photo attached.', 'success');
     } else if (res.error === 'use_file_input') {
       receiptFileInputRef.current?.click();
     } else if (res.error) {
@@ -394,7 +409,7 @@ export const FinanceTool: React.FC = () => {
         ...res.invoice,
         businessName: `${activeBusiness?.name || 'Vusani SME'} · ZIMRA Ready`,
       });
-      notify(`ZIMRA PDF Invoice ${res.invoice.invoiceNumber} created & downloaded!`, 'success');
+      notify(`Invoice ${res.invoice.invoiceNumber} created and downloaded.`, 'success');
     } catch {
       const localInv: InvoiceRecord = {
         id: -Date.now(),
@@ -491,37 +506,46 @@ export const FinanceTool: React.FC = () => {
         </div>
       )}
 
-      {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">Actual Revenue &amp; Sales</p>
-          <p className="font-mono-num text-2xl font-bold mt-1.5 text-[#0F5F2F] dark:text-[#B7F36B]">
-            ${actualRevenue.toFixed(2)}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">Actual Expenses</p>
-          <p className="font-mono-num text-2xl font-bold mt-1.5">${actualExpenses.toFixed(2)}</p>
-        </div>
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
-          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">Actual Net Profit</p>
-          <p className={`font-mono-num text-2xl font-bold mt-1.5 ${netProfit >= 0 ? 'text-[#0F5F2F] dark:text-[#B7F36B]' : 'text-red-600'}`}>
-            ${netProfit.toFixed(2)}
-          </p>
-        </div>
-        <div
-          className="rounded-[20px] border p-4"
-          style={{
-            backgroundColor: isDark ? c.card : '#FFFFFF',
-            borderColor: subtleBorder,
-          }}
-        >
-          <p className="text-[12px]" style={{ color: c.grey }}>Forecasted Revenue (Estimates)</p>
-          <p className="font-mono-num text-[22px] font-bold mt-1" style={{ color: c.primary }}>${estimatedRevenue.toFixed(2)}</p>
-        </div>
-      </div>
+      {/* Unified Open Typographic KPI Band */}
+      {!calculatorOnly && (
+        <ScrollReveal>
+          <div
+            className="grid grid-cols-2 lg:grid-cols-4 border-y divide-y lg:divide-y-0 lg:divide-x"
+            style={{
+              borderColor: subtleBorder,
+              ['--tw-divide-opacity' as any]: 1,
+            }}
+          >
+            <div className="py-4 pr-4 lg:px-5 first:lg:pl-0">
+              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Actual Revenue</p>
+              <p className="text-[24px] font-semibold tracking-[-0.02em] mt-1" style={{ color: c.primary }}>
+                <NumberCountUp value={actualRevenue} prefix="$" decimals={2} />
+              </p>
+            </div>
+            <div className="py-4 pl-4 lg:px-5 border-l lg:border-l-0" style={{ borderColor: subtleBorder }}>
+              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Actual Expenses</p>
+              <p className="text-[24px] font-semibold tracking-[-0.02em] mt-1" style={{ color: c.text }}>
+                <NumberCountUp value={actualExpenses} prefix="$" decimals={2} />
+              </p>
+            </div>
+            <div className="py-4 pr-4 lg:px-5" style={{ borderColor: subtleBorder }}>
+              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Net Profit</p>
+              <p className={`text-[24px] font-semibold tracking-[-0.02em] mt-1 ${netProfit < 0 ? 'text-red-600' : ''}`} style={netProfit >= 0 ? { color: c.primary } : undefined}>
+                <NumberCountUp value={netProfit} prefix="$" decimals={2} />
+              </p>
+            </div>
+            <div className="py-4 pl-4 lg:px-5 border-l lg:border-l-0" style={{ borderColor: subtleBorder }}>
+              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Forecast Revenue</p>
+              <p className="text-[24px] font-semibold tracking-[-0.02em] mt-1" style={{ color: c.text }}>
+                <NumberCountUp value={estimatedRevenue} prefix="$" decimals={2} />
+              </p>
+            </div>
+          </div>
+        </ScrollReveal>
+      )}
 
       {/* Sub-navigation + Export */}
+      {!calculatorOnly && (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap p-1 rounded-xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/10 text-xs font-semibold">
           {[
@@ -550,11 +574,12 @@ export const FinanceTool: React.FC = () => {
           Download Financial Report PDF
         </button>
       </div>
+      )}
 
       {subTab === 'ledger' && (
         <div className="grid lg:grid-cols-12 gap-6">
           <form onSubmit={handleAddTx} className="lg:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
-            <h3 className="font-display text-base font-bold">Record Entry (Works Without Data)</h3>
+            <h3 className="font-display text-base font-semibold">Record Entry</h3>
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={txForm.type}
@@ -640,7 +665,7 @@ export const FinanceTool: React.FC = () => {
                   if (!txForm.receiptRef) {
                     setTxForm((p) => ({ ...p, receiptRef: `PHOTO-${Date.now().toString().slice(-5)}` }));
                   }
-                  notify('Receipt photo attached!', 'success');
+                  notify('Receipt photo attached.', 'success');
                 };
                 reader.readAsDataURL(file);
               }}
@@ -686,7 +711,7 @@ export const FinanceTool: React.FC = () => {
           </form>
 
           <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
-            <h3 className="font-display text-base font-bold">Ledger &amp; Receipts</h3>
+            <h3 className="font-display text-base font-semibold">Ledger &amp; Receipts</h3>
             {safeTransactions.length === 0 ? (
               <p className="mt-4 text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No financial records yet.</p>
             ) : (
@@ -738,7 +763,7 @@ export const FinanceTool: React.FC = () => {
       {subTab === 'budgets' && (
         <div className="grid lg:grid-cols-12 gap-6">
           <form onSubmit={handleAddBudget} className="lg:col-span-4 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
-            <h3 className="font-display text-base font-bold">Create Category Budget</h3>
+            <h3 className="font-display text-base font-semibold">Create Category Budget</h3>
             <input
               type="text"
               required
@@ -904,7 +929,7 @@ export const FinanceTool: React.FC = () => {
             </form>
 
             <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
-              <h3 className="font-display text-base font-bold">Client Invoices &amp; ZIMRA Receipts ({(invoices ?? []).length})</h3>
+              <h3 className="font-display text-base font-semibold">Invoices &amp; Receipts ({(invoices ?? []).length})</h3>
               {(invoices ?? []).length === 0 ? (
                 <p className="text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">No invoices generated yet.</p>
               ) : (
@@ -956,12 +981,12 @@ export const FinanceTool: React.FC = () => {
       {subTab === 'calculator' && (
         <div className="grid lg:grid-cols-12 gap-6">
           <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
-            <h3 className="font-display text-base font-bold flex items-center gap-2">
+            <h3 className="font-display text-base font-semibold flex items-center gap-2">
               <Calculator className="w-4 h-4 text-[#0F5F2F]" />
-              Smart Price Calculator (USD &amp; ZiG)
+              Price Calculator (USD &amp; ZiG)
             </h3>
             <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65">
-              Never underprice stock! Include transport and EcoCash cash-out/merchant fees before quoting customers.
+              Include stock cost, transport, and payment fees to calculate a sustainable selling price.
             </p>
             <div className="grid sm:grid-cols-2 gap-3 text-xs">
               <label>
@@ -995,7 +1020,7 @@ export const FinanceTool: React.FC = () => {
                 />
               </label>
               <label>
-                Profit I Want ($ USD)
+                Target Profit ($ USD)
                 <input
                   type="number"
                   step="0.01"
@@ -1027,28 +1052,28 @@ export const FinanceTool: React.FC = () => {
           >
             <div className="space-y-3">
               <p className="text-[12px] font-semibold" style={{ color: c.primary }}>Recommended Selling Price</p>
-              <p className="font-display text-[28px] font-bold">
-                Sell at <span style={{ color: c.primary }}>${recommendedUsd.toFixed(2)} USD</span>
+              <p className="font-display text-[28px] font-semibold">
+                <span style={{ color: c.primary }}>${recommendedUsd.toFixed(2)} USD</span>
               </p>
-              <p className="font-mono-num text-[18px] font-bold" style={{ color: c.grey }}>
-                or ZiG {recommendedZig.toFixed(2)}
+              <p className="font-mono-num text-[18px] font-semibold" style={{ color: c.grey }}>
+                ZiG {recommendedZig.toFixed(2)}
               </p>
               <div className="pt-3 border-t grid grid-cols-2 gap-3 text-[13px]" style={{ borderColor: subtleBorder }}>
                 <div>
                   <p style={{ color: c.grey }}>Stock + Transport</p>
-                  <p className="font-mono-num font-bold">${(costVal + transportVal).toFixed(2)}</p>
+                  <p className="font-mono-num font-semibold">${(costVal + transportVal).toFixed(2)}</p>
                 </div>
                 <div>
                   <p style={{ color: c.grey }}>EcoCash Fee Buffer</p>
-                  <p className="font-mono-num font-bold">${ecoCashFeeUsd.toFixed(2)}</p>
+                  <p className="font-mono-num font-semibold">${ecoCashFeeUsd.toFixed(2)}</p>
                 </div>
                 <div>
-                  <p style={{ color: c.grey }}>Net Profit Kept</p>
-                  <p className="font-mono-num font-bold" style={{ color: c.primary }}>+${profitVal.toFixed(2)}</p>
+                  <p style={{ color: c.grey }}>Net Profit</p>
+                  <p className="font-mono-num font-semibold" style={{ color: c.primary }}>+${profitVal.toFixed(2)}</p>
                 </div>
                 <div>
                   <p style={{ color: c.grey }}>Markup %</p>
-                  <p className="font-mono-num font-bold">
+                  <p className="font-mono-num font-semibold">
                     {costVal + transportVal > 0 ? Math.round((profitVal / (costVal + transportVal)) * 100) : 0}%
                   </p>
                 </div>
@@ -1065,12 +1090,12 @@ export const FinanceTool: React.FC = () => {
                   description: `Unit sale (${recommendedZig.toFixed(0)} ZiG equiv)`,
                 }));
                 setSubTab('ledger');
-                notify('Selling price loaded into Ledger sale form!', 'info');
+                notify('Selling price added to the sale form.', 'info');
               }}
               className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
               style={{ backgroundColor: c.primary, color: c.onPrimary }}
             >
-              Use This Price in Ledger Sale
+              Use Price in Sale Form
             </button>
           </div>
         </div>

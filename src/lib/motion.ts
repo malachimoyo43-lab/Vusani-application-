@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 /**
  * Global single-source overlay layer order (lowest to highest):
@@ -21,51 +21,85 @@ export const LAYERS = {
 } as const;
 
 export const MOTION = {
-  /** Enter duration in ms (0.25s) */
-  enterMs: 250,
-  /** Sheet/page enter duration in ms (0.30s) */
-  sheetEnterMs: 300,
-  /** Exit duration in ms (0.15s) */
-  exitMs: 150,
-  /** Small tap/chip/icon duration in ms (0.2s) */
-  fastMs: 200,
-  /** Pressed scale duration in ms (0.1s) */
-  pressMs: 100,
-  /** Reduced motion fade duration in ms (0.1s) */
+  /** Fast / micro duration in ms (120ms) */
+  fastMs: 120,
+  /** Normal duration in ms (220ms) */
+  normalMs: 220,
+  /** Slow duration in ms (360ms) */
+  slowMs: 360,
+  /** Menu / popover duration in ms (180ms) */
+  menuMs: 180,
+  /** Enter duration in ms (220ms) */
+  enterMs: 220,
+  /** Sheet enter duration in ms (260ms) */
+  sheetEnterMs: 260,
+  /** Page transition duration in ms (300ms) */
+  pageMs: 300,
+  /** Exit duration in ms — faster than enter (120ms) */
+  exitMs: 120,
+  /** Pressed scale duration in ms (80ms) */
+  pressMs: 80,
+  /** Release spring duration in ms (160ms) */
+  pressReleaseMs: 160,
+  /** Validation error shake duration in ms (240ms, 3 cycles, 4px) */
+  shakeMs: 240,
+  /** Decorative max duration in ms (500ms) */
+  decorativeMaxMs: 500,
+  /** Stagger step in ms (30ms, max first 8 cards) */
+  staggerStepMs: 30,
+  staggerMaxItems: 8,
+  /** Reduced motion fade duration in ms (100ms) */
   reducedMs: 100,
   /** Enter duration in seconds for Motion/Framer */
-  enter: 0.25,
-  /** Sheet/page enter duration in seconds */
-  sheetEnter: 0.3,
+  enter: 0.22,
+  /** Menu duration in seconds */
+  menu: 0.18,
+  /** Sheet enter duration in seconds */
+  sheetEnter: 0.26,
+  /** Page duration in seconds */
+  page: 0.3,
   /** Exit duration in seconds for Motion/Framer */
-  exit: 0.15,
+  exit: 0.12,
   /** Fast tap/icon duration in seconds for Motion/Framer */
-  fast: 0.2,
+  fast: 0.12,
   /** Press scale duration in seconds */
-  press: 0.1,
+  press: 0.16,
   /** Reduced motion fade duration in seconds */
   reduced: 0.1,
-  /** Pressed scale factor */
+  /** Pressed scale factor (Rule 1: .97) */
   pressedScale: 0.97,
-  /** Ease-out cubic: fast start, soft stop (never linear) */
-  easing: [0.33, 1, 0.68, 1] as [number, number, number, number],
-  /** Ease-in cubic for exits */
-  exitEasing: [0.32, 0, 0.67, 0] as [number, number, number, number],
+  /** Ease-out: cubic-bezier(.22, 1, .36, 1) */
+  easing: [0.22, 1, 0.36, 1] as [number, number, number, number],
+  /** Ease-in-out: cubic-bezier(.65, 0, .35, 1) */
+  easeInOut: [0.65, 0, 0.35, 1] as [number, number, number, number],
+  /** Ease-in for faster exits */
+  exitEasing: [0.64, 0, 0.78, 0] as [number, number, number, number],
   /** Tuned spring for active pills & tab shrink/expand */
   spring: {
     type: 'spring' as const,
-    damping: 22,
-    stiffness: 260,
-    mass: 0.9,
-  },
-  /** Sheet spring with slight overshoot (<= 1.02) */
-  sheetSpring: {
-    type: 'spring' as const,
     damping: 26,
-    stiffness: 310,
+    stiffness: 360,
     mass: 0.85,
   },
+  /** Sheet spring with subtle 4px settle for non-money sheets (Rule 9) */
+  sheetSpring: {
+    type: 'spring' as const,
+    damping: 28,
+    stiffness: 380,
+    mass: 0.85,
+  },
+  /** No-bounce settle strictly for money / checkout / payment sheets (Rule 9) */
+  noBounceSheet: {
+    duration: 0.26,
+    ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+  },
 } as const;
+
+/** Helper returning inline CSS stagger style capped at the first 8 items (Rule 7). */
+export function getStaggerStyle(index: number): CSSProperties | undefined {
+  if (index >= MOTION.staggerMaxItems) return undefined;
+  return { ['--stagger-index' as string]: index };
+}
 
 export const ENTER_TRANSITION = {
   duration: MOTION.enter,

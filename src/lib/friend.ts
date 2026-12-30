@@ -17,31 +17,31 @@ export function getFriendTimeGreeting(name?: string, talkMode?: TalkMode): strin
 
   if (hour < 12) {
     if (fun.greetingStyle === 'funny') {
-      return `Good morning, ${who}!${emoji ? ' ☀️' : ''} Ready to make today count?`;
+      return `Good morning, ${who}. Ready to make today count?`;
     }
     if (fun.greetingStyle === 'chill') {
-      return `Morning, ${who}${emoji ? ' ☕' : ''}. Smooth start today — step by step.`;
+      return `Good morning, ${who}. Steady start today.`;
     }
-    return `Good morning, ${who}!${emoji ? ' 🚀' : ''} Fresh start for ${mem.businessName || 'your business'}.`;
+    return `Good morning, ${who}. Ready for the day at ${mem.businessName || 'your business'}.`;
   }
 
   if (hour < 17) {
     if (fun.greetingStyle === 'funny') {
-      return `Good afternoon, ${who}!${emoji ? ' 🌞' : ''} Hope your sales are ringing loudly today!`;
+      return `Good afternoon, ${who}. Hope sales are going well today.`;
     }
     if (fun.greetingStyle === 'chill') {
-      return `Afternoon, ${who}${emoji ? ' 🌿' : ''}. Keep steady — how are things moving?`;
+      return `Good afternoon, ${who}. How are things moving today?`;
     }
-    return `Good afternoon, ${who}!${emoji ? ' 💪' : ''} Let's finish the day strong.`;
+    return `Good afternoon, ${who}. Let's finish the day cleanly.`;
   }
 
   if (fun.greetingStyle === 'funny') {
-    return `Good evening, ${who}!${emoji ? ' 🌙' : ''} Time to review your day and see what worked best.`;
+    return `Good evening, ${who}. Review today and see what worked best.`;
   }
   if (fun.greetingStyle === 'chill') {
-    return `Evening, ${who}${emoji ? ' ✨' : ''}. Take a breath, log today's numbers, and plan tomorrow.`;
+    return `Good evening, ${who}. Log today's numbers and plan tomorrow.`;
   }
-  return `Good evening, ${who}!${emoji ? ' 🔥' : ''} How was your day? Let's wrap up cleanly.`;
+  return `Good evening, ${who}. Wrap up today's business records.`;
 }
 
 export function getDailyFriendNudge(talkMode?: TalkMode): string {
@@ -61,14 +61,14 @@ export function getDailyFriendNudge(talkMode?: TalkMode): string {
   }
 
   if (snap.salesCount === 0) {
-    return `Quick Friend Tip: Log even a $2 sale or expense in Finance today so Vusani can help you count your real profit!`;
+    return `Tip: Log today's sales or expenses in Finance to track your actual profit.`;
   }
 
   const friendTips = [
-    `Post 1 clean photo of ${mem.whatTheySell || 'what you sell'} on WhatsApp Status right now with a clear USD price — people buy faster when they see the price!`,
-    `Put your profit and your restock money in TWO separate pockets today so you never run out of stock.`,
-    `Say thank you to one buyer from this week — happy Zimbabwe buyers bring their friends!`,
-    `Before paying any stranger or agent today, paste their message into Vusani Scam Checker first.`,
+    `Share a clear photo of ${mem.whatTheySell || 'your products'} with USD and ZiG pricing on WhatsApp Status.`,
+    `Keep your profit separate from restock cash so inventory stays funded.`,
+    `Follow up with a recent buyer to thank them and encourage repeat orders.`,
+    `Before paying an unfamiliar supplier or agent, verify their details using the Scam Checker.`,
   ];
   return friendTips[daySeed % friendTips.length];
 }

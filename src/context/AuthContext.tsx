@@ -94,7 +94,6 @@ interface AuthContextValue {
   requestPasswordReset: (email: string) => Promise<string>;
   sendEmailOtp: (email: string, displayName?: string) => Promise<{ sender: string; message: string }>;
   verifyEmailOtp: (email: string, code: string) => Promise<void>;
-  completeSocialAuth: (provider: 'google' | 'apple') => Promise<void>;
   verifyEmail: (token: string) => Promise<string>;
   resendVerificationEmail: () => Promise<string>;
   logout: () => Promise<void>;
@@ -499,16 +498,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const completeSocialAuth = async (provider: 'google' | 'apple') => {
-    purgeLegacyAuthArtifacts();
-    writeJson(STORAGE_KEYS.AUTH_MODE, 'cloud');
-    writeJson(STORAGE_KEYS.ONBOARDED, 'true');
-    await refreshWorkspace();
-    await flushSyncQueue();
-    const label = provider === 'google' ? 'Google' : 'Apple';
-    notify(`Signed in with ${label}.`, 'success');
-  };
-
   const verifyEmail = async (token: string) => {
     const res = await apiFetch<{ ok: boolean; message: string }>('/api/auth/verify-email', {
       method: 'POST',
@@ -573,7 +562,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         requestPasswordReset,
         sendEmailOtp,
         verifyEmailOtp,
-        completeSocialAuth,
         verifyEmail,
         resendVerificationEmail,
         logout,

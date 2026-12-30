@@ -50,6 +50,7 @@ import {
   Select,
   Textarea,
 } from '../components/DesignSystem.tsx';
+import { NumberCountUp, ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 export const TutorialsScreen: React.FC = () => {
   const { notify, profile } = useAuth();
@@ -319,7 +320,7 @@ export const TutorialsScreen: React.FC = () => {
       // backup locally
     } finally {
       addLocalTutorialRequest(requestTopic.trim(), requestCategory);
-      notify('Tutorial request submitted — counted for our team!', 'success');
+      notify('Tutorial request submitted.', 'success');
       setRequestTopic('');
       setRequestOpen(false);
       setRequestBusy(false);
@@ -410,7 +411,7 @@ export const TutorialsScreen: React.FC = () => {
         { reference: pendingPay.reference }
       );
       if (data.paid) {
-        notify('Course unlocked!', 'success');
+        notify('Course unlocked.', 'success');
         setPendingPay(null);
         setCheckoutTut(null);
         await loadDbTutorials();
@@ -434,7 +435,7 @@ export const TutorialsScreen: React.FC = () => {
     <div className="space-y-4 pb-28 min-w-0">
       <ScreenHeader
         title="Tutorials"
-        subtitle="Practical Zimbabwe guides, checklists, USD/ZiG math & quizzes"
+        subtitle="Practical guides, checklists, pricing examples, and quizzes."
         subdivision="learn"
         action={
           <GhostButton compact onClick={() => setCreatorOpen(true)}>
@@ -454,7 +455,8 @@ export const TutorialsScreen: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search tutorials (e.g. broilers, EcoCash, scones)..."
-            className="pl-10"
+            className="pl-10 border-transparent"
+            style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#ECEAE3', borderColor: 'transparent' }}
           />
         </div>
         <div className="flex gap-2 shrink-0">
@@ -511,12 +513,30 @@ export const TutorialsScreen: React.FC = () => {
         })}
       </div>
 
-      {/* Offline saved count bar */}
-      {offlineIds.length > 0 && (
-        <p className="text-[12px] flex items-center gap-1.5" style={{ color: c.primary }}>
-          <Download className="w-3.5 h-3.5" /> {offlineIds.length} saved offline for reading without data
-        </p>
-      )}
+      {/* Compact open summary band */}
+      <div
+        className="flex items-center gap-6 sm:gap-10 py-3 border-y"
+        style={{ borderColor: subtleBorder }}
+      >
+        <div>
+          <p className="text-[12px] font-medium" style={{ color: c.grey }}>Guides</p>
+          <p className="text-[20px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+            <NumberCountUp value={allTutorials.length} />
+          </p>
+        </div>
+        <div>
+          <p className="text-[12px] font-medium" style={{ color: c.grey }}>Completed</p>
+          <p className="text-[20px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.primary }}>
+            <NumberCountUp value={Object.values(progressMap).filter((p) => p?.status === 'done').length} />
+          </p>
+        </div>
+        <div>
+          <p className="text-[12px] font-medium" style={{ color: c.grey }}>Saved offline</p>
+          <p className="text-[20px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+            <NumberCountUp value={offlineIds.length} />
+          </p>
+        </div>
+      </div>
 
       {/* Tutorial Grid — Empty state NEVER blank */}
       {filtered.length === 0 ? (
@@ -558,8 +578,9 @@ export const TutorialsScreen: React.FC = () => {
           </div>
         </div>
       ) : (
+        <ScrollReveal>
         <div className="space-y-4">
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filtered.slice(0, visibleCount).map((tut) => {
               const p = progressMap[tut.id];
               const pct = getProgressPercent(tut, p);
@@ -658,6 +679,7 @@ export const TutorialsScreen: React.FC = () => {
             </div>
           )}
         </div>
+        </ScrollReveal>
       )}
 
       {/* Request Tutorial link at bottom */}
@@ -917,7 +939,7 @@ export const TutorialsScreen: React.FC = () => {
       <BottomSheet
         open={Boolean(certificateCat)}
         onClose={() => setCertificateCat(null)}
-        title="Certificate Earned!"
+        title="Certificate Earned"
       >
         {certificateCat && (
           <div className="text-center space-y-4 py-3">

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Briefcase,
   BriefcaseBusiness,
+  Calculator,
   Calendar,
   Home,
   LayoutGrid,
@@ -27,8 +28,10 @@ import { LandingPage } from './components/LandingPage.tsx';
 import { DashboardHome } from './components/DashboardHome.tsx';
 import type { BusinessSubTool } from './components/BusinessToolsView.tsx';
 import type { MarketplaceSubTab } from './components/MarketplaceHubView.tsx';
-import { useAppMode } from './lib/appMode.ts';
+import { setAppMode, useAppMode } from './lib/appMode.ts';
+import { type RoomId, useRoleRooms } from './lib/rooms.ts';
 import { FEATURE_FLAGS } from './lib/featureFlags.ts';
+import { RoomGate } from './components/RoomGate.tsx';
 
 // Lazy-load secondary modules so cold start to Home stays fast on 2-3GB RAM phones
 const AIAssistantView = lazy(() =>
@@ -81,7 +84,6 @@ const MeScreen = lazy(() =>
 );
 import { PWAInstallButton } from './hooks/usePWA.tsx';
 import {
-  DynamicIslandPill,
   SpotlightCommandPalette,
   triggerHaptic,
 } from './hooks/useIOSExperience.tsx';
@@ -92,10 +94,10 @@ import { IOSPanel, IOSPanelAction } from './components/IOSPanel.tsx';
 import { LegalView } from './components/LegalView.tsx';
 import { OfflineBanner } from './components/DesignSystem.tsx';
 import { SwipeBack } from './components/SwipeBack.tsx';
-import { TopBarOnScroll, useTopBar } from './components/TopBarOnScroll.tsx';
+import { SlideToNextFeature } from './components/SlideToNextFeature.tsx';
 import { LAYERS, useHasOpenOverlay } from './lib/motion.ts';
 import { useResponsive } from './hooks/useResponsive.ts';
-import { getSafeArea, scale } from './lib/responsive.ts';
+import { getSafeArea } from './lib/responsive.ts';
 import { claimDailyLoginCredits, getAiCreditsState } from './lib/aiCredits.ts';
 import { touchStreak } from './lib/streaks.ts';
 
@@ -159,8 +161,8 @@ const BUYER_SIDEBAR_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'home', path: '/', label: 'Marketplace', icon: ShoppingBag },
-  { id: 'reels', path: '/reels', label: 'Reels', icon: Video },
   { id: 'ecosystem', path: '/ecosystem', label: 'Mukando', icon: Users },
+  { id: 'jobs', path: '/jobs', label: 'Jobs', icon: BriefcaseBusiness },
   { id: 'me', path: '/me', label: 'Me', icon: User },
 ];
 
@@ -170,11 +172,56 @@ const SELLER_SIDEBAR_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'home', path: '/', label: 'Home AI', icon: Home },
+  { id: 'home', path: '/', label: 'Home', icon: Home },
   { id: 'marketplace', path: '/market', label: 'My Shop', icon: ShoppingBag },
   { id: 'ecosystem', path: '/ecosystem', label: 'Mukando', icon: Users },
   { id: 'me', path: '/me', label: 'Me', icon: User },
 ];
+
+const STUDIO_TOOL_ROOM: Record<string, RoomId> = {
+  planner: 'business_plan',
+  ideas: 'idea_lab',
+  finance: 'finance',
+  'reel-factory': 'reel_factory',
+  documents: 'documents',
+  academy: 'academy',
+};
+
+const StudiosRouteGate: React.FC<{ initialTool: BusinessSubTool }> = ({ initialTool }) => {
+  const location = useLocation();
+  const { isActive } = useRoleRooms();
+  const params = new URLSearchParams(location.search);
+  const toolParam = params.get('tool') || '';
+  const subParam = params.get('sub') || '';
+
+  // Keep Seller dashboard Price Calculator accessible even while Studio/Finance live in Rooms
+  if (toolParam === 'finance' && subParam === 'calculator') {
+    return (
+      <BusinessToolsView
+        initialTool="finance"
+        priceCalculatorOnly={!isActive('business_studios') && !isActive('finance')}
+      />
+    );
+  }
+
+  const subRoom = toolParam ? STUDIO_TOOL_ROOM[toolParam] : undefined;
+  if (subRoom) {
+    if (isActive(subRoom) || isActive('business_studios')) {
+      return <BusinessToolsView initialTool={initialTool} />;
+    }
+    return (
+      <RoomGate room={subRoom}>
+        <BusinessToolsView initialTool={initialTool} />
+      </RoomGate>
+    );
+  }
+
+  return (
+    <RoomGate room="business_studios">
+      <BusinessToolsView initialTool={initialTool} />
+    </RoomGate>
+  );
+};
 
 const VusaniShell: React.FC = () => {
   const {
@@ -192,19 +239,19 @@ const VusaniShell: React.FC = () => {
 
   const location = useLocation();
   const navigate = useNavigate();
-  const { size, isPhone } = useResponsive();
+  const { isPhone } = useResponsive();
   const safe = getSafeArea();
 
   const activeTab = pathnameToTab(location.pathname || '/');
   const isHome = activeTab === 'home';
   const isVoiceCall = activeTab === 'call';
   const hasOpenOverlay = useHasOpenOverlay();
-  const topBar = useTopBar(isHome);
   const [subTool, setSubTool] = useState<BusinessSubTool>('planner');
   const [mktTab, setMktTab] = useState<MarketplaceSubTab>('listings');
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [quickPanelOpen, setQuickPanelOpen] = useState(false);
   const [appMode] = useAppMode();
+  const { isActive: isRoomActive } = useRoleRooms();
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
@@ -213,8 +260,18 @@ const VusaniShell: React.FC = () => {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
   }, []);
 
-  const visibleNavItems = appMode === 'selling' ? SELLER_SIDEBAR_ITEMS : BUYER_SIDEBAR_ITEMS;
-  const isSellerAccount = appMode === 'selling';
+  const isGuest = Boolean(profile?.isGuest);
+  const effectiveMode = isGuest ? 'buying' : appMode;
+
+  useEffect(() => {
+    if (isGuest && appMode === 'selling') {
+      setAppMode('buying');
+    }
+  }, [isGuest, appMode]);
+
+  const visibleNavItems = effectiveMode === 'selling' ? SELLER_SIDEBAR_ITEMS : BUYER_SIDEBAR_ITEMS;
+  const isSellerAccount = effectiveMode === 'selling';
+  const showSellerHomeBar = isSellerAccount && !isHome && !isVoiceCall && activeTab !== 'reels';
 
   const safeBusinesses = Array.isArray(businesses) ? businesses : [];
 
@@ -223,7 +280,7 @@ const VusaniShell: React.FC = () => {
     touchStreak(false);
     const loginBonus = claimDailyLoginCredits();
     if (loginBonus.claimed) {
-      notify('☀️ +10 Daily AI Credits added!', 'success');
+      notify('10 daily AI credits added to your account.', 'success');
     }
   }, [profile, notify]);
 
@@ -248,14 +305,17 @@ const VusaniShell: React.FC = () => {
 
   const aiCreditsRemaining = getAiCreditsState().balance;
 
-  const quickActions: IOSPanelAction[] = [
-    {
+  const quickActions: IOSPanelAction[] = [];
+  if (isRoomActive('ai_partner')) {
+    quickActions.push({
       id: 'ask-ai',
       label: 'Ask AI Partner',
       icon: 'ai',
       value: `${aiCreditsRemaining} cr`,
       isActive: activeTab === 'assistant',
-    },
+    });
+  }
+  quickActions.push(
     {
       id: 'nav-marketplace',
       label: isSellerAccount ? 'My Shop' : 'Marketplace',
@@ -269,31 +329,33 @@ const VusaniShell: React.FC = () => {
       icon: 'gold',
       value: 'Save',
       isActive: activeTab === 'ecosystem',
-    },
-  ];
+    }
+  );
   if (isSellerAccount) {
-    quickActions.push(
-      {
+    if (isRoomActive('call_vusani')) {
+      quickActions.push({
         id: 'call-vusani',
         label: 'Call Vusani',
         icon: 'call',
         value: 'Voice',
         isActive: activeTab === 'call',
-      },
-      {
+      });
+    }
+    if (isRoomActive('finance')) {
+      quickActions.push({
         id: 'new-invoice',
         label: 'Invoice Maker',
         icon: 'invoice',
         value: 'PDF',
         isActive: activeTab === 'tools' && subTool === 'finance',
-      },
-      {
-        id: 'price-calc',
-        label: 'Price Calculator',
-        icon: 'calculator',
-        value: 'Margin',
-      }
-    );
+      });
+    }
+    quickActions.push({
+      id: 'price-calc',
+      label: 'Price Calculator',
+      icon: 'calculator',
+      value: 'Margin',
+    });
   }
 
   const handleQuickAction = (actionId: string) => {
@@ -416,44 +478,77 @@ const VusaniShell: React.FC = () => {
         </div>
       )}
       <OfflineBanner />
-      {/* Top Bar — hidden on Home (which has its own [Buying|Selling] top row), Reels, Voice, and overlays */}
-      {!isHome && !isVoiceCall && activeTab !== 'reels' && !hasOpenOverlay && (
-      <TopBarOnScroll
-        active={isHome}
-        style={topBar.style}
-        topInset={safe.top ? `${Math.min(18, safe.top)}px` : 'env(safe-area-inset-top, 0px)'}
-      >
-      <header
-        className="sticky top-0 z-40 h-14 border-b backdrop-blur-xl transition-colors duration-200"
-        style={{
-          backgroundColor: isDark ? `${logoTokens.statusBarBg}EB` : `${logoTokens.statusBarBg}EB`,
-          borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)',
-        }}
-      >
-        <div
-          className="max-w-[1440px] mx-auto h-full flex items-center justify-between gap-1.5 sm:gap-3"
-          style={{
-            paddingLeft: isPhone ? `${scale(10, size)}px` : '24px',
-            paddingRight: isPhone ? `${scale(10, size)}px` : '24px',
-          }}
-        >
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
-            <Link
-              to="/"
-              onClick={() => triggerHaptic('light')}
-              className="flex items-center gap-2 font-display text-lg font-bold whitespace-nowrap shrink-0"
-              style={{ color: logoTokens.wordmark }}
-            >
-              <VusaniLogo size={32} />
-              <span className="hidden min-[400px]:inline">Vusani</span>
-            </Link>
 
-            {safeBusinesses.length > 0 && (
+      {/* Main Workspace Canvas — secondary Menu/XP/logo top toolbar removed so content starts cleanly at top */}
+      <div
+        className={
+          isVoiceCall
+            ? 'flex-1 w-full'
+            : activeTab === 'reels'
+              ? 'flex-1 w-full flex md:gap-5 lg:gap-7 md:px-6 md:py-0'
+              : 'flex-1 max-w-[1400px] w-full mx-auto py-3 sm:py-5 flex gap-5 lg:gap-8'
+        }
+        style={
+          isVoiceCall || activeTab === 'reels'
+            ? undefined
+            : {
+                paddingLeft: isPhone ? '16px' : '24px',
+                paddingRight: isPhone ? '16px' : '24px',
+                paddingBottom: isPhone ? `calc(${Math.max(104, safe.bottom + 104)}px + env(safe-area-inset-bottom, 0px))` : '36px',
+              }
+        }
+      >
+        {!isVoiceCall && (
+        <aside className="hidden md:flex flex-col w-52 lg:w-56 shrink-0 sticky top-5 self-start max-h-[calc(100dvh-2.5rem)] overflow-y-auto no-scrollbar pr-3 border-r border-black/[0.06] dark:border-white/[0.08]">
+          <Link
+            to="/"
+            onClick={() => triggerHaptic('light')}
+            className="flex items-center gap-2.5 px-3 py-2 mb-4"
+            style={{ color: c.text }}
+          >
+            <VusaniLogo size={26} />
+            <div className="min-w-0">
+              <p className="text-[15px] font-semibold tracking-[-0.02em] leading-none">Vusani</p>
+              <p className="text-[11px] font-medium mt-1 leading-none" style={{ color: c.grey }}>
+                Rise. Work. Build.
+              </p>
+            </div>
+          </Link>
+
+          <nav className="flex-1 space-y-0.5" aria-label="Primary navigation">
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const basePath = item.path.split('?')[0];
+              const active =
+                basePath === '/'
+                  ? activeTab === 'home'
+                  : activeTab === item.id;
+              return (
+                <Link
+                  key={`${effectiveMode}-${item.label}`}
+                  to={item.path}
+                  onClick={() => triggerHaptic('light')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13.5px] transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#0A3D2C] text-white font-semibold'
+                      : 'text-[#141816]/75 dark:text-[#F5F5F0]/75 font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Icon className="w-[17px] h-[17px] shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="pt-4 mt-4 border-t border-black/[0.06] dark:border-white/[0.08] space-y-1.5">
+            {safeBusinesses.length > 1 && (
               <select
                 aria-label="Active Business Workspace"
                 value={activeBusiness?.id || ''}
                 onChange={(e) => setActiveBusinessId(Number(e.target.value))}
-                className="hidden xl:block max-w-[180px] truncate rounded-xl border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-2.5 py-1 text-xs font-medium"
+                className="w-full truncate rounded-lg border border-black/[0.09] dark:border-white/12 bg-white dark:bg-[#161B18] px-2.5 py-2 text-[12px] font-medium"
+                style={{ color: c.text }}
               >
                 {safeBusinesses.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -462,91 +557,32 @@ const VusaniShell: React.FC = () => {
                 ))}
               </select>
             )}
-          </div>
-
-          <div className="hidden md:flex items-center justify-center min-w-0 shrink">
-            <DynamicIslandPill
-              activeBusinessName={activeBusiness?.name}
-              streakDays={profile.streakDays ?? 1}
-              xp={profile.xp ?? 0}
-              onOpenSpotlight={() => setSpotlightOpen(true)}
-              onNavigate={handleNavigate}
-            />
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 triggerHaptic('light');
                 setQuickPanelOpen(true);
               }}
-              aria-label="Open Menu"
-              className="h-9 px-3 rounded-xl border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#171C19] text-[#171C19] dark:text-[#F7F7F0] flex items-center gap-1.5 text-[13px] font-semibold shrink-0 cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[#141816]/70 dark:text-[#F5F5F0]/70 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
               <LayoutGrid className="w-4 h-4 shrink-0" />
-              <span>Menu</span>
+              <span>Quick Actions</span>
             </button>
-            <Link
-              to="/profile"
-              onClick={() => triggerHaptic('light')}
-              className="h-9 px-3 rounded-xl inline-flex items-center justify-center text-[13px] font-semibold whitespace-nowrap shrink-0"
-              style={{
-                backgroundColor: 'var(--vusani-forest, #0F5F2F)',
-                color: '#FFFFFF',
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setSpotlightOpen(true);
               }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[13px] font-medium text-[#141816]/70 dark:text-[#F5F5F0]/70 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
-              {profile.xp ?? 0} XP
-            </Link>
+              <span className="inline-flex items-center gap-2.5">
+                <Search className="w-4 h-4 shrink-0" />
+                <span>Search</span>
+              </span>
+              <span className="text-[11px] font-mono-num opacity-60">⌘K</span>
+            </button>
           </div>
-        </div>
-      </header>
-      </TopBarOnScroll>
-      )}
-
-      {/* Main Workspace Canvas */}
-      <div
-        className={
-          isVoiceCall
-            ? 'flex-1 w-full'
-            : activeTab === 'reels'
-              ? 'flex-1 w-full flex md:gap-4 lg:gap-6 md:px-6 md:py-0'
-              : 'flex-1 max-w-[1440px] w-full mx-auto py-4 sm:py-6 flex gap-4 lg:gap-6'
-        }
-        style={
-          isVoiceCall || activeTab === 'reels'
-            ? undefined
-            : {
-                paddingLeft: isPhone ? '16px' : '24px',
-                paddingRight: isPhone ? '16px' : '24px',
-                paddingBottom: isPhone ? `calc(${Math.max(116, safe.bottom + 116)}px + env(safe-area-inset-bottom, 0px))` : '32px',
-              }
-        }
-      >
-        {!isVoiceCall && (
-        <aside className="hidden md:flex flex-col w-48 lg:w-56 shrink-0 space-y-1 sticky top-[4.5rem] self-start max-h-[calc(100dvh-5.5rem)] overflow-y-auto no-scrollbar">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.path === '/'
-                ? activeTab === 'home'
-                : activeTab === item.id;
-            return (
-              <Link
-                key={`${appMode}-${item.id}`}
-                to={item.path}
-                onClick={() => triggerHaptic('light')}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold transition-colors active:scale-[0.98] whitespace-nowrap ${
-                  active
-                    ? 'bg-[#092A1A] text-[#B7F36B] shadow-sm'
-                    : 'text-[#171C19]/75 dark:text-[#F7F7F0]/75 hover:bg-black/5 dark:hover:bg-white/5'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
         </aside>
         )}
 
@@ -557,6 +593,15 @@ const VusaniShell: React.FC = () => {
               !['/', '/ai', '/market', '/ecosystem'].includes(location.pathname) &&
               !location.pathname.startsWith('/reels')
             }
+          >
+          <SlideToNextFeature
+            featurePaths={visibleNavItems.map((i) => i.path)}
+            currentPath={location.pathname || '/'}
+            onNavigate={(nextPath) => {
+              triggerHaptic('light');
+              navigate(nextPath);
+            }}
+            enabled={isPhone && !hasOpenOverlay && !quickPanelOpen && !spotlightOpen && !isVoiceCall}
           >
           <Suspense
             fallback={
@@ -576,6 +621,27 @@ const VusaniShell: React.FC = () => {
               )
             }
           >
+          {showSellerHomeBar && (
+            <div className="mb-3 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  navigate('/');
+                }}
+                aria-label="Home"
+                className="inline-flex items-center gap-2 h-10 px-3.5 rounded-full border text-[13.5px] font-semibold cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                style={{
+                  borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#DCE2DD',
+                  color: c.text,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+                }}
+              >
+                <Home className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
+                <span>Home</span>
+              </button>
+            </div>
+          )}
           <Routes>
             <Route
               path="/"
@@ -586,11 +652,39 @@ const VusaniShell: React.FC = () => {
                 />
               }
             />
-            <Route path="/ai" element={<AIAssistantView />} />
-            <Route path="/call" element={<CallVusaniScreen />} />
-            <Route path="/planner" element={<PlannerScreen />} />
-            <Route path="/studios" element={<BusinessToolsView initialTool={subTool} />} />
-            <Route path="/reels" element={<ReelsScreen />} />
+            <Route
+              path="/ai"
+              element={
+                <RoomGate room="ai_partner">
+                  <AIAssistantView />
+                </RoomGate>
+              }
+            />
+            <Route
+              path="/call"
+              element={
+                <RoomGate room="call_vusani">
+                  <CallVusaniScreen />
+                </RoomGate>
+              }
+            />
+            <Route
+              path="/planner"
+              element={
+                <RoomGate room="planner">
+                  <PlannerScreen />
+                </RoomGate>
+              }
+            />
+            <Route path="/studios" element={<StudiosRouteGate initialTool={subTool} />} />
+            <Route
+              path="/reels"
+              element={
+                <RoomGate room="reels">
+                  <ReelsScreen />
+                </RoomGate>
+              }
+            />
             <Route path="/tutorials" element={<TutorialsScreen />} />
             <Route path="/wallet" element={<WalletScreen />} />
             <Route path="/jobs" element={<JobsScreen />} />
@@ -601,7 +695,16 @@ const VusaniShell: React.FC = () => {
               path="/markets"
               element={FEATURE_FLAGS.MARKETS_ENABLED ? <MarketHubView /> : <Navigate to="/" replace />}
             />
-            <Route path="/market" element={<MarketplaceHubView initialTab={mktTab} />} />
+            <Route
+              path="/market"
+              element={
+                isGuest ? (
+                  <Navigate to="/" replace />
+                ) : (
+                  <MarketplaceHubView initialTab={mktTab} />
+                )
+              }
+            />
             <Route
               path="/profile"
               element={
@@ -616,6 +719,7 @@ const VusaniShell: React.FC = () => {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>
+          </SlideToNextFeature>
           </SwipeBack>
         </main>
       </div>
@@ -626,7 +730,7 @@ const VusaniShell: React.FC = () => {
         isOpen={quickPanelOpen}
         type="quick-actions"
         title="Quick Actions"
-        subtitle="Call Vusani, log invoices, check USD/ZiG prices, or open AI"
+        subtitle="Navigate to tools, your shop, or account settings."
         onClose={() => setQuickPanelOpen(false)}
         onAction={handleQuickAction}
         actions={quickActions}
@@ -692,16 +796,16 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
           }`}
         >
           <AppIcon size={64} variant={dark ? 'dark' : 'default'} forceBrand />
-          <h1 className="font-display text-2xl font-bold mt-5">Something interrupted Vusani</h1>
-          <p className={`text-xs mt-2 max-w-sm ${dark ? 'text-white/70' : 'text-[#526058]'}`}>
-            {this.state.message}
+          <h1 className="font-display text-2xl font-semibold mt-5">Unable to load this screen</h1>
+          <p className={`text-sm mt-2 max-w-sm ${dark ? 'text-white/70' : 'text-[#526058]'}`}>
+            {this.state.message || 'Please reload the application and try again.'}
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-5 px-5 py-2.5 rounded-xl bg-[#0A3D2C] text-white text-sm font-bold cursor-pointer"
+            className="mt-5 px-5 py-2.5 rounded-xl bg-[#0A3D2C] text-white text-sm font-semibold cursor-pointer"
           >
-            Reload Vusani
+            Reload page
           </button>
         </div>
       );

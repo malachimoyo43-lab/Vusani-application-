@@ -15,6 +15,7 @@ import {
 } from '../lib/jobs.ts';
 import { pickOrTakePhoto } from '../lib/settings.ts';
 import { openWhatsApp } from '../lib/whatsapp.ts';
+import { getStaggerStyle, MOTION } from '../lib/motion.ts';
 
 const CITY_CHIPS: ReadonlyArray<'All' | JobCity> = ['All', 'Harare', 'Bulawayo'];
 
@@ -229,14 +230,16 @@ export const JobsScreen: React.FC = () => {
       )}
 
       <div className="flex flex-col">
-        {filtered.map((job) => {
+        {filtered.map((job, idx) => {
           const auth = checkSingleJobAuthenticity(job);
           const alreadyApplied = apps.some((a) => a.jobId === job.id);
           return (
             <div
               key={job.id}
-              className="py-5 border-b space-y-3"
-              style={{ borderBottomColor: c.line }}
+              className={`py-5 border-b space-y-3 ${
+                idx < MOTION.staggerMaxItems ? 'motion-stagger-item' : 'motion-stagger-instant'
+              }`}
+              style={{ borderBottomColor: c.line, ...getStaggerStyle(idx) }}
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
@@ -335,7 +338,7 @@ export const JobsScreen: React.FC = () => {
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[20px] border p-5 sm:p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-[20px] font-bold" style={{ color: c.text }}>
+            <h3 className="text-[20px] font-semibold" style={{ color: c.text }}>
               Apply — {selectedJob.title}
             </h3>
             <p className="text-[14px]" style={{ color: c.grey }}>

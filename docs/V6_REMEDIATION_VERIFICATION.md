@@ -11,7 +11,6 @@ Audit reference: 26 December 2026 (`Vusani-application--main (6).zip`).
 
 ## 2. CSP & Embedding Policy (Problems 6 & 7)
 - Production responses use a **per-request cryptographic nonce** (`script-src 'self' 'nonce-<base64>' ...`) with `'unsafe-inline'` removed from `script-src`.
-- OAuth popup callback scripts (`socialAuth.ts`) carry the same per-request nonce.
 - To stage changes safely, set `CSP_REPORT_ONLY=true` first, verify auth/maps/payments, then enforce.
 - API routes return `frame-ancestors 'none'`. Standalone production HTML defaults to `frame-ancestors 'self'`; set `ALLOWED_FRAME_ANCESTORS` (exact origins only) when embedding is required, or `AI_STUDIO_PREVIEW=true` only inside AI Studio preview.
 

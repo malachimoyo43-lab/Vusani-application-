@@ -1862,10 +1862,10 @@ export const ReelsScreen: React.FC = () => {
               <CheckCircle2 className="w-9 h-9" />
             </div>
             <div className="space-y-1">
-              <h2 className="text-[22px] font-bold" style={{ color: c.text }}>
+              <h2 className="text-[22px] font-semibold" style={{ color: c.text }}>
                 {publishedReel.moderationStatus === 'review_pending'
-                  ? 'Uploaded — Review Pending'
-                  : 'Reel Published!'}
+                  ? 'Uploaded for review'
+                  : 'Reel published'}
               </h2>
               <p className="text-[13px]" style={{ color: c.grey }}>
                 {publishedReel.video.title}

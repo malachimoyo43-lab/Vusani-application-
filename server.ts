@@ -10,7 +10,6 @@ import { mukandoRouter } from './src/server/mukandoRoutes.ts';
 import { mukandoMoneyRouter } from './src/server/mukandoMoneyRoutes.ts';
 import { jobsRouter } from './src/server/jobsRoutes.ts';
 import { apiGate } from './src/server/apiGate.ts';
-import { handleAppleCallback, handleGoogleCallback } from './src/server/socialAuth.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
 import { assertRequiredSchema } from './src/db/index.ts';
 import { verifyDatabaseIntegrity } from './src/db/migrationVerifier.ts';
@@ -69,7 +68,7 @@ async function startServer() {
     res.locals.cspNonce = cspNonce;
 
     const approvedScriptOrigins =
-      'https://maps.googleapis.com https://maps.gstatic.com https://js.stripe.com https://appleid.cdn-apple.com https://accounts.google.com';
+      'https://maps.googleapis.com https://maps.gstatic.com https://js.stripe.com';
     const scriptSrc = isProd
       ? `script-src 'self' 'nonce-${cspNonce}' ${approvedScriptOrigins}`
       : `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${approvedScriptOrigins}`;
@@ -95,7 +94,7 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
     res.setHeader(
       cspHeaderName,
-      `default-src 'self'; object-src 'none'; base-uri 'self'; ${frameAncestors}; form-action 'self' https://www.paynow.co.zw https://checkout.stripe.com https://appleid.apple.com https://accounts.google.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; ${scriptSrc}; connect-src 'self' https: wss:`
+      `default-src 'self'; object-src 'none'; base-uri 'self'; ${frameAncestors}; form-action 'self' https://www.paynow.co.zw https://checkout.stripe.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; ${scriptSrc}; connect-src 'self' https: wss:`
     );
     if (isProd && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -168,7 +167,6 @@ async function startServer() {
   app.use('/api/auth/forgot-password', authLimiter);
   app.use('/api/auth/reset-password', authLimiter);
   app.use('/api/auth/verify-email', authLimiter);
-  app.use('/api/auth/social', authLimiter);
   app.use('/api/auth/email-otp/send', authLimiter);
   app.use('/api/auth/email-otp/verify', authLimiter);
   const webhookLimiter = createRateLimiter({
@@ -201,23 +199,24 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // OAuth popup callback routes (register with and without trailing slash; Apple uses form_post)
-  app.get(['/auth/callback/google', '/auth/callback/google/'], handleGoogleCallback);
-  app.post(
-    ['/auth/callback/apple', '/auth/callback/apple/'],
-    express.urlencoded({ extended: false }),
-    handleAppleCallback
-  );
-  app.get(['/auth/callback/apple', '/auth/callback/apple/'], handleAppleCallback);
-
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     const indexPath = path.join(distPath, 'index.html');
     const cachedIndexHtml = fs.existsSync(indexPath)
       ? fs.readFileSync(indexPath, 'utf8')
       : '';
-    app.use(express.static(distPath, { index: false }));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const nonce = String(res.locals?.cspNonce || '');
       if (!cachedIndexHtml || !nonce) {
         return res.sendFile(indexPath);
