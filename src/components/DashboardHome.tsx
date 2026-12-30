@@ -23,20 +23,17 @@ export const DashboardHome: React.FC<DashboardHomeProps> = () => {
   const effectiveMode = profile?.isGuest ? 'buying' : mode;
 
   return (
-    <div style={{ perspective: '1200px' }}>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={effectiveMode}
-          initial={reduced ? { opacity: 0 } : { opacity: 0, rotateY: effectiveMode === 'selling' ? 10 : -10, scale: 0.99 }}
-          animate={{ opacity: 1, rotateY: 0, scale: 1 }}
-          exit={reduced ? { opacity: 0 } : { opacity: 0, rotateY: effectiveMode === 'selling' ? -10 : 10, scale: 0.99 }}
-          transition={{ duration: reduced ? 0.12 : 0.22, ease: [0.22, 1, 0.36, 1] }}
-          style={{ transformStyle: 'preserve-3d' }}
-        >
-          {effectiveMode === 'selling' ? <SellerHome /> : <BuyerHome />}
-        </motion.div>
-      </AnimatePresence>
-    </div>
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={effectiveMode}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: reduced ? 0.1 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+      >
+        {effectiveMode === 'selling' ? <SellerHome /> : <BuyerHome />}
+      </motion.div>
+    </AnimatePresence>
   );
 };
 

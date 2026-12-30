@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, X } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { LAYERS, registerOpenOverlay } from '../lib/motion.ts';
@@ -41,6 +42,7 @@ interface FullScreenSheetProps {
 /**
  * True full-screen solid page overlay for primary flows
  * (Login / Create Account, Product details, Service booking, Cart, Checkout, Order confirmation, Add Product).
+ * Portaled to document.body so parent transforms, perspective, or stacking contexts can never clip or cover controls.
  * Zero backdrop blur, zero dim overlay, and ref-counted scroll lock so closing always restores scrolling immediately.
  */
 export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
@@ -80,12 +82,14 @@ export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
   const solidBg = isDark ? '#0D1310' : '#FFFFFF';
   const subtleBorder = isDark ? 'rgba(255,255,255,0.1)' : '#E5E9E6';
 
-  return (
+  const sheetNode = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Details'}
-      className="fixed inset-0 flex flex-col overflow-hidden"
+      data-no-swipe-back="true"
+      data-no-feature-swipe="true"
+      className="fixed inset-0 flex flex-col overflow-hidden pointer-events-auto"
       style={{
         zIndex,
         backgroundColor: solidBg,
@@ -94,7 +98,7 @@ export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
     >
       {!hideHeader && (
         <header
-          className="shrink-0 w-full border-b"
+          className="relative z-10 shrink-0 w-full border-b pointer-events-auto"
           style={{
             borderColor: subtleBorder,
             backgroundColor: solidBg,
@@ -135,7 +139,7 @@ export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
       )}
 
       <div
-        className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
+        className="relative z-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pointer-events-auto"
         style={{
           WebkitOverflowScrolling: 'touch',
           paddingBottom: stickyFooter ? 12 : 'max(24px, env(safe-area-inset-bottom, 24px))',
@@ -148,7 +152,7 @@ export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
 
       {stickyFooter && (
         <footer
-          className="shrink-0 w-full border-t"
+          className="relative z-20 shrink-0 w-full border-t pointer-events-auto"
           style={{
             borderColor: subtleBorder,
             backgroundColor: solidBg,
@@ -162,6 +166,9 @@ export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
       )}
     </div>
   );
+
+  if (typeof document === 'undefined') return sheetNode;
+  return createPortal(sheetNode, document.body);
 };
 
 export default FullScreenSheet;

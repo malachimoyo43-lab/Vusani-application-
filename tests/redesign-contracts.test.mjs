@@ -74,12 +74,28 @@ test('Product/Service detail uses FullScreenSheet, handles services with Book No
   assert.doesNotMatch(pds, /idempotency key/i);
 });
 
-test('Add Product is a full-screen 5-step wizard', () => {
+test('Add Product is a full-screen 5-step wizard with portaled overlay and single photo state', () => {
   const aps = read('src/components/AddProductSheet.tsx');
   assert.match(aps, /<FullScreenSheet/);
   assert.match(aps, /\['Photo', 'Name', 'Price', 'Category', 'Publish'\]/);
   assert.match(aps, /save draft/i);
   assert.match(aps, /vusani_add_product_draft_v1/);
+  assert.match(aps, /const hasPhoto = photoUrl\.trim\(\)\.length > 0/);
+  assert.match(aps, /loading=\{step === 0 && photoUploading\}/);
+  assert.match(aps, /loadingLabel="Uploading\.\.\."/);
+  assert.match(aps, /disabled=\{step === 0 && !photoUploading && !hasPhoto\}/);
+  assert.match(aps, /finally\s*\{[\s\S]*?setPhotoUploading\(false\)/);
+  assert.match(aps, /prevOpenRef/);
+
+  const fsSheet = read('src/components/FullScreenSheet.tsx');
+  assert.match(fsSheet, /createPortal\(sheetNode,\s*document\.body\)/);
+  assert.match(fsSheet, /data-no-swipe-back="true"/);
+  assert.match(fsSheet, /data-no-feature-swipe="true"/);
+  assert.match(fsSheet, /relative z-20 shrink-0 w-full border-t pointer-events-auto/);
+
+  const dash = read('src/components/DashboardHome.tsx');
+  assert.doesNotMatch(dash, /preserve-3d/);
+  assert.doesNotMatch(dash, /perspective:/);
 });
 
 test('Hold-to-confirm protects product deletion and Mukando group leaving, with receipt layouts and leave route', () => {

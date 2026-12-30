@@ -24,36 +24,70 @@ interface AddProductSheetProps {
 
 /** Compress image to <= 960px wide JPEG before upload so low-data mobile users upload fast. */
 async function compressImageFile(file: File): Promise<string> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Only JPEG, PNG, or WebP images are allowed.');
+  const mime = (file.type || '').toLowerCase();
+  const isImageByExt = /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name || '');
+  const isAllowedImage =
+    mime === 'image/jpeg' ||
+    mime === 'image/jpg' ||
+    mime === 'image/png' ||
+    mime === 'image/webp' ||
+    mime === 'image/gif' ||
+    mime.startsWith('image/') ||
+    (!mime && isImageByExt);
+
+  if (!isAllowedImage) {
+    throw new Error('Only image files (JPEG, PNG, or WebP) are allowed.');
   }
   if (file.size > 10 * 1024 * 1024) {
     throw new Error('Image must be under 10MB.');
   }
   const dataUrl = await new Promise<string>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('Photo read timed out. Please try again.'));
+    }, 10000);
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Could not read selected image.'));
+    reader.onload = () => {
+      window.clearTimeout(timer);
+      const result = String(reader.result || '');
+      if (!result) {
+        reject(new Error('Could not read selected image.'));
+        return;
+      }
+      resolve(result);
+    };
+    reader.onerror = () => {
+      window.clearTimeout(timer);
+      reject(new Error('Could not read selected image.'));
+    };
     reader.readAsDataURL(file);
   });
 
   return new Promise<string>((resolve) => {
+    const timer = window.setTimeout(() => resolve(dataUrl), 8000);
     const img = new Image();
     img.onload = () => {
-      const maxDim = 960;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
+      window.clearTimeout(timer);
+      try {
+        const maxDim = 960;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      } catch {
         resolve(dataUrl);
-        return;
       }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.82));
     };
-    img.onerror = () => resolve(dataUrl);
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(dataUrl);
+    };
     img.src = dataUrl;
   });
 }
@@ -92,16 +126,33 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
   ]);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [priceCalcOpen, setPriceCalcOpen] = useState(false);
   const [calcTransport, setCalcTransport] = useState('1');
   const [calcMarginPct, setCalcMarginPct] = useState('30');
+  const prevOpenRef = useRef(false);
+  const prevEditIdRef = useRef<number | null>(null);
+
+  const hasPhoto = photoUrl.trim().length > 0;
 
   useEffect(() => {
-    if (!open) return;
+    const currentEditId = editingProduct?.id ?? null;
+    const justOpened = open && !prevOpenRef.current;
+    const editTargetChanged = open && currentEditId !== prevEditIdRef.current;
+    prevOpenRef.current = open;
+    prevEditIdRef.current = currentEditId;
+
+    if (!open) {
+      setPhotoUploading(false);
+      return;
+    }
+    if (!justOpened && !editTargetChanged) return;
+
     setStep(0);
     setErrors({});
+    setPhotoUploading(false);
     setRulesOpen(false);
     setPriceCalcOpen(false);
 
@@ -162,6 +213,10 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (target === 'front') {
+      setPhotoUploading(true);
+      setErrors((prev) => ({ ...prev, photo: '' }));
+    }
     try {
       const compressed = await compressImageFile(file);
       if (target === 'front') {
@@ -172,7 +227,11 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
       }
       notify('Photo added.', 'success');
     } catch (err: any) {
-      setErrors((prev) => ({ ...prev, photo: err?.message || 'Invalid image.' }));
+      setErrors((prev) => ({ ...prev, photo: err?.message || 'Could not add photo. Try another image.' }));
+    } finally {
+      if (target === 'front') {
+        setPhotoUploading(false);
+      }
     }
   };
 
@@ -191,7 +250,7 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
 
   const validateStep = (idx: number): boolean => {
     const next: Record<string, string> = {};
-    if (idx === 0 && !photoUrl) {
+    if (idx === 0 && !hasPhoto) {
       next.photo = 'Add a photo before continuing.';
     }
     if (idx === 1 && name.trim().length < 2) {
@@ -218,6 +277,7 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
   };
 
   const handleNext = () => {
+    if (step === 0 && photoUploading) return;
     if (!validateStep(step)) return;
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   };
@@ -337,7 +397,15 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                   Back
                 </GhostButton>
               )}
-              <PrimaryButton fullWidth onClick={handleNext} className="rounded-full">
+              <PrimaryButton
+                fullWidth
+                loading={step === 0 && photoUploading}
+                loadingLabel="Uploading..."
+                disabled={step === 0 && !photoUploading && !hasPhoto}
+                disabledReason={step === 0 && !hasPhoto ? 'Add a photo before continuing.' : undefined}
+                onClick={handleNext}
+                className="rounded-full"
+              >
                 Continue to {STEPS[step + 1]}
               </PrimaryButton>
             </div>
@@ -422,8 +490,8 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                       <img src={photoUrl} alt="Product preview" className="w-full h-full object-cover" />
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <GhostButton compact onClick={() => galleryRef.current?.click()}>
-                        Change
+                      <GhostButton compact disabled={photoUploading} onClick={() => galleryRef.current?.click()}>
+                        {photoUploading ? 'Uploading...' : 'Change'}
                       </GhostButton>
                       <GhostButton compact onClick={() => backRef.current?.click()}>
                         {backPhotoUrl ? 'Change back photo' : '+ Back photo'}
@@ -442,13 +510,22 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                     }}
                   >
                     <p className="text-[15px] font-medium" style={{ color: c.text }}>
-                      Take or choose a photo
+                      {photoUploading ? 'Uploading photo...' : 'Take or choose a photo'}
                     </p>
                     <div className="flex items-center justify-center gap-2.5">
-                      <PrimaryButton onClick={() => cameraRef.current?.click()} className="rounded-full">
+                      <PrimaryButton
+                        loading={photoUploading}
+                        loadingLabel="Uploading..."
+                        onClick={() => cameraRef.current?.click()}
+                        className="rounded-full"
+                      >
                         <Camera className="w-4 h-4" /> Camera
                       </PrimaryButton>
-                      <GhostButton onClick={() => galleryRef.current?.click()} className="rounded-full">
+                      <GhostButton
+                        disabled={photoUploading}
+                        onClick={() => galleryRef.current?.click()}
+                        className="rounded-full"
+                      >
                         <ImagePlus className="w-4 h-4" /> Gallery
                       </GhostButton>
                     </div>
