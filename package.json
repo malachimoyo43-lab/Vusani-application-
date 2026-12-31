@@ -17,7 +17,6 @@
   "dependencies": {
     "@capacitor/android": "^9.2.0",
     "@capacitor/app": "^9.0.2",
-    "@capacitor/assets": "^4.0.0",
     "@capacitor/camera": "^9.0.1",
     "@capacitor/cli": "^9.2.0",
     "@capacitor/core": "^9.2.0",
@@ -47,11 +46,13 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "react-router-dom": "^7.18.7",
+    "tsx": "^4.21.0",
     "tus-js-client": "^4.3.1",
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
@@ -59,7 +60,6 @@
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   }
 }
