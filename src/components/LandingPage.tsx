@@ -143,8 +143,10 @@ const SwipeToStart: React.FC<{ onComplete: () => void; reduced: boolean }> = ({
           draggingRef.current = false;
           setDragX(0);
         }}
-        className="absolute top-[3px] left-[3px] h-[52px] w-[52px] rounded-full bg-white text-[#0A3D2C] flex items-center justify-center shadow-lg"
+        data-keep-light="true"
+        className="absolute top-[3px] left-[3px] h-[52px] w-[52px] rounded-full bg-white flex items-center justify-center shadow-lg"
         style={{
+          color: 'var(--primary)',
           transform: `translateX(${dragX}px)`,
           transition: draggingRef.current ? 'none' : 'transform 240ms cubic-bezier(0.22,1,0.36,1)',
         }}
@@ -297,10 +299,10 @@ export const LandingPage: React.FC = () => {
     }
   };
 
-  const surfaceBg = isDark ? '#0D1310' : '#FFFFFF';
-  const textColor = isDark ? '#F6F6F2' : '#111412';
-  const mutedColor = isDark ? 'rgba(246,246,242,0.68)' : '#5B645E';
-  const lineColor = isDark ? 'rgba(255,255,255,0.12)' : '#E4E9E5';
+  const surfaceBg = 'var(--bg)';
+  const textColor = 'var(--text)';
+  const mutedColor = 'var(--muted)';
+  const lineColor = 'var(--border)';
 
   // Full-screen hero & post-swipe access options share the same architectural photo canvas
   if (view === 'hero' || view === 'welcome') {
@@ -349,7 +351,7 @@ export const LandingPage: React.FC = () => {
 
         {/* Bottom-anchored editorial content (left-anchored on desktop) */}
         <main
-          className="relative z-10 mt-auto w-full max-w-5xl px-6 md:px-12"
+          className="relative z-10 mt-auto w-full max-w-5xl px-6 md:px-12 bg-transparent text-white"
           style={{ paddingBottom: 'max(32px, env(safe-area-inset-bottom, 32px))' }}
         >
           <AnimatePresence mode="wait">
@@ -383,8 +385,10 @@ export const LandingPage: React.FC = () => {
                 <div className="space-y-3">
                   <button
                     type="button"
+                    data-keep-light="true"
                     onClick={handleGuestAccess}
-                    className="w-full h-[54px] px-6 rounded-full bg-white text-[#0A3D2C] font-semibold text-[15px] flex items-center justify-between cursor-pointer active:scale-[0.98] transition-transform"
+                    className="w-full h-[54px] px-6 rounded-full bg-white font-semibold text-[15px] flex items-center justify-between cursor-pointer active:scale-[0.98] transition-transform"
+                    style={{ color: 'var(--primary)' }}
                   >
                     <span>Continue as Guest</span>
                     <ArrowRight className="w-4 h-4" />
@@ -396,7 +400,8 @@ export const LandingPage: React.FC = () => {
                       setAuthError(null);
                       setView('login');
                     }}
-                    className="w-full h-[54px] px-6 rounded-full bg-[#0A3D2C] text-white border border-white/20 font-semibold text-[15px] flex items-center justify-center cursor-pointer active:scale-[0.98] transition-transform"
+                    className="w-full h-[54px] px-6 rounded-full border border-white/20 font-semibold text-[15px] flex items-center justify-center cursor-pointer active:scale-[0.98] transition-transform"
+                    style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
                   >
                     Login
                   </button>

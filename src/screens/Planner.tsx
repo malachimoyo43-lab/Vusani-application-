@@ -65,7 +65,7 @@ export const PlannerScreen: React.FC = () => {
 
   const talkMode = getTalkMode();
   const todayStr = new Date().toISOString().slice(0, 10);
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();

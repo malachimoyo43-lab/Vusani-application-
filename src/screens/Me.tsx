@@ -67,7 +67,7 @@ const RoomRow: React.FC<RoomRowProps> = ({ icon: Icon, title, right, onPress, da
         onPress();
       }}
       className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors border-b last:border-b-0"
-      style={{ borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#EDF2EE' }}
+      style={{ borderColor: 'var(--border)' }}
     >
       <div className="flex items-center gap-3 min-w-0">
         <span
@@ -146,7 +146,7 @@ export const MeScreen: React.FC = () => {
   };
 
   const credits = getAiCreditsState().balance;
-  const subtleBorder = isDark ? c.line : '#E4EAE5';
+  const subtleBorder = 'var(--border)';
   const displayName = profile?.displayName || profile?.email?.split('@')[0] || 'Vusani User';
   const initial = displayName.slice(0, 1).toUpperCase();
 
@@ -349,7 +349,7 @@ export const MeScreen: React.FC = () => {
                 <div
                   key={`${role}-${room.id}`}
                   className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 border-b last:border-b-0"
-                  style={{ borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(20,24,22,0.07)' }}
+                  style={{ borderColor: 'var(--border)' }}
                 >
                   <button
                     type="button"

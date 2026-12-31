@@ -152,7 +152,7 @@ export const CreativeStudioTool: React.FC = () => {
   return (
     <div className="grid lg:grid-cols-12 gap-6">
       <div className="lg:col-span-5 space-y-5">
-        <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3.5">
+        <form onSubmit={handleGenerate} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-3.5">
           <h2 className="font-display text-lg font-semibold">Design Studio</h2>
           <input
             type="text"
@@ -160,13 +160,13 @@ export const CreativeStudioTool: React.FC = () => {
             placeholder="Business Name"
             value={form.businessName}
             onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           />
           <div className="grid grid-cols-2 gap-3">
             <select
               value={form.assetType}
               onChange={(e) => setForm({ ...form, assetType: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
             >
               <option value="logo">Business Logo</option>
               <option value="social_graphic">Social Graphic</option>
@@ -178,7 +178,7 @@ export const CreativeStudioTool: React.FC = () => {
             <select
               value={form.platform}
               onChange={(e) => setForm({ ...form, platform: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
             >
               <option value="instagram">Instagram</option>
               <option value="whatsapp">WhatsApp Status / Catalog</option>
@@ -192,7 +192,7 @@ export const CreativeStudioTool: React.FC = () => {
             placeholder="Describe your product offer, pricing, or brand message..."
             value={form.offerDetails}
             onChange={(e) => setForm({ ...form, offerDetails: e.target.value })}
-            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
+            className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 py-3 text-[14px] outline-none"
           />
           <div className="grid grid-cols-2 gap-3">
             <label className="text-xs flex items-center justify-between rounded-xl border border-black/15 dark:border-white/15 px-3 py-2">
@@ -207,13 +207,13 @@ export const CreativeStudioTool: React.FC = () => {
           <button
             type="submit"
             disabled={generating}
-            className="w-full h-[52px] rounded-[16px] bg-[var(--vusani-primary,#0F5F2F)] hover:opacity-90 text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
+            className="w-full h-[52px] rounded-[16px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
           >
             {generating ? 'Creating design...' : 'Create Design'}
           </button>
         </form>
 
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-5">
           <h3 className="font-display text-sm font-semibold">Saved Designs ({(assets ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
             {(assets ?? []).map((a) => (
@@ -222,8 +222,8 @@ export const CreativeStudioTool: React.FC = () => {
                 onClick={() => setSelected(a)}
                 className={`w-full p-2.5 rounded-xl text-left text-xs border ${
                   selected?.id === a.id
-                    ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 font-semibold'
-                    : 'border-black/10 dark:border-white/10'
+                    ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] font-semibold'
+                    : 'border-[var(--border)]'
                 }`}
               >
                 {a.title} · {a.platform}
@@ -233,7 +233,7 @@ export const CreativeStudioTool: React.FC = () => {
         </div>
       </div>
 
-      <div className="lg:col-span-7 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
+      <div className="lg:col-span-7 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
         {!selected ? (
           <div className="py-16 text-center">
             <Palette className="w-10 h-10 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
@@ -244,7 +244,7 @@ export const CreativeStudioTool: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-xl font-semibold">{selected.title}</h3>
-                <p className="text-xs text-[#0F5F2F] dark:text-[#B7F36B] font-medium">
+                <p className="text-xs text-[var(--primary)] dark:text-[var(--accent)] font-medium">
                   Slogan: "{selected.slogan}"
                 </p>
               </div>
@@ -252,7 +252,7 @@ export const CreativeStudioTool: React.FC = () => {
                 <button onClick={downloadSVG} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/15 dark:border-white/15 text-xs font-semibold">
                   <Download className="w-3.5 h-3.5" /> SVG
                 </button>
-                <button onClick={downloadPNG} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold">
+                <button onClick={downloadPNG} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold">
                   <Download className="w-3.5 h-3.5" /> PNG
                 </button>
               </div>
@@ -272,7 +272,7 @@ export const CreativeStudioTool: React.FC = () => {
               />
             </div>
 
-            <div className="rounded-[16px] border border-[#E8EDE9] dark:border-white/10 bg-white dark:bg-[#0D1310] p-4">
+            <div className="rounded-[16px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] p-4">
               <p className="text-xs font-semibold">Ready-to-Post Caption ({selected.platform})</p>
               <p className="text-sm mt-1 whitespace-pre-wrap">{selected.caption}</p>
             </div>
@@ -282,8 +282,8 @@ export const CreativeStudioTool: React.FC = () => {
                 <p className="text-xs font-semibold mb-2">7-Day Social Media Calendar</p>
                 <div className="grid sm:grid-cols-2 gap-2">
                   {(selected.calendarItems ?? []).map((c, idx) => (
-                    <div key={idx} className="p-3 rounded-xl border border-black/10 dark:border-white/10 text-xs">
-                      <p className="font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">{c.day} · {c.format}</p>
+                    <div key={idx} className="p-3 rounded-xl border border-[var(--border)] text-xs">
+                      <p className="font-semibold text-[var(--primary)] dark:text-[var(--accent)]">{c.day} · {c.format}</p>
                       <p className="mt-0.5">{c.topic}</p>
                     </div>
                   ))}
@@ -403,12 +403,12 @@ export const DocumentGeneratorTool: React.FC = () => {
   return (
     <div className="grid lg:grid-cols-12 gap-6">
       <div className="lg:col-span-5 space-y-5">
-        <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-3">
+        <form onSubmit={handleGenerate} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-3">
           <h2 className="font-display text-lg font-semibold">Business Documents</h2>
           <select
             value={form.docType}
             onChange={(e) => setForm({ ...form, docType: e.target.value })}
-            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           >
             <option value="proposal">Business Proposal</option>
             <option value="company_profile">Company Profile</option>
@@ -426,14 +426,14 @@ export const DocumentGeneratorTool: React.FC = () => {
             placeholder="Your Business Name"
             value={form.businessName}
             onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           />
           <input
             type="text"
             placeholder="Recipient / Client / Partner Name"
             value={form.recipientOrPartner}
             onChange={(e) => setForm({ ...form, recipientOrPartner: e.target.value })}
-            className="w-full h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           />
           <textarea
             rows={4}
@@ -441,18 +441,18 @@ export const DocumentGeneratorTool: React.FC = () => {
             placeholder="Key scope, pricing, timeline, or terms to include..."
             value={form.details}
             onChange={(e) => setForm({ ...form, details: e.target.value })}
-            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
+            className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 py-3 text-[14px] outline-none"
           />
           <button
             type="submit"
             disabled={generating}
-            className="w-full py-3 rounded-xl bg-[#0F5F2F] text-white text-sm font-semibold disabled:opacity-60"
+            className="w-full py-3 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-semibold disabled:opacity-60"
           >
             {generating ? 'Drafting document...' : 'Generate Document'}
           </button>
         </form>
 
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-5">
           <h3 className="font-display text-sm font-semibold">Saved Documents ({(docs ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
             {(docs ?? []).map((d) => (
@@ -461,8 +461,8 @@ export const DocumentGeneratorTool: React.FC = () => {
                 onClick={() => setSelected(d)}
                 className={`w-full p-2.5 rounded-xl text-left text-xs border ${
                   selected?.id === d.id
-                    ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 font-semibold'
-                    : 'border-black/10 dark:border-white/10'
+                    ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] font-semibold'
+                    : 'border-[var(--border)]'
                 }`}
               >
                 {d.title}
@@ -472,9 +472,9 @@ export const DocumentGeneratorTool: React.FC = () => {
         </div>
       </div>
 
-      <div className="lg:col-span-7 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
+      <div className="lg:col-span-7 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
         {!selected ? (
-          <div className="py-16 text-center text-sm text-[#171C19]/60 dark:text-[#F7F7F0]/60">
+          <div className="py-16 text-center text-sm text-[var(--muted)]">
             Generate or select a document on the left to edit and export.
           </div>
         ) : (
@@ -493,10 +493,10 @@ export const DocumentGeneratorTool: React.FC = () => {
                 type="text"
                 value={selected.title}
                 onChange={(e) => setSelected({ ...selected, title: e.target.value })}
-                className="font-display text-lg font-semibold bg-transparent border-b border-black/10 dark:border-white/10 flex-1 pb-1"
+                className="font-display text-lg font-semibold bg-transparent border-b border-[var(--border)] flex-1 pb-1"
               />
               <div className="flex gap-2">
-                <button onClick={handleSave} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold">
+                <button onClick={handleSave} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold">
                   <Save className="w-3.5 h-3.5" /> Save
                 </button>
                 <button
@@ -532,7 +532,7 @@ export const DocumentGeneratorTool: React.FC = () => {
               rows={18}
               value={selected.content}
               onChange={(e) => setSelected({ ...selected, content: e.target.value })}
-              className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/10 bg-white dark:bg-[#0D1310] p-4 text-[14px] leading-relaxed font-sans outline-none"
+              className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] p-4 text-[14px] leading-relaxed font-sans outline-none"
             />
           </div>
         )}

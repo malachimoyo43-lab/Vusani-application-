@@ -110,8 +110,10 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
     >
       <nav
         aria-label="Mobile Navigation"
-        className="pointer-events-auto mx-auto w-full max-w-md rounded-full border border-black/[0.06] dark:border-white/15 bg-white/60 dark:bg-[#171C19]/70 shadow-[0_6px_24px_rgba(0,0,0,0.1)] overflow-hidden"
+        className="pointer-events-auto mx-auto w-full max-w-md rounded-full border shadow-[0_6px_24px_rgba(0,0,0,0.1)] overflow-hidden"
         style={{
+          backgroundColor: 'color-mix(in srgb, var(--card) 82%, transparent)',
+          borderColor: 'var(--border)',
           backdropFilter: 'blur(24px)',
           WebkitBackdropFilter: 'blur(24px)',
           padding: compact ? '5px 5px' : '7px 10px',
@@ -137,17 +139,15 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
                   onTabChange?.(tab.id);
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-full px-1 py-1.5 transition-all duration-150 active:scale-95 touch-manipulation select-none ${
-                  isActive
-                    ? 'text-[#16A34A] dark:text-[#4ADE80]'
-                    : 'text-[#171C19]/65 dark:text-[#F7F7F0]/65 hover:text-[#16A34A] dark:hover:text-[#4ADE80]'
-                }`}
+                className="relative flex flex-col items-center justify-center min-h-[48px] rounded-full px-1 py-1.5 transition-all duration-150 active:scale-95 touch-manipulation select-none"
+                style={{ color: isActive ? 'var(--primary)' : 'var(--muted)' }}
               >
                 <div className="relative pointer-events-none">
                   <Icon className={compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
                   {showBadge && (
                     <span
-                      className="absolute -top-1 -right-1.5 min-w-[8px] h-2 rounded-full bg-[#16A34A] ring-2 ring-white dark:ring-[#171C19]"
+                      className="absolute -top-1 -right-1.5 min-w-[8px] h-2 rounded-full ring-2 ring-[var(--card)]"
+                      style={{ backgroundColor: 'var(--primary)' }}
                     />
                   )}
                 </div>
@@ -155,7 +155,7 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
                 <span
                   className={`mt-0.5 truncate max-w-full font-semibold whitespace-nowrap pointer-events-none ${
                     compact ? 'text-[9px]' : 'text-[10px]'
-                  } ${isActive ? 'text-[#16A34A] dark:text-[#4ADE80]' : ''}`}
+                  }`}
                 >
                   {tab.label}
                 </span>
@@ -163,7 +163,8 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="w-1 h-1 rounded-full bg-[#16A34A] dark:bg-[#4ADE80] mt-0.5 pointer-events-none"
+                    className="w-1 h-1 rounded-full mt-0.5 pointer-events-none"
+                    style={{ backgroundColor: 'var(--primary)' }}
                   />
                 )}
               </Link>
@@ -173,7 +174,7 @@ export const IOSBottomNav: React.FC<IOSBottomNavProps> = ({
       </nav>
 
       <div className="mt-1.5 flex justify-center pointer-events-none">
-        <div className="w-28 h-1 rounded-full bg-[#092A1A]/20 dark:bg-white/25" />
+        <div className="w-28 h-1 rounded-full" style={{ backgroundColor: 'var(--border)' }} />
       </div>
     </div>
   );

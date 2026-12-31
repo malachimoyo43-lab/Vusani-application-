@@ -116,27 +116,28 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
             exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8, transition: { duration: MOTION.exit, ease: MOTION.exitEasing } }}
             transition={{ duration: reduced ? MOTION.reduced : MOTION.menu, ease: MOTION.easing }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border border-black/10 dark:border-white/15 bg-white/95 dark:bg-[#171C19]/95 p-5 sm:p-6 shadow-2xl max-h-[86dvh] flex flex-col"
+            className="w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border p-5 sm:p-6 shadow-2xl max-h-[86dvh] flex flex-col"
             style={{
+              backgroundColor: 'var(--card)',
+              borderColor: 'var(--border)',
+              color: 'var(--text)',
               transformOrigin: tapOrigin,
-              backdropFilter: 'blur(24px)',
-              WebkitBackdropFilter: 'blur(24px)',
               paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 1.25rem))',
             }}
           >
             {/* Drag Handle */}
-            <div className="mx-auto mb-3 h-1.5 w-11 rounded-full bg-black/15 dark:bg-white/20 sm:hidden shrink-0" />
+            <div className="mx-auto mb-3 h-1.5 w-11 rounded-full sm:hidden shrink-0" style={{ backgroundColor: 'var(--border)' }} />
 
             <div className="flex items-start justify-between gap-3 shrink-0">
               <div>
                 <p className="text-[12px] font-medium text-[#0F5F2F] dark:text-[#B7F36B]">
                   Quick Menu
                 </p>
-                <h2 className="font-display text-lg font-semibold mt-0.5 text-[#171C19] dark:text-[#F7F7F0]">
+                <h2 className="font-display text-lg font-semibold mt-0.5" style={{ color: 'var(--text)' }}>
                   {title}
                 </h2>
                 {subtitle && (
-                  <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-0.5">
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
                     {subtitle}
                   </p>
                 )}
@@ -145,7 +146,8 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close panel"
-                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-black/5 dark:bg-white/10 flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/15 transition-colors motion-press cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border flex items-center justify-center hover:opacity-80 transition-colors motion-press cursor-pointer"
+                style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -165,17 +167,20 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
                         triggerHaptic('medium');
                         onAction(action.id);
                       }}
-                      className={`flex flex-col justify-between gap-2 rounded-2xl p-3.5 text-left transition-all ${
+                      className="flex flex-col justify-between gap-2 rounded-2xl p-3.5 text-left transition-all border"
+                      style={
                         action.isActive
-                          ? 'bg-[#0F5F2F] text-white shadow-md'
-                          : 'bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0] border border-black/8 dark:border-white/10 hover:border-[#0F5F2F]/40'
-                      }`}
+                          ? { backgroundColor: 'var(--primary)', color: 'var(--on-primary)', borderColor: 'var(--primary)' }
+                          : { backgroundColor: 'var(--bg)', color: 'var(--text)', borderColor: 'var(--border)' }
+                      }
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div
-                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                            action.isActive ? 'bg-white/15 text-[#B7F36B]' : 'bg-[#092A1A] text-[#B7F36B]'
-                          }`}
+                          className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: action.isActive ? 'rgba(255,255,255,0.16)' : 'var(--vusani-deep)',
+                            color: 'var(--accent)',
+                          }}
                         >
                           <Icon className="w-4 h-4" />
                         </div>
@@ -183,7 +188,7 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
                           <span
                             className={`font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-lg ${
                               action.isActive
-                                ? 'bg-white/15 text-[#B7F36B]'
+                                ? 'bg-white/15 text-[var(--accent)]'
                                 : 'bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/15 text-[#0F5F2F] dark:text-[#B7F36B]'
                             }`}
                           >
@@ -199,7 +204,7 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
 
               {/* All Features in 1 Tap */}
               <div>
-                <p className="text-[12px] font-medium opacity-65 mb-2">
+                <p className="text-[12px] font-medium mb-2" style={{ color: 'var(--muted)' }}>
                   All Features
                 </p>
                 <div className="grid grid-cols-2 gap-2">
@@ -213,7 +218,8 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
                           triggerHaptic('light');
                           onAction(sc.id);
                         }}
-                        className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] border border-black/8 dark:border-white/10 text-xs font-semibold text-left hover:border-[#0F5F2F]/40"
+                        className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left hover:opacity-90"
+                        style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
                       >
                         <Icon className="w-4 h-4 text-[#0F5F2F] dark:text-[#B7F36B] shrink-0" />
                         <span className="truncate">{sc.label}</span>
@@ -227,7 +233,8 @@ export const IOSPanel: React.FC<IOSPanelProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="mt-4 shrink-0 w-full py-3 rounded-2xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold hover:opacity-95 transition-opacity"
+              className="mt-4 shrink-0 w-full py-3 rounded-2xl text-xs font-bold hover:opacity-95 transition-opacity"
+              style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
             >
               Close Menu
             </button>

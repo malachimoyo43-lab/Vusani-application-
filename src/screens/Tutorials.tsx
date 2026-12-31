@@ -110,7 +110,7 @@ export const TutorialsScreen: React.FC = () => {
   const [crStepsText, setCrStepsText] = useState('');
   const [crBusy, setCrBusy] = useState(false);
 
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
 
   const loadDbTutorials = useCallback(async () => {
     try {

@@ -48,7 +48,7 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
 }) => {
   const [selectedTheme, setSelectedTheme] = useState<VusaniThemeConfig | null>(initialTheme);
   const [appearanceMode, setAppearanceMode] = useState<AppearanceMode>(
-    () => getSettings().appearanceMode || 'system'
+    () => getSettings().appearanceMode || 'light'
   );
   const [materialYouEnabled, setMaterialYouEnabled] = useState<boolean>(
     () => Boolean(getSettings().materialYouEnabled)
@@ -128,13 +128,13 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
         <h3
           className={
             embedded
-              ? 'text-sm font-bold text-[#171C19] dark:text-[#F7F7F0]'
-              : 'font-display text-xl sm:text-2xl font-bold text-[#171C19] dark:text-[#F7F7F0]'
+              ? 'text-sm font-bold text-[var(--text)]'
+              : 'font-display text-xl sm:text-2xl font-bold text-[var(--text)]'
           }
         >
           Theme &amp; Appearance
         </h3>
-        <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-0.5">
+        <p className="text-xs text-[var(--muted)] mt-0.5">
           Logo, buttons, and status bar adapt instantly with no restart.
         </p>
       </div>
@@ -332,7 +332,7 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="min-h-[46px] px-4 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 text-[#171C19] dark:text-[#F7F7F0] cursor-pointer"
+              className="min-h-[46px] px-4 rounded-2xl border border-[var(--border)] text-xs font-semibold inline-flex items-center gap-1.5 text-[var(--text)] cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" /> Back
             </button>

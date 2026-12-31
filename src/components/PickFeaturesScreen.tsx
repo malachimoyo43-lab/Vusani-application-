@@ -76,13 +76,13 @@ export const PickFeaturesScreen: React.FC<PickFeaturesScreenProps> = ({
           <h3
             className={
               embedded
-                ? 'text-sm font-bold text-[#171C19] dark:text-[#F7F7F0]'
-                : 'font-display text-xl sm:text-2xl font-bold text-[#171C19] dark:text-[#F7F7F0]'
+                ? 'text-sm font-bold text-[var(--text)]'
+                : 'font-display text-xl sm:text-2xl font-bold text-[var(--text)]'
             }
           >
             Choose your Home screen features
           </h3>
-          <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-0.5">
+          <p className="text-xs text-[var(--muted)] mt-0.5">
             Only the features you pick will appear in the app. Pick at least 1 — you can edit this anytime in Settings.
           </p>
         </div>
@@ -104,7 +104,7 @@ export const PickFeaturesScreen: React.FC<PickFeaturesScreenProps> = ({
             type="button"
             onClick={clearAll}
             disabled={picked.length === 0}
-            className="font-semibold text-[#171C19]/60 dark:text-[#F7F7F0]/60 hover:text-[#171C19] dark:hover:text-white disabled:opacity-40"
+            className="font-semibold text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-40"
           >
             Clear
           </button>
@@ -122,19 +122,20 @@ export const PickFeaturesScreen: React.FC<PickFeaturesScreenProps> = ({
               aria-pressed={isPicked}
               className={`relative min-h-[92px] sm:min-h-[100px] rounded-2xl border-2 p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1.5 text-center transition-all active:scale-[0.97] ${
                 isPicked
-                  ? 'border-[#0F5F2F] dark:border-[#B7F36B] bg-[#0F5F2F]/10 dark:bg-[#B7F36B]/15 text-[#092A1A] dark:text-[#F7F7F0]'
-                  : 'border-black/10 dark:border-white/10 bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]/85 hover:border-black/25 dark:hover:border-white/25'
+                  ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] text-[var(--text)]'
+                  : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)]'
               }`}
             >
               {isPicked && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#0F5F2F] dark:bg-[#B7F36B] text-white dark:text-[#092A1A] flex items-center justify-center shadow-sm"
+                  className="absolute top-2 right-2 w-5 h-5 rounded-full flex items-center justify-center shadow-sm"
+                  style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
                 >
                   <Check className="w-3 h-3 stroke-[3]" />
                 </span>
               )}
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white flex items-center justify-center overflow-hidden p-1 shadow-sm border border-black/5">
+              <div data-keep-light="true" className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white flex items-center justify-center overflow-hidden p-1 shadow-sm border border-black/5">
                 <img
                   src={FEATURE_3D_IMAGES[feature.id]}
                   alt={feature.title}
@@ -164,7 +165,7 @@ export const PickFeaturesScreen: React.FC<PickFeaturesScreenProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="min-h-[46px] px-4 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold text-[#171C19] dark:text-[#F7F7F0] hover:bg-black/5 dark:hover:bg-white/5"
+              className="min-h-[46px] px-4 rounded-2xl border border-[var(--border)] text-xs font-semibold text-[var(--text)] hover:opacity-85"
             >
               Back
             </button>
@@ -173,7 +174,8 @@ export const PickFeaturesScreen: React.FC<PickFeaturesScreenProps> = ({
             type="button"
             onClick={handleContinue}
             disabled={!canContinue}
-            className="flex-1 min-h-[46px] rounded-2xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-sm font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex-1 min-h-[46px] rounded-2xl text-sm font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
           >
             {submitLabel}
           </button>

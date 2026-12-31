@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import App from './App.tsx';
 import {
+  applyAppearanceToDocument,
   applyThemeToDocument,
   getSettings,
   getThemeConfig,
@@ -26,12 +27,8 @@ console.error = (...args: unknown[]) => {
 const bootTheme = getThemeConfig();
 const bootDark = resolveEffectiveDarkMode(getSettings());
 applyThemeToDocument(bootTheme);
-if (bootDark) {
-  document.documentElement.classList.add('dark');
-} else {
-  document.documentElement.classList.remove('dark');
-}
-syncStatusBarMeta(bootDark ? bootTheme.darkBgColor || '#0D1310' : '#FFFFFF', bootDark);
+applyAppearanceToDocument(bootDark);
+syncStatusBarMeta(bootDark ? '#0E120E' : '#F7F5EE', bootDark);
 
 createRoot(document.getElementById('root')!).render(
   <HashRouter>

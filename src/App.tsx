@@ -32,6 +32,7 @@ import { setAppMode, useAppMode } from './lib/appMode.ts';
 import { type RoomId, useRoleRooms } from './lib/rooms.ts';
 import { FEATURE_FLAGS } from './lib/featureFlags.ts';
 import { RoomGate } from './components/RoomGate.tsx';
+import { FirstTimeTour } from './components/FirstTimeTour.tsx';
 
 // Lazy-load secondary modules so cold start to Home stays fast on 2-3GB RAM phones
 const AIAssistantView = lazy(() =>
@@ -440,7 +441,10 @@ const VusaniShell: React.FC = () => {
   if (!profile) {
     if (location.pathname.startsWith('/legal')) {
       return (
-        <div className="min-h-dvh bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]">
+        <div
+          className="min-h-dvh"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
+        >
           <LegalView />
           {toast && <ToastBanner toast={toast} />}
         </div>
@@ -456,8 +460,10 @@ const VusaniShell: React.FC = () => {
 
   return (
     <div
-      className="min-h-dvh flex flex-col overflow-x-clip bg-[#F7F7F0] dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]"
+      className="min-h-dvh flex flex-col overflow-x-clip"
       style={{
+        backgroundColor: 'var(--bg)',
+        color: 'var(--text)',
         paddingTop: safe.top ? `${Math.min(18, safe.top)}px` : 'env(safe-area-inset-top, 0px)',
       }}
     >
@@ -499,7 +505,10 @@ const VusaniShell: React.FC = () => {
         }
       >
         {!isVoiceCall && (
-        <aside className="hidden md:flex flex-col w-52 lg:w-56 shrink-0 sticky top-5 self-start max-h-[calc(100dvh-2.5rem)] overflow-y-auto no-scrollbar pr-3 border-r border-black/[0.06] dark:border-white/[0.08]">
+        <aside
+          className="hidden md:flex flex-col w-52 lg:w-56 shrink-0 sticky top-5 self-start max-h-[calc(100dvh-2.5rem)] overflow-y-auto no-scrollbar pr-3 border-r"
+          style={{ borderColor: 'var(--border)' }}
+        >
           <Link
             to="/"
             onClick={() => triggerHaptic('light')}
@@ -527,12 +536,26 @@ const VusaniShell: React.FC = () => {
                 <Link
                   key={`${effectiveMode}-${item.label}`}
                   to={item.path}
+                  data-tour={
+                    item.label === 'Marketplace'
+                      ? 'marketplace'
+                      : item.id === 'jobs'
+                        ? 'jobs'
+                        : item.id === 'me'
+                          ? 'me'
+                          : undefined
+                  }
                   onClick={() => triggerHaptic('light')}
                   className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13.5px] transition-colors whitespace-nowrap ${
                     active
-                      ? 'bg-[#0A3D2C] text-white font-semibold'
-                      : 'text-[#141816]/75 dark:text-[#F5F5F0]/75 font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                      ? 'font-semibold'
+                      : 'font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                   }`}
+                  style={
+                    active
+                      ? { backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }
+                      : { color: 'var(--text)' }
+                  }
                 >
                   <Icon className="w-[17px] h-[17px] shrink-0" />
                   <span className="truncate">{item.label}</span>
@@ -541,14 +564,18 @@ const VusaniShell: React.FC = () => {
             })}
           </nav>
 
-          <div className="pt-4 mt-4 border-t border-black/[0.06] dark:border-white/[0.08] space-y-1.5">
+          <div className="pt-4 mt-4 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
             {safeBusinesses.length > 1 && (
               <select
                 aria-label="Active Business Workspace"
                 value={activeBusiness?.id || ''}
                 onChange={(e) => setActiveBusinessId(Number(e.target.value))}
-                className="w-full truncate rounded-lg border border-black/[0.09] dark:border-white/12 bg-white dark:bg-[#161B18] px-2.5 py-2 text-[12px] font-medium"
-                style={{ color: c.text }}
+                className="w-full truncate rounded-lg border px-2.5 py-2 text-[12px] font-medium"
+                style={{
+                  backgroundColor: 'var(--card)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text)',
+                }}
               >
                 {safeBusinesses.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -563,7 +590,8 @@ const VusaniShell: React.FC = () => {
                 triggerHaptic('light');
                 setQuickPanelOpen(true);
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[#141816]/70 dark:text-[#F5F5F0]/70 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              style={{ color: 'var(--muted)' }}
             >
               <LayoutGrid className="w-4 h-4 shrink-0" />
               <span>Quick Actions</span>
@@ -574,7 +602,8 @@ const VusaniShell: React.FC = () => {
                 triggerHaptic('light');
                 setSpotlightOpen(true);
               }}
-              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[13px] font-medium text-[#141816]/70 dark:text-[#F5F5F0]/70 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[13px] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              style={{ color: 'var(--muted)' }}
             >
               <span className="inline-flex items-center gap-2.5">
                 <Search className="w-4 h-4 shrink-0" />
@@ -632,9 +661,9 @@ const VusaniShell: React.FC = () => {
                 aria-label="Home"
                 className="inline-flex items-center gap-2 h-10 px-3.5 rounded-full border text-[13.5px] font-semibold cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/10"
                 style={{
-                  borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#DCE2DD',
-                  color: c.text,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text)',
+                  backgroundColor: 'var(--card)',
                 }}
               >
                 <Home className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
@@ -744,6 +773,8 @@ const VusaniShell: React.FC = () => {
         toggleTheme={toggleTheme}
       />
 
+      <FirstTimeTour active={Boolean(profile) && isHome} />
+
       {toast && <ToastBanner toast={toast} />}
     </div>
   );
@@ -791,19 +822,19 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
         typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
       return (
         <div
-          className={`min-h-dvh flex flex-col items-center justify-center p-6 text-center ${
-            dark ? 'bg-[#0D1310] text-[#F7F7F0]' : 'bg-[#F7F9F7] text-[#171C19]'
-          }`}
+          className="min-h-dvh flex flex-col items-center justify-center p-6 text-center"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
         >
           <AppIcon size={64} variant={dark ? 'dark' : 'default'} forceBrand />
           <h1 className="font-display text-2xl font-semibold mt-5">Unable to load this screen</h1>
-          <p className={`text-sm mt-2 max-w-sm ${dark ? 'text-white/70' : 'text-[#526058]'}`}>
+          <p className="text-sm mt-2 max-w-sm" style={{ color: 'var(--muted)' }}>
             {this.state.message || 'Please reload the application and try again.'}
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-5 px-5 py-2.5 rounded-xl bg-[#0A3D2C] text-white text-sm font-semibold cursor-pointer"
+            className="mt-5 px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
+            style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
           >
             Reload page
           </button>

@@ -57,7 +57,7 @@ export const ProfileAndAdminView: React.FC<{
     notify,
   } = useAuth();
   const { theme: c, isDark } = useTheme();
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
 
   const [tab, setTab] = useState<ProfileTab>('profile');
   const [leaderboard, setLeaderboard] = useState<any[]>(() => getLocalLeaderboard());
@@ -495,7 +495,7 @@ export const ProfileAndAdminView: React.FC<{
               </p>
               <div
                 className="h-2.5 rounded-full overflow-hidden"
-                style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9' }}
+                style={{ backgroundColor: 'var(--border)' }}
               >
                 <div
                   style={{

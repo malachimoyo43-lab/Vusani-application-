@@ -375,7 +375,7 @@ export const LegalView: React.FC<LegalViewProps> = ({ initialTab, onClose, compa
         {tab === 'business' && (
           <>
             <header className="space-y-2.5 border-b pb-3.5" style={{ borderColor: c.line }}>
-              <div className="inline-flex items-center px-3 py-2 rounded-xl bg-white border border-[#E8EDE9]">
+              <div data-keep-light="true" className="inline-flex items-center px-3 py-2 rounded-xl bg-white border border-[var(--border)]">
                 <VusaniDigitalLogo height={34} />
               </div>
               <h2 className="font-display text-lg font-bold">Business Details &amp; Support Contact</h2>

@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   THEME_PRESETS,
   DEFAULT_THEME,
+  applyAppearanceToDocument,
   applyThemeToDocument,
   getSettings,
   getThemeConfig,
@@ -31,48 +32,48 @@ export type Theme = {
 
 export const themes: Record<string, Theme> = {
   'Forest Green': {
-    bg: '#FFFFFF',
-    card: '#F0FDF4',
-    text: '#111111',
-    grey: '#6B7280',
-    line: '#E8EDE9',
+    bg: 'var(--bg)',
+    card: 'var(--card)',
+    text: 'var(--text)',
+    grey: 'var(--muted)',
+    line: 'var(--border)',
     primary: '#0A3D2C',
     onPrimary: '#FFFFFF',
   },
   'Ocean Blue': {
-    bg: '#FFFFFF',
-    card: '#F0F9FF',
-    text: '#111111',
-    grey: '#6B7280',
-    line: '#E2E8F0',
+    bg: 'var(--bg)',
+    card: 'var(--card)',
+    text: 'var(--text)',
+    grey: 'var(--muted)',
+    line: 'var(--border)',
     primary: '#0369A1',
     onPrimary: '#FFFFFF',
   },
   'Sunset Amber': {
-    bg: '#FFFFFF',
-    card: '#FFFBEB',
-    text: '#111111',
-    grey: '#6B7280',
-    line: '#EDE5DC',
+    bg: 'var(--bg)',
+    card: 'var(--card)',
+    text: 'var(--text)',
+    grey: 'var(--muted)',
+    line: 'var(--border)',
     primary: '#92400E',
     onPrimary: '#FFFFFF',
   },
   'Royal Purple': {
-    bg: '#FFFFFF',
-    card: '#F5F3FF',
-    text: '#111111',
-    grey: '#6B7280',
-    line: '#E9E5F2',
+    bg: 'var(--bg)',
+    card: 'var(--card)',
+    text: 'var(--text)',
+    grey: 'var(--muted)',
+    line: 'var(--border)',
     primary: '#6D28D9',
     onPrimary: '#FFFFFF',
   },
   Dark: {
-    bg: '#0D1310',
-    card: '#171C19',
-    text: '#FFFFFF',
-    grey: '#A3A3A3',
-    line: 'rgba(255,255,255,0.12)',
-    primary: '#A8C61A',
+    bg: 'var(--bg)',
+    card: 'var(--card)',
+    text: 'var(--text)',
+    grey: 'var(--muted)',
+    line: 'var(--border)',
+    primary: '#A8D81A',
     onPrimary: '#062E20',
   },
 };
@@ -88,8 +89,8 @@ function presetToTheme(
       bg: logoTokens.surface,
       card: logoTokens.surfaceCard,
       text: logoTokens.wordmark,
-      grey: isDark ? '#A3A3A3' : '#6B7280',
-      line: isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB',
+      grey: 'var(--muted)',
+      line: 'var(--border)',
       primary: logoTokens.primaryButtonBg,
       onPrimary: logoTokens.primaryButtonText,
     };
@@ -97,11 +98,11 @@ function presetToTheme(
 
   if (isDark) {
     return {
-      bg: preset.darkBgColor || '#0D1310',
-      card: preset.darkCardColor || '#171C19',
-      text: '#FFFFFF',
-      grey: '#A3A3A3',
-      line: 'rgba(255,255,255,0.12)',
+      bg: 'var(--bg)',
+      card: 'var(--card)',
+      text: 'var(--text)',
+      grey: 'var(--muted)',
+      line: 'var(--border)',
       primary: logoTokens.primaryButtonBg,
       onPrimary: logoTokens.primaryButtonText,
     };
@@ -109,11 +110,11 @@ function presetToTheme(
 
   return (
     themes[preset.presetName] || {
-      bg: '#FFFFFF',
-      card: preset.creamColor || '#F7F7F0',
-      text: '#111111',
-      grey: '#6B7280',
-      line: '#E8EDE9',
+      bg: 'var(--bg)',
+      card: 'var(--card)',
+      text: 'var(--text)',
+      grey: 'var(--muted)',
+      line: 'var(--border)',
       primary: logoTokens.primaryButtonBg,
       onPrimary: logoTokens.primaryButtonText,
     }
@@ -144,7 +145,7 @@ const ThemeCtx = createContext<ThemeContextValue>({
   name: DEFAULT_THEME.presetName,
   slug: 'forest',
   isDark: false,
-  appearanceMode: 'system',
+  appearanceMode: 'light',
   materialYouEnabled: false,
   materialYouSeedColor: '#6B5344',
   materialYouKeepBrandTrust: true,
@@ -159,7 +160,7 @@ const ThemeCtx = createContext<ThemeContextValue>({
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [preset, setPreset] = useState<VusaniThemeConfig>(() => getThemeConfig());
   const [appearanceMode, setAppearanceState] = useState<AppearanceMode>(
-    () => getSettings().appearanceMode || 'system'
+    () => getSettings().appearanceMode || 'light'
   );
   const [materialYouEnabled, setMaterialYouEnabledState] = useState<boolean>(
     () => Boolean(getSettings().materialYouEnabled)
@@ -177,7 +178,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return subscribeSettings(() => {
       const s = getSettings();
       setPreset(getThemeConfig());
-      setAppearanceState(s.appearanceMode || 'system');
+      setAppearanceState(s.appearanceMode || 'light');
       setMaterialYouEnabledState(Boolean(s.materialYouEnabled));
       setMaterialYouSeedState(s.materialYouSeedColor || '#6B5344');
       setMaterialYouKeepBrandTrustState(s.materialYouKeepBrandTrust !== false);
@@ -185,17 +186,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
-  // Live phone System light/dark change listener (no restart needed!)
+  // Live phone System light/dark change listener (only when user explicitly selects 'system')
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => {
       const s = getSettings();
-      if ((s.appearanceMode || 'system') === 'system') {
+      if (s.appearanceMode === 'system') {
         const nextDark = mq.matches;
         setIsDark(nextDark);
-        if (nextDark) document.documentElement.classList.add('dark');
-        else document.documentElement.classList.remove('dark');
+        applyAppearanceToDocument(nextDark);
       }
     };
     mq.addEventListener?.('change', handleChange);
@@ -213,10 +213,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [slug, isDark, materialYouEnabled, materialYouSeedColor, materialYouKeepBrandTrust]
   );
 
-  // Sync <html> class, CSS variables, and status bar meta color immediately on every change
+  // Sync <html> data-theme + .dark class + status bar meta color immediately on every change
   useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
+    applyAppearanceToDocument(isDark);
     syncStatusBarMeta(logoTokens.statusBarBg, isDark);
   }, [isDark, logoTokens.statusBarBg]);
 

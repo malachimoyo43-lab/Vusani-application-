@@ -19,7 +19,7 @@ export const BrandSystemPreview: React.FC = () => {
   const { theme: c, isDark } = useTheme();
   const [themedOn, setThemedOn] = useState(false);
   const [wallpaper, setWallpaper] = useState<'light' | 'dark'>('light');
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
 
   const monoBg = wallpaper === 'light' ? '#E9DFD3' : '#2B241E';
   const monoTint = wallpaper === 'light' ? '#3B281B' : '#E7D5C4';

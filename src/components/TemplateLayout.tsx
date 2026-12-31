@@ -20,7 +20,7 @@ export function ScreenLayout({
   bottomNav?: ReactNode;
 }) {
   return (
-    <div className="relative min-h-full bg-white dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]">
+    <div className="relative min-h-full" style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}>
       <div className="mx-auto max-w-4xl px-4 sm:px-6 pt-5 pb-28 space-y-4">
         {header && <div className="flex items-center gap-3">{header}</div>}
         {search}
@@ -53,7 +53,7 @@ export function HeaderLayout({
 }) {
   return (
     <>
-      <div className="w-10 h-10 rounded-full bg-[#f3f3f3] dark:bg-[#171C19] flex items-center justify-center shrink-0">
+      <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--card)', border: '1px solid var(--border)' }}>
         {left}
       </div>
       <div className="flex-1 min-w-0 text-center">{center}</div>
@@ -70,10 +70,13 @@ export function SearchLayout({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2 bg-[#f7f7f7] dark:bg-[#171C19] border border-black/5 dark:border-white/10 rounded-full pl-4 pr-1.5 h-12">
+    <div
+      className="flex items-center gap-2 border rounded-full pl-4 pr-1.5 h-12"
+      style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
+    >
       <div className="flex-1 min-w-0 flex items-center">{left}</div>
       {right && (
-        <div className="w-9 h-9 rounded-full bg-[#111] dark:bg-[#B7F36B] text-white dark:text-[#092A1A] flex items-center justify-center shrink-0">
+        <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}>
           {right}
         </div>
       )}
@@ -95,11 +98,12 @@ export function ChipLayout({
       type="button"
       onClick={onClick}
       aria-pressed={Boolean(active)}
-      className={`px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+      className="px-4 py-2 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+      style={
         active
-          ? 'bg-[#111] dark:bg-[#B7F36B] text-white dark:text-[#092A1A]'
-          : 'bg-[#f3f3f3] dark:bg-[#171C19] text-[#171C19]/80 dark:text-[#F7F7F0]/80 hover:bg-black/10 dark:hover:bg-white/10'
-      }`}
+          ? { backgroundColor: 'var(--primary)', color: 'var(--on-primary)', borderColor: 'var(--primary)' }
+          : { backgroundColor: 'var(--card)', color: 'var(--text)', borderColor: 'var(--border)' }
+      }
     >
       {children}
     </button>
@@ -118,7 +122,7 @@ export function BannerLayout({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row items-stretch bg-[#f3f3f3] dark:bg-[#171C19] border border-black/5 dark:border-white/10 rounded-3xl overflow-hidden min-h-[132px]">
+    <div className="flex flex-col sm:flex-row items-stretch border rounded-3xl overflow-hidden min-h-[132px]" style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}>
       <div className="flex-1 p-4 sm:p-5 flex flex-col justify-center gap-2.5 min-w-0">
         {left}
       </div>
@@ -182,16 +186,18 @@ export function RowCardLayout({
             }
           : undefined
       }
-      className={`rounded-2xl bg-white dark:bg-[#171C19] border border-[#f0f0f0] dark:border-white/10 p-3.5 transition-all ${
-        onClick ? 'cursor-pointer hover:border-black/20 dark:hover:border-white/25' : ''
+      className={`rounded-2xl border p-3.5 transition-all ${
+        onClick ? 'cursor-pointer hover:opacity-95' : ''
       }`}
+      style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
     >
       <div className="flex items-start gap-3">
         {imageSrc && (
           <img
             src={imageSrc}
             alt={imageAlt}
-            className="w-16 h-16 rounded-xl object-cover bg-[#f7f7f7] dark:bg-[#0D1310] shrink-0"
+            className="w-16 h-16 rounded-xl object-cover shrink-0"
+            style={{ backgroundColor: 'var(--bg)' }}
           />
         )}
         <div className="flex-1 min-w-0">{top}</div>
@@ -222,11 +228,12 @@ export function PillButtonLayout({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`px-5 py-2.5 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 ${
+      className="px-5 py-2.5 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer border"
+      style={
         dark
-          ? 'bg-[#111] dark:bg-[#B7F36B] text-white dark:text-[#092A1A] hover:opacity-90'
-          : 'bg-[#f3f3f3] dark:bg-white/10 text-[#171C19] dark:text-[#F7F7F0] hover:bg-black/10 dark:hover:bg-white/15'
-      }`}
+          ? { backgroundColor: 'var(--primary)', color: 'var(--on-primary)', borderColor: 'var(--primary)' }
+          : { backgroundColor: 'var(--card)', color: 'var(--text)', borderColor: 'var(--border)' }
+      }
     >
       {children}
     </button>
@@ -235,7 +242,10 @@ export function PillButtonLayout({
 
 export function BottomNavLayout({ children }: { children?: ReactNode }) {
   return (
-    <nav className="flex items-center gap-4 sm:gap-9 max-w-full overflow-x-auto no-scrollbar bg-white/95 dark:bg-[#171C19]/95 backdrop-blur-xl rounded-full px-4 sm:px-7 py-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] border border-black/5 dark:border-white/10">
+    <nav
+      className="flex items-center gap-4 sm:gap-9 max-w-full overflow-x-auto no-scrollbar backdrop-blur-xl rounded-full px-4 sm:px-7 py-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] border"
+      style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
+    >
       {children}
     </nav>
   );
@@ -255,11 +265,8 @@ export function NavItemLayout({
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`flex flex-col items-center gap-0.5 text-[11px] font-semibold transition-colors ${
-        active
-          ? 'text-[#111] dark:text-[#B7F36B]'
-          : 'text-[#171C19]/50 dark:text-[#F7F7F0]/50 hover:text-[#111] dark:hover:text-white'
-      }`}
+      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold transition-colors"
+      style={{ color: active ? 'var(--primary)' : 'var(--muted)' }}
     >
       {children}
     </button>
@@ -288,11 +295,17 @@ export function OverviewLayout({
   bottom?: ReactNode;
 }) {
   return (
-    <div className="min-h-full flex flex-col bg-white dark:bg-[#0D1310] text-[#171C19] dark:text-[#F7F7F0]">
+    <div
+      className="min-h-full flex flex-col"
+      style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
+    >
       <div className="flex-1 mx-auto w-full max-w-2xl px-4 sm:px-6 pt-5 pb-28 space-y-4">
         {header && <div className="flex items-center gap-3">{header}</div>}
         {imageSrc && (
-          <div className="rounded-3xl bg-[#f7f7f7] dark:bg-[#171C19] overflow-hidden flex items-center justify-center p-4">
+          <div
+            className="rounded-3xl border overflow-hidden flex items-center justify-center p-4"
+            style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
+          >
             <img
               src={imageSrc}
               alt={imageAlt}
@@ -306,7 +319,7 @@ export function OverviewLayout({
         {selectors && <div>{selectors}</div>}
       </div>
       {bottom && (
-        <div className="sticky bottom-0 bg-white/95 dark:bg-[#0D1310]/95 backdrop-blur-md border-t border-black/5 dark:border-white/10 px-4 sm:px-6 py-3.5">
+        <div className="sticky bottom-0 backdrop-blur-md border-t px-4 sm:px-6 py-3.5" style={{ backgroundColor: 'color-mix(in srgb, var(--bg) 94%, transparent)', borderColor: 'var(--border)' }}>
           <div className="mx-auto max-w-2xl flex items-center gap-3">{bottom}</div>
         </div>
       )}
@@ -330,7 +343,7 @@ export function SelectorLayout({
 }
 
 export function DotLayout({
-  colorClass = 'bg-[#111]',
+  colorClass = 'bg-[var(--primary)]',
   active,
   label,
   onClick,
@@ -348,7 +361,7 @@ export function DotLayout({
       aria-pressed={Boolean(active)}
       className={`w-6 h-6 rounded-full transition-transform ${colorClass} ${
         active
-          ? 'ring-2 ring-offset-2 ring-[#111] dark:ring-[#B7F36B] dark:ring-offset-[#0D1310] scale-110'
+          ? 'ring-2 ring-offset-2 ring-[var(--primary)] dark:ring-[var(--accent)] scale-110'
           : 'opacity-85 hover:opacity-100'
       }`}
     />

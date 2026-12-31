@@ -107,12 +107,13 @@ export const MyApplicationsScreen: React.FC = () => {
     <div className="space-y-6">
       <Link
         to="/jobs"
-        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]"
+        className="inline-flex items-center gap-1.5 text-xs font-bold"
+        style={{ color: 'var(--primary)' }}
       >
         <ArrowLeft className="w-4 h-4" /> Back to Jobs Board
       </Link>
 
-      <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
+      <div className="rounded-3xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
         <h1 className="font-display text-2xl font-bold">My Job Applications ({apps.length})</h1>
         {loading ? (
           <p className="text-xs opacity-70">Loading applications...</p>
@@ -125,7 +126,7 @@ export const MyApplicationsScreen: React.FC = () => {
             {apps.map((app) => (
               <div
                 key={app.id}
-                className="p-4 rounded-2xl border border-black/10 dark:border-white/10 bg-[#F7F7F0] dark:bg-[#0D1310] flex flex-wrap items-center justify-between gap-3"
+                className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-3"
               >
                 <div>
                   <p className="text-sm font-bold">{app.jobTitle}</p>
@@ -134,7 +135,7 @@ export const MyApplicationsScreen: React.FC = () => {
                   </p>
                   {app.note && <p className="text-xs opacity-80 mt-1">{app.note}</p>}
                 </div>
-                <span className="px-3 py-1 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold">
+                <span className="px-3 py-1 rounded-xl bg-[var(--vusani-deep)] text-[var(--accent)] text-xs font-bold">
                   {app.status}
                 </span>
               </div>
@@ -144,7 +145,7 @@ export const MyApplicationsScreen: React.FC = () => {
       </div>
 
       {myPostedJobs.length > 0 && (
-        <div className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
+        <div className="rounded-3xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
           <h2 className="font-display text-lg font-bold">Jobs I Posted ({myPostedJobs.length})</h2>
           <div className="space-y-4">
             {myPostedJobs.map((j) => {
@@ -152,7 +153,7 @@ export const MyApplicationsScreen: React.FC = () => {
               return (
                 <div
                   key={j.id}
-                  className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] space-y-3"
+                  className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -165,7 +166,7 @@ export const MyApplicationsScreen: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleLoadApplicants(j.id)}
-                        className="px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-bold"
+                        className="px-3 py-1.5 rounded-xl border border-[var(--border)] text-xs font-bold"
                       >
                         View Applicants
                       </button>
@@ -173,7 +174,7 @@ export const MyApplicationsScreen: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openWhatsApp(j.whatsappPhone, `Checking applicants for ${j.title}`)}
-                          className="px-3 py-1.5 rounded-xl bg-[#092A1A] text-[#B7F36B] text-xs font-bold inline-flex items-center gap-1"
+                          className="px-3 py-1.5 rounded-xl bg-[var(--vusani-deep)] text-[var(--accent)] text-xs font-bold inline-flex items-center gap-1"
                         >
                           <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
                         </button>
@@ -182,7 +183,8 @@ export const MyApplicationsScreen: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleMarkFilled(j.id)}
-                          className="px-3 py-1.5 rounded-xl bg-[#0F5F2F] text-white text-xs font-bold"
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold"
+                          style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
                         >
                           Mark Filled
                         </button>
@@ -191,14 +193,14 @@ export const MyApplicationsScreen: React.FC = () => {
                   </div>
 
                   {jobApps && (
-                    <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
+                    <div className="pt-2 border-t border-[var(--border)] space-y-2">
                       {jobApps.length === 0 ? (
                         <p className="text-xs opacity-70">No applications yet.</p>
                       ) : (
                         jobApps.map((app) => (
                           <div
                             key={app.id}
-                            className="p-3 rounded-xl bg-white dark:bg-[#171C19] flex flex-wrap items-center justify-between gap-2"
+                            className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2"
                           >
                             <div>
                               <p className="text-xs font-bold">
@@ -213,7 +215,7 @@ export const MyApplicationsScreen: React.FC = () => {
                                 handleEmployerStatusChange(j.id, app.id, e.target.value as any)
                               }
                               aria-label="Update applicant status"
-                              className="rounded-xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#171C19] px-2 py-1 text-xs"
+                              className="rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] px-2 py-1 text-xs"
                             >
                               <option>Applied</option>
                               <option>Viewed</option>

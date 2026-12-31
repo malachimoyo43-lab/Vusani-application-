@@ -125,7 +125,7 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
               : `min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap ${
                   liked
                     ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/50'
-                    : 'bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10'
+                    : 'bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:opacity-85'
                 }`
           }
         >
@@ -144,7 +144,7 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
           className={
             minimal
               ? 'min-h-[44px] inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1 px-1'
-              : 'min-h-[44px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap'
+              : 'min-h-[44px] px-2.5 py-2 rounded-xl bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:opacity-85 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap'
           }
         >
           <MessageCircle className="w-4 h-4 shrink-0" />
@@ -162,7 +162,7 @@ export const LikesComments: React.FC<LikesCommentsProps> = ({
           className={
             minimal
               ? 'min-h-[44px] inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer py-1 px-1'
-              : 'min-h-[44px] px-2.5 py-2 rounded-xl bg-[#F7F7F0] dark:bg-[#0D1310] text-[#1A1A1A]/80 dark:text-[#F7F7F0]/80 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap'
+              : 'min-h-[44px] px-2.5 py-2 rounded-xl bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] hover:opacity-85 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 ease-out whitespace-nowrap'
           }
         >
           {copied && <Check className="w-4 h-4 shrink-0" />}

@@ -251,7 +251,7 @@ export const ShopRailView: React.FC<ShopRailViewProps> = ({
     }
   };
 
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
   const hasMessyFashionBg = filtered.some(
     (p) => p.category === 'Fashion' && p.backgroundClean === false
   );
@@ -771,7 +771,7 @@ export const ShopRailView: React.FC<ShopRailViewProps> = ({
                 backgroundColor: isDark ? c.card : '#FFFFFF',
               }}
             >
-              <div className="aspect-[4/3] bg-[#EEF2EF] dark:bg-white/5 overflow-hidden relative">
+              <div className="aspect-[4/3] bg-[var(--bg)] border border-[var(--border)] overflow-hidden relative">
                 {item.imageUrl ? (
                   <img
                     src={item.imageUrl}

@@ -32,9 +32,13 @@ export function Card3DLayout({
       whileHover={{ scale: 1.03, y: -4 }}
       whileTap={{ scale: 0.96 }}
       transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-      className={`group w-full rounded-[24px] p-4 sm:p-5 bg-white dark:bg-[#171C19] border border-[#EEEEEE] dark:border-white/10 shadow-[0_6px_20px_rgba(0,0,0,0.04)] hover:shadow-[0_14px_30px_rgba(0,0,0,0.09)] hover:border-[#0F5F2F]/45 dark:hover:border-[#B7F36B]/50 text-left flex flex-col justify-between gap-4 transition-shadow ${className}`}
+      className={`group w-full rounded-[24px] p-4 sm:p-5 border shadow-[0_6px_20px_rgba(0,0,0,0.04)] hover:shadow-[0_14px_30px_rgba(0,0,0,0.09)] hover:border-[#0F5F2F]/45 dark:hover:border-[#B7F36B]/50 text-left flex flex-col justify-between gap-4 transition-shadow ${className}`}
+      style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
     >
-      <div className="w-full aspect-square max-h-[120px] sm:max-h-[136px] rounded-2xl bg-white dark:bg-[#F7F7F0] flex items-center justify-center overflow-hidden p-1.5">
+      <div
+        className="w-full aspect-square max-h-[120px] sm:max-h-[136px] rounded-2xl flex items-center justify-center overflow-hidden p-1.5"
+        style={{ backgroundColor: 'var(--bg)' }}
+      >
         <motion.div
           animate={{ y: [0, -6, 0], rotate: [0, 1.5, 0] }}
           transition={{

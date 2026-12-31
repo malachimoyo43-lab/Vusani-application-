@@ -175,7 +175,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
   }, [myProducts]);
 
   const heroBg = useExtractedHeroColor(heroProduct?.imageUrl || '', c.primary);
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
   const totalViews = myProducts.reduce((s, p) => s + Number(p.views || 0), 0);
   const lowStockCount = myProducts.filter((p) => p.stock <= 2 && !p.isPaused).length;
   const unreadAlerts = Number(sellerStats.pendingPrepareCount || 0) + lowStockCount;
@@ -364,7 +364,9 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
               setPreviewStyle(shopStyle);
               setStyleSheetOpen(true);
             }}
-            className="px-3.5 h-9 rounded-full bg-white text-[#111827] text-[12px] font-semibold cursor-pointer"
+            data-keep-light="true"
+            className="px-3.5 h-9 rounded-full bg-white text-[12px] font-semibold cursor-pointer"
+            style={{ color: 'var(--vusani-deep)' }}
           >
             Shopfront: {shopStyle.charAt(0).toUpperCase() + shopStyle.slice(1)}
           </button>
@@ -471,7 +473,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                   }}
                   className="w-full py-2.5 flex items-center gap-3 text-left cursor-pointer"
                 >
-                  <div className="w-14 h-14 rounded-[12px] overflow-hidden bg-[#EEF2EF] dark:bg-white/5 shrink-0">
+                  <div className="w-14 h-14 rounded-[12px] overflow-hidden bg-[var(--bg)] border border-[var(--border)] shrink-0">
                     {p.imageUrl ? (
                       <img src={p.imageUrl} alt={p.title} className="w-full h-full object-cover" />
                     ) : null}

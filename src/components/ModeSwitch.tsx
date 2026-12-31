@@ -32,7 +32,7 @@ export const ModeSwitch: React.FC<ModeSwitchProps> = ({
 
   if (isGuest && !onGuestSellingTap) return null;
 
-  const activeColor = '#0A3D2C';
+  const activeColor = 'var(--primary)';
 
   const handleSelect = (next: AppMode) => {
     if (next === mode) return;
@@ -48,12 +48,13 @@ export const ModeSwitch: React.FC<ModeSwitchProps> = ({
     <div
       role="tablist"
       aria-label="Switch between Buying and Selling"
+      data-tour="mode-switch"
       className={`relative inline-grid grid-cols-2 items-center p-0.5 rounded-full shrink-0 select-none ${className}`}
       style={{
-        backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#ECEFE9',
+        backgroundColor: 'var(--card)',
         borderWidth: 1,
         borderStyle: 'solid',
-        borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#DCE2DD',
+        borderColor: 'var(--border)',
         height: compact ? 34 : 38,
       }}
     >
@@ -70,7 +71,7 @@ export const ModeSwitch: React.FC<ModeSwitchProps> = ({
               compact ? 'px-2.5 text-[11.5px]' : 'px-3.5 text-[12.5px]'
             }`}
             style={{
-              color: active ? '#FFFFFF' : isDark ? 'rgba(255,255,255,0.72)' : '#37413B',
+              color: active ? 'var(--on-primary)' : 'var(--text)',
             }}
           >
             {active && (

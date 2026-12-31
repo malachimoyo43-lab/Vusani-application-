@@ -77,14 +77,16 @@ export const PostJobScreen: React.FC = () => {
       <button
         type="button"
         onClick={() => navigate('/jobs')}
-        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]"
+        className="inline-flex items-center gap-1.5 text-xs font-bold"
+        style={{ color: 'var(--primary)' }}
       >
         <ArrowLeft className="w-4 h-4" /> Back to Jobs
       </button>
 
       <form
         onSubmit={handleSubmit}
-        className="rounded-3xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4"
+        className="rounded-3xl border p-6 space-y-4"
+        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--text)' }}
       >
         <div>
           <p className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">HIRE HONEST TALENT · ANTI-SCAM CHECKED</p>
@@ -105,7 +107,7 @@ export const PostJobScreen: React.FC = () => {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Shop Till Operator"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-sm"
             />
           </div>
           <div>
@@ -115,7 +117,7 @@ export const PostJobScreen: React.FC = () => {
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
               placeholder="e.g. Tariro Fresh Tuckshop"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-sm"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-sm"
             />
           </div>
         </div>
@@ -126,7 +128,7 @@ export const PostJobScreen: React.FC = () => {
             <select
               value={city}
               onChange={(e) => setCity(e.target.value as JobCity)}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             >
               {ZIM_CITIES.map((c) => (
                 <option key={c}>{c}</option>
@@ -138,7 +140,7 @@ export const PostJobScreen: React.FC = () => {
             <select
               value={jobType}
               onChange={(e) => setJobType(e.target.value as JobType)}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             >
               {JOB_TYPES.map((t) => (
                 <option key={t}>{t}</option>
@@ -153,7 +155,7 @@ export const PostJobScreen: React.FC = () => {
                 required
                 value={salaryUsd}
                 onChange={(e) => setSalaryUsd(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
               />
             </div>
             <div>
@@ -161,7 +163,7 @@ export const PostJobScreen: React.FC = () => {
               <select
                 value={salaryPeriod}
                 onChange={(e) => setSalaryPeriod(e.target.value as any)}
-                className="mt-1 rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-2 py-2 text-xs"
+                className="mt-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-2 py-2 text-xs"
               >
                 <option value="month">mo</option>
                 <option value="week">wk</option>
@@ -179,7 +181,7 @@ export const PostJobScreen: React.FC = () => {
             value={areaAddress}
             onChange={(e) => setAreaAddress(e.target.value)}
             placeholder="e.g. Shop 4, Joina City or Mbare Musika Stand 12"
-            className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
           />
         </div>
 
@@ -191,7 +193,7 @@ export const PostJobScreen: React.FC = () => {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Clear daily duties, working hours..."
-            className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] p-3 text-xs"
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] p-3 text-xs"
           />
         </div>
 
@@ -202,7 +204,7 @@ export const PostJobScreen: React.FC = () => {
             value={requirements}
             onChange={(e) => setRequirements(e.target.value)}
             placeholder="e.g. Honest, WhatsApp friendly, lives near CBD"
-            className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
           />
         </div>
 
@@ -213,7 +215,7 @@ export const PostJobScreen: React.FC = () => {
               required
               value={whatsappPhone}
               onChange={(e) => setWhatsappPhone(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             />
           </div>
           <div>
@@ -224,19 +226,20 @@ export const PostJobScreen: React.FC = () => {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="jobs@company.co.zw"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             />
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#F7F7F0] dark:bg-[#0D1310] text-xs opacity-80">
+        <div className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] text-xs opacity-80">
           Every listing is screened automatically against fee scams. The Verified Company badge is granted only after admin review.
         </div>
 
         <button
           type="submit"
           disabled={submitting}
-          className="w-full py-3 rounded-2xl bg-[#0F5F2F] text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+          className="w-full py-3 rounded-2xl text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+          style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
         >
           <ShieldCheck className="w-4 h-4" />
           {submitting ? 'Publishing...' : 'Check Anti-Scam Shield & Publish Job'}

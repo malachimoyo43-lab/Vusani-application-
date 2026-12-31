@@ -359,7 +359,7 @@ export const BuyerHome: React.FC = () => {
                     animate={{ scale: 1 }}
                     transition={spring}
                     className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10.5px] font-semibold flex items-center justify-center"
-                    style={{ backgroundColor: '#0A3D2C', color: '#FFFFFF' }}
+                    style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
                   >
                     {cartCount}
                   </motion.span>
@@ -553,8 +553,10 @@ export const BuyerHome: React.FC = () => {
 
                       <button
                         type="button"
+                        data-keep-light="true"
                         onClick={(e) => quickAddOrBook(featured, e)}
-                        className="shrink-0 h-10 px-5 rounded-full bg-white text-[#0A3D2C] text-[13.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+                        className="shrink-0 h-10 px-5 rounded-full bg-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+                        style={{ color: 'var(--primary)' }}
                       >
                         {isServiceListing(featured) ? (
                           'Book Now'

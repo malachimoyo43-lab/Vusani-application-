@@ -243,8 +243,8 @@ export const AIAssistantView: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const cardBg = isDark ? c.card : '#FFFFFF';
-  const cardBorder = isDark ? c.line : '#E8EDE9';
-  const inputBorder = isDark ? c.line : '#DDE5DF';
+  const cardBorder = 'var(--border)';
+  const inputBorder = 'var(--border)';
 
   useEffect(() => {
     const prefill = searchParams.get('q');

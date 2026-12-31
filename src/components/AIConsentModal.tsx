@@ -65,7 +65,7 @@ export const AIConsentModal: React.FC<AIConsentModalProps> = ({
         className="w-full max-w-md rounded-[24px] p-5 border space-y-4 shadow-xl"
         style={{
           backgroundColor: isDark ? c.card : '#FFFFFF',
-          borderColor: isDark ? c.line : '#E8EDE9',
+          borderColor: 'var(--border)',
           color: c.text,
         }}
       >
@@ -101,7 +101,7 @@ export const AIConsentModal: React.FC<AIConsentModalProps> = ({
           className="rounded-[16px] p-3.5 text-[13px] leading-relaxed space-y-2 border"
           style={{
             backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F7FAF8',
-            borderColor: isDark ? c.line : '#E8EDE9',
+            borderColor: 'var(--border)',
             color: c.text,
           }}
         >

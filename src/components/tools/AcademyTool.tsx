@@ -181,7 +181,7 @@ export const AcademyTool: React.FC = () => {
           className="rounded-[20px] overflow-hidden border"
           style={{
             backgroundColor: isDark ? c.card : '#FFFFFF',
-            borderColor: isDark ? c.line : '#E8EDE9',
+            borderColor: 'var(--border)',
           }}
         >
           <img
@@ -215,15 +215,15 @@ export const AcademyTool: React.FC = () => {
                 }}
                 className={`w-full text-left p-4 rounded-2xl border transition-colors ${
                   activeCourse?.id === c.id
-                    ? 'border-[#0F5F2F] bg-white dark:bg-[#171C19] shadow-sm'
-                    : 'border-black/10 dark:border-white/10 bg-white/70 dark:bg-[#171C19]/70'
+                    ? 'border-[#0F5F2F] bg-[var(--card)] text-[var(--text)] shadow-sm'
+                    : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)]'
                 }`}
               >
-                <p className="text-xs font-medium text-[#0F5F2F] dark:text-[#B7F36B]">
+                <p className="text-xs font-medium text-[var(--primary)] dark:text-[var(--accent)]">
                   {c.category} · {c.level} · {c.durationMinutes} min
                 </p>
                 <h3 className="font-display text-sm font-semibold mt-1">{c.title}</h3>
-                <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60 mt-2">
+                <p className="text-xs text-[var(--muted)] mt-2">
                   Progress: {doneCount}/{totalLessons} lessons
                   {enr?.certificateCode ? ' · Certified' : ''}
                 </p>
@@ -234,16 +234,16 @@ export const AcademyTool: React.FC = () => {
       </div>
 
       {/* Course Player & Quiz */}
-      <div className="lg:col-span-8 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-6">
+      <div className="lg:col-span-8 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-6">
         {!activeCourse ? (
-          <p className="text-sm text-[#171C19]/60">Select a course on the left.</p>
+          <p className="text-sm text-[var(--muted)]">Select a course on the left.</p>
         ) : (
           <>
-            <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-black/10 dark:border-white/10">
+            <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[var(--border)]">
               <div>
-                <p className="text-xs text-[#0F5F2F] dark:text-[#B7F36B] font-medium">{activeCourse.instructor}</p>
+                <p className="text-xs text-[var(--primary)] dark:text-[var(--accent)] font-medium">{activeCourse.instructor}</p>
                 <h2 className="font-display text-2xl font-semibold mt-1">{activeCourse.title}</h2>
-                <p className="text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75 mt-1">{activeCourse.description}</p>
+                <p className="text-sm text-[var(--text)] opacity-80 mt-1">{activeCourse.description}</p>
               </div>
               {activeEnrollment?.certificateCode && (
                 <button
@@ -274,7 +274,7 @@ export const AcademyTool: React.FC = () => {
                     onClick={() => setActiveLessonIdx(idx)}
                     className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border ${
                       activeLessonIdx === idx
-                        ? 'bg-[#0F5F2F] text-white border-[#0F5F2F]'
+                        ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
                         : 'border-black/15 dark:border-white/15'
                     }`}
                   >
@@ -290,20 +290,20 @@ export const AcademyTool: React.FC = () => {
                 className="rounded-[16px] border p-5 space-y-4"
                 style={{
                   backgroundColor: isDark ? c.bg : '#FFFFFF',
-                  borderColor: isDark ? c.line : '#E8EDE9',
+                  borderColor: 'var(--border)',
                 }}
               >
                 <div className="flex items-center justify-between gap-4">
                   <h3 className="font-display text-lg font-semibold">{currentLesson.title}</h3>
-                  <span className="text-xs font-mono-num text-[#171C19]/60 dark:text-[#F7F7F0]/60">
+                  <span className="text-xs font-mono-num text-[var(--muted)]">
                     {currentLesson.videoDuration}
                   </span>
                 </div>
-                <p className="text-sm leading-relaxed text-[#171C19]/80 dark:text-[#F7F7F0]/80">
+                <p className="text-sm leading-relaxed text-[var(--text)] opacity-85">
                   {currentLesson.summary}
                 </p>
                 <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">Key Action Takeaways</p>
+                  <p className="text-xs font-semibold text-[var(--primary)] dark:text-[var(--accent)]">Key Action Takeaways</p>
                   <ul className="list-disc pl-5 text-sm space-y-1">
                     {(currentLesson.keyTakeaways ?? []).map((k) => (
                       <li key={k}>{k}</li>
@@ -312,7 +312,7 @@ export const AcademyTool: React.FC = () => {
                 </div>
                 <button
                   onClick={() => markLessonComplete(currentLesson.id)}
-                  className="px-4 py-2 rounded-xl bg-[#0F5F2F] text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold"
                 >
                   {(activeEnrollment?.completedLessonIds ?? []).includes(currentLesson.id)
                     ? 'Completed'
@@ -322,11 +322,11 @@ export const AcademyTool: React.FC = () => {
             )}
 
             {/* Assessment Quiz */}
-            <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-4">
+            <div className="pt-4 border-t border-[var(--border)] space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-base font-semibold">Course Assessment</h3>
                 {activeEnrollment?.quizScore !== null && activeEnrollment?.quizScore !== undefined && (
-                  <span className="font-mono-num text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">
+                  <span className="font-mono-num text-xs font-semibold text-[var(--primary)] dark:text-[var(--accent)]">
                     Latest Score: {activeEnrollment.quizScore}%
                   </span>
                 )}
@@ -341,8 +341,8 @@ export const AcademyTool: React.FC = () => {
                         onClick={() => setQuizAnswers({ ...quizAnswers, [qIdx]: oIdx })}
                         className={`p-2.5 rounded-xl border text-left text-xs transition-colors ${
                           quizAnswers[qIdx] === oIdx
-                            ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 font-semibold'
-                            : 'border-black/10 dark:border-white/10'
+                            ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] font-semibold'
+                            : 'border-[var(--border)]'
                         }`}
                       >
                         {opt}

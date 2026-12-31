@@ -49,7 +49,8 @@ export const OnboardingModal: React.FC<{
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4 overflow-y-auto">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-lg rounded-3xl bg-white dark:bg-[#171C19] border border-black/10 dark:border-white/15 p-5 sm:p-6 space-y-4 shadow-2xl my-auto"
+        className="w-full max-w-lg rounded-3xl border p-5 sm:p-6 space-y-4 shadow-2xl my-auto"
+        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--text)' }}
       >
         <div className="flex items-center gap-3">
           <AppIcon size={48} />
@@ -76,11 +77,11 @@ export const OnboardingModal: React.FC<{
               onClick={() => setMode('friend')}
               className={`p-3 rounded-2xl border text-left transition-colors ${
                 talkMode === 'friend'
-                  ? 'bg-[#092A1A] text-white border-[#092A1A]'
-                  : 'bg-[#F7F7F0] dark:bg-[#0D1310] border-black/10 dark:border-white/10'
+                  ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
+                  : 'bg-[var(--bg)] text-[var(--text)] border-[var(--border)]'
               }`}
             >
-              <p className="text-xs font-bold text-[#B7F36B]">FRIEND MODE (Default)</p>
+              <p className="text-xs font-bold text-[var(--accent)]">FRIEND MODE (Default)</p>
               <p className="text-[11px] opacity-80 mt-0.5">Simple, warm, easy to read</p>
             </button>
             <button
@@ -88,8 +89,8 @@ export const OnboardingModal: React.FC<{
               onClick={() => setMode('professional')}
               className={`p-3 rounded-2xl border text-left transition-colors ${
                 talkMode === 'professional'
-                  ? 'bg-[#092A1A] text-white border-[#092A1A]'
-                  : 'bg-[#F7F7F0] dark:bg-[#0D1310] border-black/10 dark:border-white/10'
+                  ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
+                  : 'bg-[var(--bg)] text-[var(--text)] border-[var(--border)]'
               }`}
             >
               <p className="text-xs font-bold">PROFESSIONAL MODE</p>
@@ -105,7 +106,7 @@ export const OnboardingModal: React.FC<{
               value={businessName}
               onChange={(e) => setBusinessName(e.target.value)}
               placeholder="e.g. Tariro Tuckshop, Rudo Hair Studio"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             />
           </div>
 
@@ -115,7 +116,7 @@ export const OnboardingModal: React.FC<{
               value={whatTheySell}
               onChange={(e) => setWhatTheySell(e.target.value)}
               placeholder="e.g. Produce, clothing, braids, food packs"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             />
           </div>
 
@@ -126,7 +127,7 @@ export const OnboardingModal: React.FC<{
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 placeholder="Harare, Bulawayo, Mutare..."
-                className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
               />
             </div>
             <div>
@@ -135,12 +136,12 @@ export const OnboardingModal: React.FC<{
                 <input
                   value={monthlyIncomeGoal}
                   onChange={(e) => setMonthlyIncomeGoal(e.target.value)}
-                  className="w-20 rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-2 py-2 text-xs"
+                  className="w-20 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-2 py-2 text-xs"
                 />
                 <select
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as TalkLanguage)}
-                  className="flex-1 rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-2 py-2 text-xs"
+                  className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-2 py-2 text-xs"
                 >
                   <option value="english">English</option>
                   <option value="mix">Mixed</option>
@@ -157,7 +158,7 @@ export const OnboardingModal: React.FC<{
               value={biggestChallenge}
               onChange={(e) => setBiggestChallenge(e.target.value)}
               placeholder="e.g. Slow sales, pricing, rent, finding suppliers"
-              className="mt-1 w-full rounded-xl border border-black/15 dark:border-white/15 bg-[#F7F7F0] dark:bg-[#0D1310] px-3 py-2 text-xs"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
             />
           </div>
         </div>
@@ -165,14 +166,15 @@ export const OnboardingModal: React.FC<{
         <div className="flex items-center gap-2 pt-2">
           <button
             type="submit"
-            className="flex-1 min-h-[46px] rounded-2xl bg-[#0F5F2F] hover:bg-[#092A1A] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            className="flex-1 min-h-[46px] rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
           >
             <CheckCircle2 className="w-4 h-4" /> Save &amp; Start Building
           </button>
           <button
             type="button"
             onClick={handleSkip}
-            className="min-h-[46px] px-4 rounded-2xl border border-black/15 dark:border-white/15 text-xs font-semibold"
+            className="min-h-[46px] px-4 rounded-2xl border border-[var(--border)] text-[var(--text)] text-xs font-semibold cursor-pointer"
           >
             Skip
           </button>

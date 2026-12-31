@@ -27,8 +27,8 @@ test('Guest accounts are restricted to Buyer-only navigation and views', () => {
 
   const modeSwitch = read('src/components/ModeSwitch.tsx');
   assert.match(modeSwitch, /if \(isGuest && !onGuestSellingTap\) return null/);
-  assert.match(modeSwitch, /#0A3D2C/);
-  assert.match(modeSwitch, /#FFFFFF/);
+  assert.match(modeSwitch, /var\(--primary\)/);
+  assert.match(modeSwitch, /var\(--on-primary\)/);
 
   const tabBar = read('src/components/GhostTabBar.tsx');
   assert.match(tabBar, /profile\?\.isGuest \? 'buying' : mode/);
@@ -150,3 +150,83 @@ test('Auth gate and full-screen overlays use solid full-screen pages with zero b
   assert.doesNotMatch(ds, /backdrop-blur/);
 });
 
+test('Dark mode uses canonical CSS variables, sets data-theme on html, defaults to light, and never traps background on cream', () => {
+  const css = read('src/index.css');
+  assert.match(css, /\[data-theme="dark"\]/);
+  assert.match(css, /--bg:\s*#F7F5EE/);
+  assert.match(css, /--card:\s*#FFFFFF/);
+  assert.match(css, /--text:\s*#141A12/);
+  assert.match(css, /--muted:\s*#6B7267/);
+  assert.match(css, /--border:\s*#E3E0D5/);
+  assert.match(css, /--bg:\s*#0E120E/);
+  assert.match(css, /--card:\s*#1A201A/);
+  assert.match(css, /--text:\s*#F2F4EE/);
+  assert.match(css, /--muted:\s*#9AA398/);
+  assert.match(css, /--border:\s*#2A322A/);
+  assert.match(css, /--accent:\s*#A8D81A/);
+  // Specificity trap that forced light cream bg in dark mode must stay removed
+  assert.doesNotMatch(css, /:root\s+\.bg-\\\[\\\#F7F7F0\\\]/);
+  assert.doesNotMatch(css, /html\[data-vusani-theme="forest"\]\s+\.bg-\\\[\\\#F7F7F0\\\]/);
+
+  const settings = read('src/lib/settings.ts');
+  assert.match(settings, /appearanceMode:\s*'light'/);
+  assert.match(settings, /root\.setAttribute\('data-theme',\s*isDark \? 'dark' : 'light'\)/);
+  assert.match(settings, /localStorage\.setItem\('theme'/);
+
+  const main = read('src/main.tsx');
+  assert.match(main, /applyAppearanceToDocument\(bootDark\)/);
+
+  const app = read('src/App.tsx');
+  assert.match(app, /backgroundColor:\s*'var\(--bg\)'/);
+  assert.match(app, /color:\s*'var\(--text\)'/);
+
+  const ds = read('src/components/DesignSystem.tsx');
+  assert.match(ds, /cardBg:\s*'var\(--card\)'/);
+  assert.match(ds, /cardBorder:\s*'var\(--border\)'/);
+
+  const tabBar = read('src/components/GhostTabBar.tsx');
+  assert.match(tabBar, /var\(--card\)/);
+  assert.match(tabBar, /var\(--border\)/);
+
+  const gfx = read('src/components/GraphicsLayout.tsx');
+  assert.doesNotMatch(gfx, /dark:bg-\[#F7F7F0\]/);
+
+  // Guard against bare `main` receiving opaque cream bg (which hid white text on LandingPage hero)
+  assert.doesNotMatch(css, /body,\s*#root,\s*main,/);
+  assert.match(css, /html\[data-vusani-theme="ocean"\]\s*\{[\s\S]*?--primary:\s*#0369A1/);
+  assert.match(css, /html\[data-vusani-theme="amber"\]\s*\{[\s\S]*?--primary:\s*#B45309/);
+  assert.match(css, /html\[data-vusani-theme="purple"\]\s*\{[\s\S]*?--primary:\s*#6D28D9/);
+  assert.match(settings, /root\.setProperty\('--primary',\s*resolved\.primaryColor\)/);
+  assert.match(settings, /root\.setProperty\('--accent',\s*resolved\.accentColor\)/);
+
+  const lp = read('src/components/LandingPage.tsx');
+  assert.match(lp, /bg-transparent text-white/);
+  assert.match(lp, /Rise\. Work\. Build\./);
+  assert.match(lp, /Privacy Policy/);
+});
+
+test('First-time spotlight tour has exact 4 steps, localStorage gate, 4s auto-advance, theme colors, and safe skip', () => {
+  const tour = read('src/components/FirstTimeTour.tsx');
+  assert.match(tour, /TOUR_DONE_KEY = 'vusani_tutorial_done'/);
+  assert.match(tour, /AUTO_ADVANCE_MS = 4000/);
+  assert.match(tour, /Switch here between Buyer mode and Seller mode\./);
+  assert.match(tour, /Buy and sell products here in the Marketplace\./);
+  assert.match(tour, /Find jobs or post work here\./);
+  assert.match(tour, /Your profile, settings and account are here\./);
+  assert.match(tour, />\s*Skip\s*</);
+  assert.match(tour, /isLast \? 'Done' : 'Next'/);
+  assert.match(tour, /var\(--card\)/);
+  assert.match(tour, /var\(--text\)/);
+  assert.match(tour, /var\(--primary\)/);
+  assert.match(tour, /var\(--on-primary\)/);
+  assert.doesNotMatch(tour, /text-white|#FFFFFF|#fff\b/i);
+
+  const app = read('src/App.tsx');
+  assert.match(app, /<FirstTimeTour active=\{Boolean\(profile\) && isHome\} \/>/);
+
+  const modeSwitch = read('src/components/ModeSwitch.tsx');
+  assert.match(modeSwitch, /data-tour="mode-switch"/);
+
+  const ghostTab = read('src/components/GhostTabBar.tsx');
+  assert.match(ghostTab, /data-tour=\{tab\.id\}/);
+});

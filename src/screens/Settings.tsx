@@ -96,7 +96,7 @@ export const SettingsScreen: React.FC = () => {
   const { theme: c, isDark } = useTheme();
   const navigate = useNavigate();
   const { diag, recheck, checking } = useOnlineDiagnostics();
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
 
   const [mem, setMem] = useState(() => getUserMemory());
   const [settings, setSettings] = useState(() => getSettings());
@@ -352,7 +352,7 @@ export const SettingsScreen: React.FC = () => {
               </GhostButton>
               <label
                 className="inline-flex items-center justify-center px-3.5 rounded-[12px] border text-[13px] font-semibold cursor-pointer"
-                style={{ height: 40, borderColor: isDark ? c.line : '#DDE5DF', color: c.primary }}
+                style={{ height: 40, borderColor: 'var(--border)', color: c.primary }}
               >
                 Gallery
                 <input type="file" accept="image/*" onChange={handleWebPhotoFile} className="hidden" />
@@ -657,7 +657,7 @@ export const SettingsScreen: React.FC = () => {
               value={settings.morningTime}
               onChange={(e) => handleUpdateSettings({ morningTime: e.target.value })}
               className="rounded-lg border px-2 py-1 bg-transparent"
-              style={{ borderColor: isDark ? c.line : '#DDE5DF' }}
+              style={{ borderColor: 'var(--border)' }}
             />
           </div>
         </div>
@@ -773,7 +773,12 @@ export const SettingsScreen: React.FC = () => {
             <input
               type="checkbox"
               checked={settings.darkMode}
-              onChange={(e) => handleUpdateSettings({ darkMode: e.target.checked })}
+              onChange={(e) =>
+                handleUpdateSettings({
+                  appearanceMode: e.target.checked ? 'dark' : 'light',
+                  darkMode: e.target.checked,
+                })
+              }
             />
             Dark mode
           </label>
@@ -828,7 +833,10 @@ export const SettingsScreen: React.FC = () => {
               onInstantChange={(theme, nextDark) => {
                 const savedTheme = saveThemeConfig(theme);
                 setThemeConfig(savedTheme);
-                handleUpdateSettings({ darkMode: nextDark });
+                handleUpdateSettings({
+                  appearanceMode: nextDark ? 'dark' : 'light',
+                  darkMode: nextDark,
+                });
               }}
             />
           </div>
@@ -927,7 +935,7 @@ export const SettingsScreen: React.FC = () => {
                       height: 36,
                       backgroundColor: active ? `${c.primary}1F` : 'transparent',
                       color: active ? c.primary : c.text,
-                      borderColor: active ? `${c.primary}55` : isDark ? c.line : '#DDE5DF',
+                      borderColor: active ? `${c.primary}55` : 'var(--border)',
                     }}
                   >
                     {t.label}

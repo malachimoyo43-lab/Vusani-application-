@@ -115,7 +115,7 @@ export const SellerHome: React.FC = () => {
   const firstName = useMemo(() => getFirstName(profile, 'Founder'), [profile]);
 
   const greeting = useMemo(() => getGreeting(new Date()), []);
-  const subtleBorder = isDark ? c.line : '#E4EAE5';
+  const subtleBorder = 'var(--border)';
 
   const visibleDoors = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -230,8 +230,8 @@ export const SellerHome: React.FC = () => {
 
       {/* 4. Tonal Spotlight-style search bar */}
       <div
-        className="flex items-center gap-2.5 rounded-2xl px-4 h-[48px]"
-        style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#ECEAE3' }}
+        className="flex items-center gap-2.5 rounded-2xl px-4 h-[48px] border"
+        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
       >
         <SearchIcon className="w-4 h-4 shrink-0 opacity-55" style={{ color: c.text }} />
         <input
@@ -312,8 +312,8 @@ export const SellerHome: React.FC = () => {
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <span
-                        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#ECEAE3', color: c.primary }}
+                        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
+                        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: c.primary }}
                       >
                         <Icon className="w-[18px] h-[18px]" />
                       </span>
@@ -355,8 +355,8 @@ export const SellerHome: React.FC = () => {
                       triggerHaptic('light');
                       navigate(door.path);
                     }}
-                    className="p-4 rounded-2xl text-left flex flex-col gap-3 cursor-pointer active:scale-[0.98] transition-all min-w-0 hover:opacity-85"
-                    style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF' }}
+                    className="p-4 rounded-2xl border text-left flex flex-col gap-3 cursor-pointer active:scale-[0.98] transition-all min-w-0 hover:opacity-85"
+                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
                   >
                     <span
                       className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"

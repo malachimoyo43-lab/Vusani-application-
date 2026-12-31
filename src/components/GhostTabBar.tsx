@@ -167,20 +167,16 @@ export const GhostTabBar: React.FC = () => {
               borderStyle: 'solid',
               borderColor: isReelsRoute
                 ? 'rgba(255, 255, 255, 0.22)'
-                : isDark
-                  ? 'rgba(255, 255, 255, 0.2)'
-                  : 'rgba(255, 255, 255, 0.65)',
+                : 'var(--border)',
               backgroundColor: isReelsRoute
                 ? 'rgba(10, 15, 12, 0.56)'
-                : isDark
-                  ? 'rgba(18, 22, 20, 0.72)'
-                  : 'rgba(255, 255, 255, 0.78)',
+                : 'color-mix(in srgb, var(--card) 86%, transparent)',
               backdropFilter: 'blur(26px) saturate(190%)',
               WebkitBackdropFilter: 'blur(26px) saturate(190%)',
               boxShadow: isReelsRoute
                 ? '0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
                 : isDark
-                  ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+                  ? '0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
                   : '0 10px 30px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8)',
             }}
           >
@@ -200,6 +196,7 @@ export const GhostTabBar: React.FC = () => {
                   onClick={() => handleTabPress(tab)}
                   aria-current={active ? 'page' : undefined}
                   aria-label={tab.label}
+                  data-tour={tab.id}
                   className="relative flex-1 min-w-0 min-h-[42px] flex flex-col items-center justify-center touch-manipulation select-none cursor-pointer focus:outline-none"
                   style={{
                     borderRadius: effectiveCompact ? 21 : 26,

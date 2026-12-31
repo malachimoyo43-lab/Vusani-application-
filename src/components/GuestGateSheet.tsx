@@ -70,7 +70,7 @@ export const GuestGateSheet: React.FC<GuestGateSheetProps> = ({
     }
   };
 
-  const subtleBorder = isDark ? 'rgba(255,255,255,0.12)' : '#E5E9E6';
+  const subtleBorder = 'var(--border)';
 
   return (
     <FullScreenSheet
@@ -130,7 +130,7 @@ export const GuestGateSheet: React.FC<GuestGateSheetProps> = ({
             className="grid grid-cols-2 p-1 rounded-full border"
             style={{
               borderColor: subtleBorder,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F2F4F1',
+              backgroundColor: 'var(--card)',
             }}
           >
             <button
@@ -143,8 +143,8 @@ export const GuestGateSheet: React.FC<GuestGateSheetProps> = ({
               }}
               className="h-10 rounded-full text-[13.5px] font-semibold cursor-pointer transition-colors"
               style={{
-                backgroundColor: mode === 'register' ? '#0A3D2C' : 'transparent',
-                color: mode === 'register' ? '#FFFFFF' : c.text,
+                backgroundColor: mode === 'register' ? 'var(--primary)' : 'transparent',
+                color: mode === 'register' ? 'var(--on-primary)' : 'var(--text)',
               }}
             >
               Create Account
@@ -159,8 +159,8 @@ export const GuestGateSheet: React.FC<GuestGateSheetProps> = ({
               }}
               className="h-10 rounded-full text-[13.5px] font-semibold cursor-pointer transition-colors"
               style={{
-                backgroundColor: mode === 'signin' ? '#0A3D2C' : 'transparent',
-                color: mode === 'signin' ? '#FFFFFF' : c.text,
+                backgroundColor: mode === 'signin' ? 'var(--primary)' : 'transparent',
+                color: mode === 'signin' ? 'var(--on-primary)' : 'var(--text)',
               }}
             >
               Login

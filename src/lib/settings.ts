@@ -124,7 +124,7 @@ export const DEFAULT_SETTINGS: VusaniSettings = {
   businessTipsEnabled: true,
   alwaysOfflineMode: false,
   darkMode: false,
-  appearanceMode: 'system',
+  appearanceMode: 'light',
   materialYouEnabled: false,
   materialYouSeedColor: '#6B5344',
   materialYouKeepBrandTrust: true,
@@ -132,12 +132,12 @@ export const DEFAULT_SETTINGS: VusaniSettings = {
 
 export const DEFAULT_THEME: VusaniThemeConfig = {
   primaryColor: '#0A3D2C',
-  accentColor: '#A8C61A',
+  accentColor: '#A8D81A',
   deepColor: '#062E20',
-  creamColor: '#F7F7F0',
-  darkBgColor: '#0D1310',
-  darkCardColor: '#171C19',
-  accentHoverColor: '#98B516',
+  creamColor: '#F7F5EE',
+  darkBgColor: '#0E120E',
+  darkCardColor: '#1A201A',
+  accentHoverColor: '#98C516',
   presetName: 'Forest Green',
 };
 
@@ -235,20 +235,36 @@ export function getSettings(): VusaniSettings {
   return { ...DEFAULT_SETTINGS, ...readJson<Partial<VusaniSettings>>(SETTINGS_KEY, {}) };
 }
 
+export function applyAppearanceToDocument(isDark: boolean) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  root.classList.toggle('dark', isDark);
+  root.style.colorScheme = isDark ? 'dark' : 'light';
+}
+
 export function resolveEffectiveDarkMode(settings?: Partial<VusaniSettings>): boolean {
   const s = settings || getSettings();
-  const mode = s.appearanceMode || 'system';
+  const mode = s.appearanceMode;
   if (mode === 'dark') return true;
   if (mode === 'light') return false;
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (mode === 'system') {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    return Boolean(s.darkMode);
   }
-  return Boolean(s.darkMode);
+  if (typeof localStorage !== 'undefined') {
+    const saved = localStorage.getItem('theme');
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+  }
+  return false;
 }
 
 export function syncStatusBarMeta(statusBarColor: string, isDark: boolean) {
   if (typeof document === 'undefined') return;
-  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+  applyAppearanceToDocument(isDark);
   const metas = document.querySelectorAll('meta[name="theme-color"]');
   metas.forEach((m) => {
     if (!m.getAttribute('media')) {
@@ -263,11 +279,20 @@ export function syncStatusBarMeta(statusBarColor: string, isDark: boolean) {
 
 export function saveSettings(patch: Partial<VusaniSettings>): VusaniSettings {
   const next = { ...getSettings(), ...patch };
+  if (patch.darkMode !== undefined && patch.appearanceMode === undefined) {
+    next.appearanceMode = patch.darkMode ? 'dark' : 'light';
+  }
   writeJson(SETTINGS_KEY, next);
-  if (typeof document !== 'undefined' && (patch.darkMode !== undefined || patch.appearanceMode !== undefined)) {
+  if (patch.darkMode !== undefined || patch.appearanceMode !== undefined) {
     const effDark = resolveEffectiveDarkMode(next);
-    if (effDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('theme', effDark ? 'dark' : 'light');
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    applyAppearanceToDocument(effDark);
   }
   notifySettingsChanged();
   return next;
@@ -279,13 +304,13 @@ export function applyThemeToDocument(theme: VusaniThemeConfig) {
   const slug = getThemeSlug(resolved);
   document.documentElement.dataset.vusaniTheme = slug;
   const root = document.documentElement.style;
+  root.setProperty('--primary', resolved.primaryColor);
+  root.setProperty('--accent', resolved.accentColor);
+  root.setProperty('--on-primary', '#FFFFFF');
   root.setProperty('--vusani-forest', resolved.primaryColor);
   root.setProperty('--vusani-deep', resolved.deepColor);
   root.setProperty('--vusani-lime', resolved.accentColor);
   root.setProperty('--vusani-lime-hover', resolved.accentHoverColor || resolved.accentColor);
-  root.setProperty('--vusani-cream', resolved.creamColor);
-  root.setProperty('--vusani-dark-bg', resolved.darkBgColor || '#0D1310');
-  root.setProperty('--vusani-dark-card', resolved.darkCardColor || '#171C19');
 }
 
 export function getThemeConfig(): VusaniThemeConfig {
@@ -350,12 +375,20 @@ export function markInitialSetupCompleted(
   writeJson(PICKED_FEATURES_KEY, valid);
   writeJson(THEME_PREF_KEY, theme);
   applyThemeToDocument(theme);
-  const nextSettings = { ...getSettings(), darkMode };
+  const nextSettings = {
+    ...getSettings(),
+    darkMode,
+    appearanceMode: (darkMode ? 'dark' : 'light') as 'dark' | 'light',
+  };
   writeJson(SETTINGS_KEY, nextSettings);
-  if (typeof document !== 'undefined') {
-    if (darkMode) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem('theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
   }
+  applyAppearanceToDocument(darkMode);
   writeJson(SETUP_COMPLETED_KEY, true);
   notifySettingsChanged();
 }
@@ -424,7 +457,7 @@ export function saveFunPrefs(patch: Partial<FunPrefs>): FunPrefs {
 export function resetThemeOnly() {
   writeJson(THEME_PREF_KEY, DEFAULT_THEME);
   applyThemeToDocument(DEFAULT_THEME);
-  saveSettings({ darkMode: false });
+  saveSettings({ appearanceMode: 'light', darkMode: false });
 }
 
 export function resetHomeLayoutOnly() {
@@ -446,9 +479,14 @@ export function resetAllToDefaultVusani(defaultTalkMode: TalkMode = 'friend') {
   writeJson(FUN_PREFS_KEY, DEFAULT_FUN_PREFS);
   writeJson(SETTINGS_KEY, DEFAULT_SETTINGS);
   setTalkMode(defaultTalkMode);
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.remove('dark');
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem('theme', 'light');
+    } catch {
+      // ignore
+    }
   }
+  applyAppearanceToDocument(false);
   notifySettingsChanged();
 }
 

@@ -326,7 +326,7 @@ export const EcosystemScreen: React.FC = () => {
     (b) => !priceQuery.trim() || b.item.toLowerCase().includes(priceQuery.toLowerCase())
   );
 
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
   const emergencyPct = Math.min(100, (fund.savedUsd / Math.max(1, fund.goalUsd)) * 100);
 
   return (
@@ -705,7 +705,7 @@ export const EcosystemScreen: React.FC = () => {
               </p>
               <div
                 className="h-2.5 rounded-full overflow-hidden"
-                style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9' }}
+                style={{ backgroundColor: 'var(--border)' }}
               >
                 <div
                   style={{ width: `${emergencyPct}%`, backgroundColor: c.primary }}

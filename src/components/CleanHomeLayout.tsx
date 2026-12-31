@@ -152,7 +152,10 @@ export function AvatarLayout({
 export function BottomBarLayout({ children }: { children?: ReactNode }) {
   return (
     <div className="w-full flex justify-center">
-      <nav className="inline-flex max-w-full items-center justify-around gap-3 sm:gap-6 px-5 sm:px-7 py-3 sm:py-3.5 rounded-full bg-white/60 dark:bg-[#171C19]/70 backdrop-blur-2xl border border-black/[0.06] dark:border-white/15 shadow-[0_6px_20px_rgba(0,0,0,0.08)] overflow-x-auto no-scrollbar">
+      <nav
+        className="inline-flex max-w-full items-center justify-around gap-3 sm:gap-6 px-5 sm:px-7 py-3 sm:py-3.5 rounded-full backdrop-blur-2xl border shadow-[0_6px_20px_rgba(0,0,0,0.08)] overflow-x-auto no-scrollbar"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--card) 82%, transparent)', borderColor: 'var(--border)' }}
+      >
         {children}
       </nav>
     </div>

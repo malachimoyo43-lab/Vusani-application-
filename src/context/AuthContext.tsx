@@ -153,7 +153,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const toggleTheme = useCallback(() => {
     const nextDark = !getSettings().darkMode;
-    saveSettings({ darkMode: nextDark });
+    saveSettings({ appearanceMode: nextDark ? 'dark' : 'light', darkMode: nextDark });
     setTheme(nextDark ? 'dark' : 'light');
   }, []);
 

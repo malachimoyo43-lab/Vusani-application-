@@ -193,7 +193,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   // Admin internal rider status dispatch (Admin only)
   const [adminBusyOrderId, setAdminBusyOrderId] = useState<number | null>(null);
 
-  const subtleBorder = isDark ? c.line : '#E8EDE9';
+  const subtleBorder = 'var(--border)';
 
   const loadMarketplace = useCallback(async () => {
     setLoadError(null);

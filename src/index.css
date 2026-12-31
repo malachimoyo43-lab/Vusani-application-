@@ -1,52 +1,77 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 @layer base {
   :root,
-  html[data-vusani-theme="forest"] {
+  [data-theme="light"] {
+    --bg: #F7F5EE;
+    --card: #FFFFFF;
+    --text: #141A12;
+    --muted: #6B7267;
+    --border: #E3E0D5;
+    --accent: #A8D81A;
+    --primary: #0A3D2C;
+    --on-primary: #FFFFFF;
+
     --vusani-forest: #0A3D2C;
     --vusani-deep: #062E20;
-    --vusani-lime: #A8C61A;
-    --vusani-lime-hover: #98B516;
-    --vusani-cream: #F6F6F2;
+    --vusani-lime: #A8D81A;
+    --vusani-lime-hover: #98C516;
+    --vusani-cream: var(--bg);
     --vusani-stone: #ECEAE3;
-    --vusani-brown: #6E655A;
-    --vusani-dark-bg: #0D1310;
-    --vusani-dark-card: #161B18;
-    --vusani-charcoal: #141816;
+    --vusani-brown: var(--muted);
+    --vusani-dark-bg: #0E120E;
+    --vusani-dark-card: #1A201A;
+    --vusani-charcoal: var(--text);
+  }
+
+  [data-theme="dark"],
+  html.dark {
+    --bg: #0E120E;
+    --card: #1A201A;
+    --text: #F2F4EE;
+    --muted: #9AA398;
+    --border: #2A322A;
+    --accent: #A8D81A;
+    --primary: #0A3D2C;
+    --on-primary: #FFFFFF;
+
+    --vusani-cream: var(--bg);
+    --vusani-stone: #232A23;
+    --vusani-brown: var(--muted);
+    --vusani-dark-bg: var(--bg);
+    --vusani-dark-card: var(--card);
+    --vusani-charcoal: var(--text);
   }
 
   html[data-vusani-theme="ocean"] {
+    --primary: #0369A1;
+    --accent: #7DD3FC;
+    --on-primary: #FFFFFF;
     --vusani-forest: #0369A1;
     --vusani-deep: #082F49;
     --vusani-lime: #7DD3FC;
     --vusani-lime-hover: #5BC4FA;
-    --vusani-cream: #F0F9FF;
-    --vusani-dark-bg: #071622;
-    --vusani-dark-card: #0F2436;
-    --vusani-charcoal: #0F172A;
   }
 
   html[data-vusani-theme="amber"] {
+    --primary: #B45309;
+    --accent: #FCD34D;
+    --on-primary: #FFFFFF;
     --vusani-forest: #B45309;
     --vusani-deep: #451A03;
     --vusani-lime: #FCD34D;
     --vusani-lime-hover: #FBBF24;
-    --vusani-cream: #FFFBEB;
-    --vusani-dark-bg: #1C0D04;
-    --vusani-dark-card: #29150A;
-    --vusani-charcoal: #292524;
   }
 
   html[data-vusani-theme="purple"] {
+    --primary: #6D28D9;
+    --accent: #C4B5FD;
+    --on-primary: #FFFFFF;
     --vusani-forest: #6D28D9;
     --vusani-deep: #2E1065;
     --vusani-lime: #C4B5FD;
     --vusani-lime-hover: #B39CF9;
-    --vusani-cream: #F5F3FF;
-    --vusani-dark-bg: #140B29;
-    --vusani-dark-card: #1F133B;
-    --vusani-charcoal: #1E1B4B;
   }
 
   html {
@@ -55,16 +80,19 @@
     overflow-x: clip;
     -webkit-text-size-adjust: 100%;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    background-color: var(--bg);
+    color: var(--text);
   }
 
   body,
+  #root,
   .ai-chat {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     font-size: 15px;
     line-height: 1.55;
     letter-spacing: -0.011em;
-    color: #141816;
-    background-color: var(--vusani-cream);
+    color: var(--text);
+    background-color: var(--bg);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -78,16 +106,11 @@
     max-width: 100%;
   }
 
-  html.dark body,
-  html.dark .ai-chat {
-    color: #F5F5F0;
-    background-color: var(--vusani-dark-bg);
-  }
-
   h1, h2, h3, .font-display {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     letter-spacing: -0.022em;
     text-wrap: balance;
+    color: inherit;
   }
 
   button, input, select, textarea {
@@ -100,43 +123,128 @@
   }
 }
 
-/* Global live theme bindings: switches every Vusani brand utility across all 4 themes */
+/* Global live theme bindings: switches every Vusani brand & legacy surface utility cleanly */
 @layer utilities {
-  /* Refined Vusani forest palette harmony across legacy utility classes */
-  :root .bg-\[\#0F5F2F\],
-  html[data-vusani-theme="forest"] .bg-\[\#0F5F2F\] {
-    background-color: var(--vusani-forest);
+  .bg-\[\#0A3D2C\],
+  .bg-\[\#0B3D2E\],
+  .bg-\[\#0F5F2F\] {
+    background-color: var(--primary);
   }
-  :root .text-\[\#0F5F2F\],
-  html[data-vusani-theme="forest"] .text-\[\#0F5F2F\] {
-    color: var(--vusani-forest);
+  .bg-\[\#0A3D2C\]\/10,
+  .bg-\[\#0F5F2F\]\/10 {
+    background-color: color-mix(in srgb, var(--primary) 10%, transparent);
   }
-  :root .border-\[\#0F5F2F\],
-  html[data-vusani-theme="forest"] .border-\[\#0F5F2F\] {
-    border-color: var(--vusani-forest);
+  .bg-\[\#0A3D2C\]\/5,
+  .bg-\[\#0F5F2F\]\/5 {
+    background-color: color-mix(in srgb, var(--primary) 5%, transparent);
   }
-  :root .bg-\[\#F7F7F0\],
-  html[data-vusani-theme="forest"] .bg-\[\#F7F7F0\] {
-    background-color: var(--vusani-cream);
+  .text-\[\#0A3D2C\],
+  .text-\[\#0B3D2E\],
+  .text-\[\#0F5F2F\] {
+    color: var(--primary);
   }
-  :root .border-\[\#DDE5DF\],
-  :root .border-\[\#E8EDE9\],
-  :root .border-\[\#EDF2EE\],
-  :root .border-\[\#E4EAE5\] {
-    border-color: rgba(20, 24, 22, 0.08);
+  html.dark .text-\[\#0A3D2C\],
+  [data-theme="dark"] .text-\[\#0A3D2C\],
+  html.dark .text-\[\#0F5F2F\],
+  [data-theme="dark"] .text-\[\#0F5F2F\] {
+    color: var(--accent);
   }
-  html.dark .border-\[\#DDE5DF\],
-  html.dark .border-\[\#E8EDE9\],
-  html.dark .border-\[\#EDF2EE\],
-  html.dark .border-\[\#E4EAE5\] {
-    border-color: rgba(255, 255, 255, 0.08);
+  .border-\[\#0A3D2C\],
+  .border-\[\#0B3D2E\],
+  .border-\[\#0F5F2F\] {
+    border-color: var(--primary);
   }
-  html[data-vusani-theme="forest"] .text-\[\#171C19\],
-  :root .text-\[\#171C19\] {
-    color: var(--vusani-charcoal);
+  .bg-\[\#062E20\],
+  .bg-\[\#092A1A\] {
+    background-color: var(--vusani-deep);
   }
-  html.dark .dark\:bg-\[\#171C19\] {
-    background-color: var(--vusani-dark-card);
+  .text-\[\#062E20\],
+  .text-\[\#092A1A\] {
+    color: var(--vusani-deep);
+  }
+  html.dark .text-\[\#062E20\],
+  [data-theme="dark"] .text-\[\#062E20\],
+  html.dark .text-\[\#092A1A\],
+  [data-theme="dark"] .text-\[\#092A1A\] {
+    color: var(--accent);
+  }
+  .bg-\[\#B7F36B\],
+  .bg-\[\#A8D81A\],
+  .bg-\[\#A8C61A\] {
+    background-color: var(--accent);
+  }
+  .text-\[\#B7F36B\],
+  .text-\[\#A8D81A\],
+  .text-\[\#A8C61A\],
+  html.dark .dark\:text-\[\#B7F36B\],
+  [data-theme="dark"] .dark\:text-\[\#B7F36B\],
+  html.dark .dark\:text-\[\#A8C61A\],
+  [data-theme="dark"] .dark\:text-\[\#A8C61A\] {
+    color: var(--accent);
+  }
+  .bg-\[\#F7F7F0\],
+  .bg-\[\#F7F5EE\],
+  .bg-\[\#F6F6F2\],
+  .bg-cream {
+    background-color: var(--bg);
+  }
+  .bg-\[\#f7f7f7\],
+  .bg-\[\#f3f3f3\],
+  .bg-\[\#EEEEEE\],
+  .bg-\[\#ECEAE3\] {
+    background-color: var(--vusani-stone);
+  }
+  .text-\[\#171C19\],
+  .text-\[\#141816\],
+  .text-\[\#141A12\],
+  .text-\[\#111827\],
+  .text-\[\#111\] {
+    color: var(--text);
+  }
+  .text-\[\#8A8A8A\],
+  .text-\[\#6B7267\] {
+    color: var(--muted);
+  }
+  .border-\[\#DDE5DF\],
+  .border-\[\#E8EDE9\],
+  .border-\[\#EDF2EE\],
+  .border-\[\#E4EAE5\],
+  .border-\[\#E3E0D5\],
+  .border-\[\#EEEEEE\],
+  .border-\[\#f0f0f0\] {
+    border-color: var(--border);
+  }
+  html.dark .bg-white:not([data-keep-light]),
+  [data-theme="dark"] .bg-white:not([data-keep-light]) {
+    background-color: var(--card);
+  }
+  html.dark .dark\:bg-\[\#0D1310\],
+  [data-theme="dark"] .dark\:bg-\[\#0D1310\] {
+    background-color: var(--bg);
+  }
+  html.dark .dark\:bg-\[\#171C19\],
+  [data-theme="dark"] .dark\:bg-\[\#171C19\] {
+    background-color: var(--card);
+  }
+  html.dark .dark\:bg-\[\#161B18\],
+  [data-theme="dark"] .dark\:bg-\[\#161B18\] {
+    background-color: var(--card);
+  }
+  html.dark .dark\:text-\[\#F7F7F0\],
+  [data-theme="dark"] .dark\:text-\[\#F7F7F0\],
+  html.dark .dark\:text-\[\#F5F5F0\],
+  [data-theme="dark"] .dark\:text-\[\#F5F5F0\] {
+    color: var(--text);
+  }
+  html.dark .dark\:text-\[\#F7F7F0\]\/60,
+  [data-theme="dark"] .dark\:text-\[\#F7F7F0\]\/60,
+  html.dark .dark\:text-\[\#F7F7F0\]\/65,
+  [data-theme="dark"] .dark\:text-\[\#F7F7F0\]\/65,
+  html.dark .dark\:text-\[\#F7F7F0\]\/55,
+  [data-theme="dark"] .dark\:text-\[\#F7F7F0\]\/55,
+  html.dark .dark\:text-\[\#F7F7F0\]\/50,
+  [data-theme="dark"] .dark\:text-\[\#F7F7F0\]\/50 {
+    color: var(--muted);
   }
 
   html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\] {

@@ -318,15 +318,15 @@ export const BusinessPlanGenerator: React.FC<{
       {/* Input Form & Saved List */}
       <div className="lg:col-span-5 space-y-6">
         {!isOnline && (
-          <div className="rounded-[16px] bg-white dark:bg-[#171C19] border border-[#E8EDE9] dark:border-white/10 px-4 py-3 text-[13px] font-medium flex items-center gap-2">
+          <div className="rounded-[16px] bg-[var(--card)] text-[var(--text)] border border-[#E8EDE9] dark:border-white/10 px-4 py-3 text-[13px] font-medium flex items-center gap-2">
             <WifiOff className="w-4 h-4 shrink-0" />
             Works Without Data: view &amp; edit saved plans offline; edits sync automatically when online.
           </div>
         )}
 
         {/* 6 Real Zim Business Templates (USD + ZiG) */}
-        <div className="rounded-2xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#161B18] p-5 space-y-3">
-          <p className="text-[13px] font-semibold text-[#0A3D2C] dark:text-[#A8C61A]">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-5 space-y-3">
+          <p className="text-[13px] font-semibold text-[var(--primary)] dark:text-[var(--accent)]">
             Zimbabwe Business Templates (USD + ZiG)
           </p>
           <div className="flex flex-wrap gap-2">
@@ -347,7 +347,7 @@ export const BusinessPlanGenerator: React.FC<{
                   });
                   notify(`Loaded "${tpl.label}" Zimbabwe template (USD + ZiG).`, 'info');
                 }}
-                className="px-3.5 h-[36px] rounded-full bg-[#ECEAE3] dark:bg-white/[0.07] text-[13px] font-medium hover:bg-[#0A3D2C]/10 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
+                className="px-3.5 h-[36px] rounded-full bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] text-[13px] font-medium hover:bg-[#0A3D2C]/10 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
               >
                 {tpl.label}
               </button>
@@ -355,7 +355,7 @@ export const BusinessPlanGenerator: React.FC<{
           </div>
         </div>
 
-        <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 space-y-4">
+        <form onSubmit={handleGenerate} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
           <h2 className="font-display text-lg font-semibold">Business Plan Builder</h2>
           <div className="grid sm:grid-cols-2 gap-3">
             <input
@@ -364,7 +364,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Business Name"
               value={form.businessName}
               onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
             />
             <input
               type="text"
@@ -372,7 +372,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Industry (e.g. AgriTech, Retail)"
               value={form.industry}
               onChange={(e) => setForm({ ...form, industry: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
             />
           </div>
           <div className="grid sm:grid-cols-3 gap-3">
@@ -382,12 +382,12 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Location"
               value={form.location}
               onChange={(e) => setForm({ ...form, location: e.target.value })}
-              className="sm:col-span-2 h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+              className="sm:col-span-2 h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
             />
             <select
               value={form.currency}
               onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
             >
               <option value="USD">USD</option>
               <option value="ZiG">ZiG</option>
@@ -403,7 +403,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Available Capital (e.g. $500)"
               value={form.availableCapital}
               onChange={(e) => setForm({ ...form, availableCapital: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
             />
             <input
               type="text"
@@ -411,7 +411,7 @@ export const BusinessPlanGenerator: React.FC<{
               placeholder="Target Market"
               value={form.targetMarket}
               onChange={(e) => setForm({ ...form, targetMarket: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
             />
           </div>
           <textarea
@@ -420,7 +420,7 @@ export const BusinessPlanGenerator: React.FC<{
             placeholder="Business description & core offering"
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
-            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
+            className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 py-3 text-[14px] outline-none"
           />
           <textarea
             required
@@ -428,22 +428,22 @@ export const BusinessPlanGenerator: React.FC<{
             placeholder="Key 12-month objectives"
             value={form.objectives}
             onChange={(e) => setForm({ ...form, objectives: e.target.value })}
-            className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 py-3 text-[14px] outline-none"
+            className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 py-3 text-[14px] outline-none"
           />
           <button
             type="submit"
             disabled={generating}
-            className="w-full h-[52px] rounded-[16px] bg-[#0F5F2F] hover:opacity-90 text-white font-semibold text-[14px] disabled:opacity-60 cursor-pointer"
+            className="w-full h-[52px] rounded-[16px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] font-semibold text-[14px] disabled:opacity-60 cursor-pointer"
           >
             {generating ? 'Drafting business plan...' : 'Generate Business Plan'}
           </button>
         </form>
 
-        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-5">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-5">
           <h3 className="font-display text-base font-semibold">Saved Plans ({(plans ?? []).length})</h3>
           <div className="mt-3 space-y-2 max-h-60 overflow-y-auto">
             {(plans ?? []).length === 0 ? (
-              <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">No business plans generated yet.</p>
+              <p className="text-xs text-[var(--muted)]">No business plans generated yet.</p>
             ) : (
               (plans ?? []).map((p) => (
                 <button
@@ -451,12 +451,12 @@ export const BusinessPlanGenerator: React.FC<{
                   onClick={() => setSelectedPlan(p)}
                   className={`w-full p-3 rounded-xl text-left text-xs border transition-colors ${
                     selectedPlan?.id === p.id
-                      ? 'border-[#0F5F2F] bg-[#0F5F2F]/10 font-semibold'
-                      : 'border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5'
+                      ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] font-semibold'
+                      : 'border-[var(--border)] hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
                   <p>{p.businessName}</p>
-                  <p className="text-[11px] text-[#171C19]/60 dark:text-[#F7F7F0]/60 mt-0.5">
+                  <p className="text-[11px] text-[var(--muted)] mt-0.5">
                     {p.industry} · {p.location} · {p.currency}
                   </p>
                 </button>
@@ -467,21 +467,21 @@ export const BusinessPlanGenerator: React.FC<{
       </div>
 
       {/* Editable 13-Section Viewer */}
-      <div className="lg:col-span-7 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
+      <div className="lg:col-span-7 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
         {!selectedPlan ? (
           <div className="py-16 text-center">
             <FileText className="w-10 h-10 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
             <p className="mt-3 font-display text-lg font-semibold">No Plan Selected</p>
-            <p className="text-sm text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-1">
+            <p className="text-sm text-[var(--muted)] mt-1">
               Enter your business details on the left to create an editable plan.
             </p>
           </div>
         ) : (
           <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-black/10 dark:border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
               <div>
                 <h2 className="font-display text-xl font-semibold">{selectedPlan.businessName}</h2>
-                <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">
+                <p className="text-xs text-[var(--muted)]">
                   {selectedPlan.industry} · {selectedPlan.location} · Capital: {selectedPlan.availableCapital} ({selectedPlan.currency})
                 </p>
               </div>
@@ -489,7 +489,7 @@ export const BusinessPlanGenerator: React.FC<{
                 <button
                   onClick={handleSaveEdits}
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F5F2F] text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold"
                 >
                   <Save className="w-3.5 h-3.5" />
                   {saving ? 'Saving' : 'Save Edits'}
@@ -515,7 +515,7 @@ export const BusinessPlanGenerator: React.FC<{
                       `${selectedPlan.sections.executiveSummary}\n\nStartup Budget:\n${selectedPlan.sections.startupBudget}`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F5F2F] text-[#0F5F2F] dark:text-[#B7F36B] text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F5F2F] text-[var(--primary)] dark:text-[var(--accent)] text-xs font-semibold"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   WhatsApp
@@ -526,7 +526,7 @@ export const BusinessPlanGenerator: React.FC<{
             <div className="space-y-5 max-h-[620px] overflow-y-auto pr-1">
               {SECTION_LABELS.map((sec) => (
                 <div key={sec.key} className="space-y-1.5">
-                  <label className="text-xs font-semibold text-[#0F5F2F] dark:text-[#B7F36B]">
+                  <label className="text-xs font-semibold text-[var(--primary)] dark:text-[var(--accent)]">
                     {sec.title}
                   </label>
                   <textarea
@@ -541,7 +541,7 @@ export const BusinessPlanGenerator: React.FC<{
                         },
                       })
                     }
-                    className="w-full rounded-[14px] border border-[#DDE5DF] dark:border-white/10 bg-white dark:bg-[#0D1310] p-3 text-[14px] leading-relaxed outline-none"
+                    className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] p-3 text-[14px] leading-relaxed outline-none"
                   />
                 </div>
               ))}
@@ -633,9 +633,9 @@ export const BusinessIdeaLab: React.FC<{
 
   return (
     <div className="space-y-6">
-      <form onSubmit={handleGenerate} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6">
+      <form onSubmit={handleGenerate} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
         <h2 className="font-display text-lg font-semibold">Business Idea Lab</h2>
-        <p className="text-xs text-[#171C19]/65 dark:text-[#F7F7F0]/65 mt-1">
+        <p className="text-xs text-[var(--muted)] mt-1">
           Explore practical business ideas matched to your budget, city, and skills.
         </p>
 
@@ -643,7 +643,7 @@ export const BusinessIdeaLab: React.FC<{
           <select
             value={capitalTier}
             onChange={(e) => setCapitalTier(e.target.value as 'zero' | 'low' | 'growth')}
-            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           >
             <option value="zero">Zero-Capital ($0-$20)</option>
             <option value="low">Low-Capital ($50-$500)</option>
@@ -654,28 +654,28 @@ export const BusinessIdeaLab: React.FC<{
             placeholder="Industry (e.g. Logistics, Food, Tech)"
             value={industry}
             onChange={(e) => setIndustry(e.target.value)}
-            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           />
           <input
             type="text"
             placeholder="Location (e.g. Bulawayo, Zimbabwe)"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           />
           <input
             type="text"
             placeholder="Your skills or assets"
             value={skills}
             onChange={(e) => setSkills(e.target.value)}
-            className="h-[52px] rounded-[14px] border border-[#DDE5DF] dark:border-white/15 bg-white dark:bg-[#0D1310] px-3.5 text-[14px] outline-none"
+            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
           />
         </div>
 
         <button
           type="submit"
           disabled={generating}
-          className="mt-4 px-5 h-[52px] rounded-[16px] bg-[#0F5F2F] hover:opacity-90 text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
+          className="mt-4 px-5 h-[52px] rounded-[16px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
         >
           {generating ? 'Generating ideas...' : 'Generate Ideas'}
         </button>
@@ -685,24 +685,24 @@ export const BusinessIdeaLab: React.FC<{
         <div className="rounded-2xl border border-dashed border-black/15 dark:border-white/15 p-10 text-center">
           <Lightbulb className="w-8 h-8 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
           <p className="mt-2 font-semibold text-sm">No saved ideas yet</p>
-          <p className="text-xs text-[#171C19]/60 dark:text-[#F7F7F0]/60">Generate ideas above to compare options and build a plan.</p>
+          <p className="text-xs text-[var(--muted)]">Generate ideas above to compare options and build a plan.</p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-5">
           {(ideas ?? []).map((idea) => (
-            <div key={idea.id} className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#171C19] p-6 flex flex-col justify-between">
+            <div key={idea.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-3">
-                  <p className="text-xs font-medium text-[#0F5F2F] dark:text-[#B7F36B]">
+                  <p className="text-xs font-medium text-[var(--primary)] dark:text-[var(--accent)]">
                     {idea.capitalTier.toUpperCase()} CAPITAL · {idea.location} · Est. {idea.estimatedCost}
                   </p>
-                  <button onClick={() => handleDelete(idea.id)} aria-label="Delete idea" className="text-[#171C19]/40 hover:text-red-600">
+                  <button onClick={() => handleDelete(idea.id)} aria-label="Delete idea" className="text-[var(--muted)] hover:text-red-600">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
                 <h3 className="font-display text-lg font-semibold mt-2">{idea.title}</h3>
-                <p className="text-sm text-[#171C19]/75 dark:text-[#F7F7F0]/75 mt-2 leading-relaxed">{idea.description}</p>
-                <div className="mt-4 pt-3 border-t border-black/10 dark:border-white/10 space-y-1 text-xs text-[#171C19]/70 dark:text-[#F7F7F0]/70">
+                <p className="text-sm text-[var(--text)] opacity-80 mt-2 leading-relaxed">{idea.description}</p>
+                <div className="mt-4 pt-3 border-t border-[var(--border)] space-y-1 text-xs text-[var(--muted)]">
                   <p><strong>Target Market:</strong> {idea.targetMarket}</p>
                   <p><strong>Revenue Model:</strong> {idea.revenueModel}</p>
                   <p><strong>Monetisation:</strong> {idea.monetisation}</p>
@@ -710,7 +710,7 @@ export const BusinessIdeaLab: React.FC<{
               </div>
               <button
                 onClick={() => onTurnIntoPlan(idea)}
-                className="mt-5 w-full h-[52px] rounded-[16px] bg-[#0F5F2F] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
+                className="mt-5 w-full h-[52px] rounded-[16px] bg-[var(--primary)] text-[var(--on-primary)] text-[14px] font-semibold inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
               >
                 Create Business Plan
                 <ArrowRight className="w-3.5 h-3.5" />

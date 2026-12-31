@@ -15,12 +15,12 @@ import type { SubdivisionId } from '../lib/brand.ts';
 import { VusaniLogo } from './VusaniLogo.tsx';
 import { MaskRise } from './MotionPrimitives.tsx';
 
-function surfaceColors(isDark: boolean, cardColor: string, lineColor: string) {
+function surfaceColors(_isDark: boolean, _cardColor: string, _lineColor: string) {
   return {
-    cardBg: isDark ? cardColor : '#FFFFFF',
-    cardBorder: isDark ? lineColor : 'rgba(20, 24, 22, 0.08)',
-    inputBg: isDark ? cardColor : '#FFFFFF',
-    inputBorder: isDark ? lineColor : 'rgba(20, 24, 22, 0.13)',
+    cardBg: 'var(--card)',
+    cardBorder: 'var(--border)',
+    inputBg: 'var(--card)',
+    inputBorder: 'var(--border)',
   };
 }
 

@@ -120,18 +120,18 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
         }
       : variant === 'primary'
         ? {
-            bg: 'rgba(10, 61, 44, 0.08)',
-            fill: '#0A3D2C',
-            text: '#0A3D2C',
-            activeText: '#FFFFFF',
-            border: 'rgba(10, 61, 44, 0.28)',
+            bg: 'color-mix(in srgb, var(--primary) 10%, transparent)',
+            fill: 'var(--primary)',
+            text: 'var(--primary)',
+            activeText: 'var(--on-primary)',
+            border: 'color-mix(in srgb, var(--primary) 30%, transparent)',
           }
         : {
-            bg: 'rgba(0, 0, 0, 0.05)',
-            fill: '#171A18',
-            text: '#171A18',
-            activeText: '#FFFFFF',
-            border: 'rgba(0, 0, 0, 0.16)',
+            bg: 'var(--card)',
+            fill: 'var(--text)',
+            text: 'var(--text)',
+            activeText: 'var(--bg)',
+            border: 'var(--border)',
           };
 
   const displayLabel = confirmedFlash

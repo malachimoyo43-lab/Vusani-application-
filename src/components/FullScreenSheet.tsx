@@ -79,8 +79,8 @@ export const FullScreenSheet: React.FC<FullScreenSheetProps> = ({
   if (!open) return null;
 
   const zIndex = layer === 'modal' ? LAYERS.modal : LAYERS.sheet;
-  const solidBg = isDark ? '#0D1310' : '#FFFFFF';
-  const subtleBorder = isDark ? 'rgba(255,255,255,0.1)' : '#E5E9E6';
+  const solidBg = 'var(--bg)';
+  const subtleBorder = 'var(--border)';
 
   const sheetNode = (
     <div
