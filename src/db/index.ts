@@ -79,8 +79,14 @@ export async function assertRequiredSchema(): Promise<void> {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const sqlPortRaw = process.env.SQL_PORT?.trim();
+    const sqlPort =
+      sqlPortRaw && /^\d+$/.test(sqlPortRaw) && Number(sqlPortRaw) > 0 && Number(sqlPortRaw) <= 65535
+        ? Number(sqlPortRaw)
+        : undefined;
     global._postgresPool = new Pool({
       host: process.env.SQL_HOST,
+      ...(sqlPort ? { port: sqlPort } : {}),
       user: process.env.SQL_USER,
       password: process.env.SQL_PASSWORD,
       database: process.env.SQL_DB_NAME,
