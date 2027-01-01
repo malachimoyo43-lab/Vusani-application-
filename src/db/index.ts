@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
+import { formatMaskedDbTarget, resolveDbConfig } from './config.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
@@ -84,24 +85,32 @@ export async function assertRequiredSchema(): Promise<void> {
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const sqlPortRaw = process.env.SQL_PORT?.trim();
-    const sqlPort =
-      sqlPortRaw && /^\d+$/.test(sqlPortRaw) && Number(sqlPortRaw) > 0 && Number(sqlPortRaw) <= 65535
-        ? Number(sqlPortRaw)
-        : undefined;
-    global._postgresPool = new Pool({
-      host: process.env.SQL_HOST,
-      ...(sqlPort ? { port: sqlPort } : {}),
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
-      ssl: sqlSsl(),
+    const dbConfig = resolveDbConfig();
+    console.log(formatMaskedDbTarget(dbConfig.target));
+
+    const basePoolOpts = {
       max: 10,
       connectionTimeoutMillis: 15000,
       idleTimeoutMillis: 15000,
       keepAlive: true,
       keepAliveInitialDelayMillis: 10000,
-    });
+    };
+
+    global._postgresPool =
+      dbConfig.source === 'DATABASE_URL'
+        ? new Pool({
+            connectionString: dbConfig.url,
+            ...basePoolOpts,
+          })
+        : new Pool({
+            host: dbConfig.host,
+            ...(dbConfig.port ? { port: dbConfig.port } : {}),
+            user: dbConfig.user,
+            password: dbConfig.password,
+            database: dbConfig.database,
+            ssl: sqlSsl(),
+            ...basePoolOpts,
+          });
 
     global._postgresPool.on('error', (err) => {
       if (isTransientDbConnectionError(err)) {
