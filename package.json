@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.mjs",
-    "verify:android": "node scripts/verify-android-release.mjs"
+    "verify:android": "node scripts/verify-android-release.mjs",
+    "db:push": "drizzle-kit push"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

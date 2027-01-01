@@ -1,4 +1,4 @@
-import { createPool } from './index.ts';
+import { createPool, withDbRetry } from './index.ts';
 
 /**
  * Startup & admin database integrity + migration version verifier (V6 Problems 9 & 10).
@@ -55,31 +55,32 @@ export interface DatabaseIntegrityReport {
 
 export async function verifyDatabaseIntegrity(): Promise<DatabaseIntegrityReport> {
   const pool = createPool();
+  const queryWithRetry = <T extends Record<string, any>>(sqlText: string) =>
+    withDbRetry(() => pool.query<T>(sqlText), 3, 400);
 
-  const [colsRes, constraintsRes, uniqueIdxRes, fkRes, migTableRes] = await Promise.all([
-    pool.query<{ table_name: string; column_name: string }>(
-      `SELECT table_name, column_name
-       FROM information_schema.columns
-       WHERE table_schema = 'public'`
-    ),
-    pool.query<{ conname: string }>(
-      `SELECT conname FROM pg_constraint WHERE contype = 'c'`
-    ),
-    pool.query<{ tablename: string; indexdef: string }>(
-      `SELECT tablename, indexdef
-       FROM pg_indexes
-       WHERE schemaname = 'public' AND indexdef ILIKE '%UNIQUE%'`
-    ),
-    pool.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM pg_constraint WHERE contype = 'f'`
-    ),
-    pool.query<{ exists: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM information_schema.tables
-         WHERE table_schema = 'public' AND table_name = 'schema_migrations'
-       ) AS exists`
-    ),
-  ]);
+  // Run sequentially to avoid bursting multiple simultaneous connections during cold start / scale-to-zero wake-up.
+  const colsRes = await queryWithRetry<{ table_name: string; column_name: string }>(
+    `SELECT table_name, column_name
+     FROM information_schema.columns
+     WHERE table_schema = 'public'`
+  );
+  const constraintsRes = await queryWithRetry<{ conname: string }>(
+    `SELECT conname FROM pg_constraint WHERE contype = 'c'`
+  );
+  const uniqueIdxRes = await queryWithRetry<{ tablename: string; indexdef: string }>(
+    `SELECT tablename, indexdef
+     FROM pg_indexes
+     WHERE schemaname = 'public' AND indexdef ILIKE '%UNIQUE%'`
+  );
+  const fkRes = await queryWithRetry<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM pg_constraint WHERE contype = 'f'`
+  );
+  const migTableRes = await queryWithRetry<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'schema_migrations'
+     ) AS exists`
+  );
 
   const colSet = new Set(colsRes.rows.map((r) => `${r.table_name}.${r.column_name}`));
   const missingColumns = REQUIRED_COLUMNS
@@ -103,7 +104,7 @@ export async function verifyDatabaseIntegrity(): Promise<DatabaseIntegrityReport
   const migrationTableExists = Boolean(migTableRes.rows[0]?.exists);
   let recordedMigrations: string[] = [];
   if (migrationTableExists) {
-    const migRows = await pool.query<{ version: string }>(
+    const migRows = await queryWithRetry<{ version: string }>(
       `SELECT version FROM schema_migrations ORDER BY id ASC`
     );
     recordedMigrations = migRows.rows.map((r) => r.version);

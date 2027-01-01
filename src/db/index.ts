@@ -67,8 +67,13 @@ const REQUIRED_SCHEMA_TABLES = [
 
 export async function assertRequiredSchema(): Promise<void> {
   const pool = createPool();
-  const res = await pool.query<{ table_name: string }>(
-    `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
+  const res = await withDbRetry(
+    () =>
+      pool.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
+      ),
+    3,
+    400
   );
   const existing = new Set(res.rows.map((r) => r.table_name));
   const missing = REQUIRED_SCHEMA_TABLES.filter((t) => !existing.has(t));
