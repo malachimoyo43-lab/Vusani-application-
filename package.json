@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.mjs",
     "verify:android": "node scripts/verify-android-release.mjs",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:check": "tsx scripts/check-required-tables.ts"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
