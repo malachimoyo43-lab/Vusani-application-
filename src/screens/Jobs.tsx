@@ -160,58 +160,70 @@ export const JobsScreen: React.FC = () => {
       <Tabs items={CITY_CHIPS} value={cityFilter} setValue={setCityFilter} />
 
       {editingProfile && (
-        <div
-          className="rounded-[20px] p-5 space-y-4 border"
-          style={{ backgroundColor: c.card, borderColor: c.line }}
-        >
-          <h2 className="text-[17px] font-semibold" style={{ color: c.text }}>
+        <div className="space-y-3 py-2">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
             My Job Profile
-          </h2>
+          </p>
           <div className="grid sm:grid-cols-3 gap-3">
-            <input
-              value={seeker.fullName}
-              onChange={(e) => setSeeker({ ...seeker, fullName: e.target.value })}
-              placeholder="Full Name"
-              style={{ backgroundColor: c.bg, color: c.text, borderColor: c.line }}
-              className="rounded-xl border px-3 py-2.5 text-[14px]"
-            />
-            <input
-              value={seeker.phone}
-              onChange={(e) => setSeeker({ ...seeker, phone: e.target.value })}
-              placeholder="WhatsApp Phone"
-              style={{ backgroundColor: c.bg, color: c.text, borderColor: c.line }}
-              className="rounded-xl border px-3 py-2.5 text-[14px]"
-            />
-            <select
-              value={seeker.city}
-              onChange={(e) => setSeeker({ ...seeker, city: e.target.value as JobCity })}
-              style={{ backgroundColor: c.bg, color: c.text, borderColor: c.line }}
-              className="rounded-xl border px-3 py-2.5 text-[14px]"
-            >
-              {ZIM_CITIES.map((city) => (
-                <option key={city} value={city}>
-                  {city}
-                </option>
-              ))}
-            </select>
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: c.grey }}>Full Name</label>
+              <input
+                value={seeker.fullName}
+                onChange={(e) => setSeeker({ ...seeker, fullName: e.target.value })}
+                placeholder="Full Name"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: c.grey }}>WhatsApp Phone</label>
+              <input
+                value={seeker.phone}
+                onChange={(e) => setSeeker({ ...seeker, phone: e.target.value })}
+                placeholder="WhatsApp Phone"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: c.grey }}>City</label>
+              <select
+                value={seeker.city}
+                onChange={(e) => setSeeker({ ...seeker, city: e.target.value as JobCity })}
+                style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+              >
+                {ZIM_CITIES.map((city) => (
+                  <option key={city} value={city}>
+                    {city}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
-            <input
-              value={seeker.skills}
-              onChange={(e) => setSeeker({ ...seeker, skills: e.target.value })}
-              placeholder="Skills"
-              style={{ backgroundColor: c.bg, color: c.text, borderColor: c.line }}
-              className="rounded-xl border px-3 py-2.5 text-[14px]"
-            />
-            <input
-              value={seeker.experience}
-              onChange={(e) => setSeeker({ ...seeker, experience: e.target.value })}
-              placeholder="Short Experience"
-              style={{ backgroundColor: c.bg, color: c.text, borderColor: c.line }}
-              className="rounded-xl border px-3 py-2.5 text-[14px]"
-            />
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: c.grey }}>Skills</label>
+              <input
+                value={seeker.skills}
+                onChange={(e) => setSeeker({ ...seeker, skills: e.target.value })}
+                placeholder="Skills"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: c.grey }}>Short Experience</label>
+              <input
+                value={seeker.experience}
+                onChange={(e) => setSeeker({ ...seeker, experience: e.target.value })}
+                placeholder="Short Experience"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+              />
+            </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-3">
+          <div className="flex flex-col sm:flex-row gap-3 pt-1">
             <Btn
               label="Save profile"
               onPress={() => {
@@ -229,104 +241,109 @@ export const JobsScreen: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-col">
-        {filtered.map((job, idx) => {
-          const auth = checkSingleJobAuthenticity(job);
-          const alreadyApplied = apps.some((a) => a.jobId === job.id);
-          return (
-            <div
-              key={job.id}
-              className={`py-5 border-b space-y-3 ${
-                idx < MOTION.staggerMaxItems ? 'motion-stagger-item' : 'motion-stagger-instant'
-              }`}
-              style={{ borderBottomColor: c.line, ...getStaggerStyle(idx) }}
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[13px]" style={{ color: c.grey }}>
-                    <span>{job.companyName}</span>
-                    {job.companyVerified && (
-                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: c.primary }} />
-                    )}
-                    <span>·</span>
-                    <span>{job.city}</span>
-                    <span>·</span>
-                    <span>{job.jobType}</span>
+      {loading ? (
+        <p className="text-[15px] py-2" style={{ color: c.grey }}>
+          Loading jobs...
+        </p>
+      ) : filtered.length === 0 ? (
+        <p className="text-[15px] py-2" style={{ color: c.grey }}>
+          No jobs found. Try another search or city, or post the first opening.
+        </p>
+      ) : (
+        <div className="space-y-6 pt-2">
+          {filtered.map((job, idx) => {
+            const auth = checkSingleJobAuthenticity(job);
+            const alreadyApplied = apps.some((a) => a.jobId === job.id);
+            return (
+              <div
+                key={job.id}
+                className={`space-y-2.5 ${
+                  idx < MOTION.staggerMaxItems ? 'motion-stagger-item' : 'motion-stagger-instant'
+                }`}
+                style={getStaggerStyle(idx)}
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[13px]" style={{ color: c.grey }}>
+                      <span>{job.companyName}</span>
+                      {job.companyVerified && (
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: c.primary }} />
+                      )}
+                      <span>·</span>
+                      <span>{job.city}</span>
+                      <span>·</span>
+                      <span>{job.jobType}</span>
+                    </div>
+                    <h3 className="text-[17px] leading-[23px] font-medium mt-0.5" style={{ color: c.text }}>
+                      {job.title}
+                    </h3>
                   </div>
-                  <h3 className="text-[17px] leading-[24px] font-semibold mt-0.5" style={{ color: c.text }}>
-                    {job.title}
-                  </h3>
+                  <span
+                    className="text-[15px] font-semibold tabular-nums shrink-0"
+                    style={{ color: c.primary }}
+                  >
+                    ${job.salaryUsd}/{job.salaryPeriod}
+                  </span>
                 </div>
-                <span
-                  className="text-[15px] font-semibold tabular-nums shrink-0"
-                  style={{ color: c.primary }}
-                >
-                  ${job.salaryUsd}/{job.salaryPeriod}
-                </span>
-              </div>
 
-              <p className="text-[14px] leading-[21px]" style={{ color: c.grey }}>
-                {job.description}
-              </p>
+                <p className="text-[15px] leading-[21px]" style={{ color: c.grey }}>
+                  {job.description}
+                </p>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <button
+                      type="button"
+                      disabled={alreadyApplied || job.status === 'filled'}
+                      onClick={() => setSelectedJob(job)}
+                      style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                      className="h-9 px-4 rounded-[10px] text-[14px] font-semibold disabled:opacity-40 cursor-pointer"
+                    >
+                      {alreadyApplied ? 'Applied' : 'Apply'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsApp(
+                          job.whatsappPhone,
+                          `Hello ${job.companyName}, I saw the "${job.title}" job on Vusani and I would like to apply. My name is ${seeker.fullName || 'a Vusani applicant'}.`
+                        )
+                      }
+                      style={{ color: c.text }}
+                      className="text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <MessageCircle className="w-4 h-4" style={{ color: c.primary }} />
+                      WhatsApp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        notify(
+                          `${auth.status === 'safe' ? 'Looks real:' : 'Check carefully:'} ${auth.reasons.join(' ')}`,
+                          auth.status === 'danger' ? 'error' : 'info'
+                        )
+                      }
+                      style={{ color: c.grey }}
+                      className="text-[14px] font-medium cursor-pointer"
+                    >
+                      Check
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    disabled={alreadyApplied || job.status === 'filled'}
-                    onClick={() => setSelectedJob(job)}
-                    style={{ backgroundColor: c.primary, color: c.onPrimary }}
-                    className="h-9 px-5 rounded-full text-[13px] font-semibold disabled:opacity-40 cursor-pointer"
-                  >
-                    {alreadyApplied ? 'Applied' : 'Apply'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openWhatsApp(
-                        job.whatsappPhone,
-                        `Hello ${job.companyName}, I saw the "${job.title}" job on Vusani and I would like to apply. My name is ${seeker.fullName || 'a Vusani applicant'}.`
-                      )
-                    }
-                    style={{ color: c.text }}
-                    className="text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <MessageCircle className="w-4 h-4" style={{ color: c.primary }} />
-                    WhatsApp
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      notify(
-                        `${auth.status === 'safe' ? 'Looks real:' : 'Check carefully:'} ${auth.reasons.join(' ')}`,
-                        auth.status === 'danger' ? 'error' : 'info'
-                      )
-                    }
+                    onClick={() => handleReportScam(job.id)}
                     style={{ color: c.grey }}
-                    className="text-[13px] font-medium cursor-pointer"
+                    className="text-[13px] inline-flex items-center gap-1 hover:text-red-600 cursor-pointer"
                   >
-                    Check
+                    <Flag className="w-3.5 h-3.5" /> Report
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleReportScam(job.id)}
-                  style={{ color: c.grey }}
-                  className="text-[12px] inline-flex items-center gap-1 hover:text-red-600 cursor-pointer"
-                >
-                  <Flag className="w-3 h-3" /> Report
-                </button>
               </div>
-            </div>
-          );
-        })}
-
-        {loading && <Row title="Loading jobs..." sub="Fetching live postings" />}
-        {!loading && filtered.length === 0 && (
-          <Row title="No jobs found" sub="Try another search or city, or post the first opening" />
-        )}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {selectedJob && (
         <div
@@ -334,23 +351,25 @@ export const JobsScreen: React.FC = () => {
           onClick={() => setSelectedJob(null)}
         >
           <div
-            style={{ backgroundColor: c.bg, borderColor: c.line }}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[20px] border p-5 sm:p-6 space-y-4"
+            style={{ backgroundColor: c.card }}
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[16px] p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-[20px] font-semibold" style={{ color: c.text }}>
-              Apply — {selectedJob.title}
-            </h3>
-            <p className="text-[14px]" style={{ color: c.grey }}>
-              {selectedJob.companyName} · {selectedJob.city}
-            </p>
+            <div className="space-y-1">
+              <h3 className="text-[20px] font-semibold" style={{ color: c.text }}>
+                Apply — {selectedJob.title}
+              </h3>
+              <p className="text-[15px]" style={{ color: c.grey }}>
+                {selectedJob.companyName} · {selectedJob.city}
+              </p>
+            </div>
             <textarea
               rows={3}
               value={applyNote}
               onChange={(e) => setApplyNote(e.target.value)}
               placeholder={`Short note for ${selectedJob.companyName}...`}
-              style={{ backgroundColor: c.card, color: c.text, borderColor: c.line }}
-              className="w-full rounded-[16px] border p-3 text-[14px] focus:outline-none"
+              style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
+              className="w-full rounded-[10px] p-3 text-[15px] focus:outline-none"
             />
             <div className="flex flex-col sm:flex-row gap-3">
               <Btn

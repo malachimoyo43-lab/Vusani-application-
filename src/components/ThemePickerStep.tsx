@@ -14,6 +14,7 @@ import {
   type AppearanceMode,
 } from '../lib/brand.ts';
 import { VusaniLogo } from './VusaniLogo.tsx';
+import { ToggleSwitch } from './ToggleSwitch.tsx';
 
 export interface ThemePickerStepProps {
   pickedFeatureIds: string[];
@@ -29,7 +30,7 @@ export interface ThemePickerStepProps {
 }
 
 const PRESET_META: Record<'forest' | 'ocean' | 'amber' | 'purple', string> = {
-  forest: 'Brand forest & lime',
+  forest: 'Warm ink, cream & clay',
   ocean: 'Deep ocean & cyan',
   amber: 'Dark amber & gold',
   purple: 'Deep violet & lilac',
@@ -297,11 +298,10 @@ export const ThemePickerStep: React.FC<ThemePickerStepProps> = ({
               </p>
             </div>
           </div>
-          <input
-            type="checkbox"
+          <ToggleSwitch
             checked={materialYouEnabled}
-            onChange={(e) => toggleMaterialYou(e.target.checked)}
-            className="w-4 h-4 cursor-pointer"
+            onChange={(next) => toggleMaterialYou(next)}
+            label="Material You Dynamic Colour"
           />
         </div>
 

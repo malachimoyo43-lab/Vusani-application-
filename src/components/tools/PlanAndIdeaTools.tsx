@@ -60,19 +60,19 @@ interface BusinessIdeaRecord {
 }
 
 const SECTION_LABELS: Array<{ key: keyof PlanSections; title: string }> = [
-  { key: 'executiveSummary', title: '1. Executive Summary' },
-  { key: 'businessDescription', title: '2. Business Description' },
-  { key: 'productsServices', title: '3. Products and Services' },
-  { key: 'marketResearch', title: '4. Market Research' },
-  { key: 'targetCustomers', title: '5. Target Customers' },
-  { key: 'competitorAnalysis', title: '6. Competitor Analysis' },
-  { key: 'marketingStrategy', title: '7. Marketing Strategy' },
-  { key: 'operationsPlan', title: '8. Operations Plan' },
-  { key: 'managementStructure', title: '9. Management Structure' },
-  { key: 'financialProjections', title: '10. Financial Projections' },
-  { key: 'startupBudget', title: '11. Startup Budget' },
-  { key: 'riskAnalysis', title: '12. Risk Analysis' },
-  { key: 'growthStrategy', title: '13. Growth Strategy' },
+  { key: 'executiveSummary', title: 'Executive Summary' },
+  { key: 'businessDescription', title: 'Business Description' },
+  { key: 'productsServices', title: 'Products and Services' },
+  { key: 'marketResearch', title: 'Market Research' },
+  { key: 'targetCustomers', title: 'Target Customers' },
+  { key: 'competitorAnalysis', title: 'Competitor Analysis' },
+  { key: 'marketingStrategy', title: 'Marketing Strategy' },
+  { key: 'operationsPlan', title: 'Operations Plan' },
+  { key: 'managementStructure', title: 'Management Structure' },
+  { key: 'financialProjections', title: 'Financial Projections' },
+  { key: 'startupBudget', title: 'Startup Budget' },
+  { key: 'riskAnalysis', title: 'Risk Analysis' },
+  { key: 'growthStrategy', title: 'Growth Strategy' },
 ];
 
 const ZIM_BUSINESS_TEMPLATES = [
@@ -313,23 +313,24 @@ export const BusinessPlanGenerator: React.FC<{
     );
   };
 
+  const fieldClass = 'w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 text-[16px] outline-none border-0';
   return (
     <div className="grid lg:grid-cols-12 gap-6">
       {/* Input Form & Saved List */}
       <div className="lg:col-span-5 space-y-6">
         {!isOnline && (
-          <div className="rounded-[16px] bg-[var(--card)] text-[var(--text)] border border-[#E8EDE9] dark:border-white/10 px-4 py-3 text-[13px] font-medium flex items-center gap-2">
+          <p className="px-1 text-[15px] text-[var(--muted)] flex items-center gap-2">
             <WifiOff className="w-4 h-4 shrink-0" />
-            Works Without Data: view &amp; edit saved plans offline; edits sync automatically when online.
-          </div>
+            Offline mode: saved plans remain editable and sync later.
+          </p>
         )}
 
-        {/* 6 Real Zim Business Templates (USD + ZiG) */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-5 space-y-3">
-          <p className="text-[13px] font-semibold text-[var(--primary)] dark:text-[var(--accent)]">
-            Zimbabwe Business Templates (USD + ZiG)
+        {/* Zimbabwe Business Templates */}
+        <div className="space-y-2">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+            Templates (USD + ZiG)
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="text-[var(--text)] space-y-1">
             {ZIM_BUSINESS_TEMPLATES.map((tpl) => (
               <button
                 key={tpl.label}
@@ -345,188 +346,219 @@ export const BusinessPlanGenerator: React.FC<{
                     targetMarket: tpl.targetMarket,
                     description: tpl.description,
                   });
-                  notify(`Loaded "${tpl.label}" Zimbabwe template (USD + ZiG).`, 'info');
+                  notify(`Loaded "${tpl.label}" template.`, 'info');
                 }}
-                className="px-3.5 h-[36px] rounded-full bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] text-[13px] font-medium hover:bg-[#0A3D2C]/10 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
+                className="w-full py-2.5 flex items-center justify-between text-left text-[17px] hover:opacity-80 cursor-pointer"
               >
-                {tpl.label}
+                <span>{tpl.label}</span>
+                <span className="text-[14px] text-[var(--muted)]">{tpl.industry}</span>
               </button>
             ))}
           </div>
         </div>
 
-        <form onSubmit={handleGenerate} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
-          <h2 className="font-display text-lg font-semibold">Business Plan Builder</h2>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              required
-              placeholder="Business Name"
-              value={form.businessName}
-              onChange={(e) => setForm({ ...form, businessName: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Industry (e.g. AgriTech, Retail)"
-              value={form.industry}
-              onChange={(e) => setForm({ ...form, industry: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-            />
-          </div>
-          <div className="grid sm:grid-cols-3 gap-3">
-            <input
-              type="text"
-              required
-              placeholder="Location"
-              value={form.location}
-              onChange={(e) => setForm({ ...form, location: e.target.value })}
-              className="sm:col-span-2 h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-            />
-            <select
-              value={form.currency}
-              onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
+        <form onSubmit={handleGenerate} className="space-y-4 pt-2">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+            Business Plan Builder
+          </p>
+          <div className="text-[var(--text)] space-y-3">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">Business name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Business name"
+                  value={form.businessName}
+                  onChange={(e) => setForm({ ...form, businessName: e.target.value })}
+                  className={fieldClass}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">Industry</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Industry"
+                  value={form.industry}
+                  onChange={(e) => setForm({ ...form, industry: e.target.value })}
+                  className={fieldClass}
+                />
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2 space-y-1">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">Location</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Location"
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  className={fieldClass}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">Currency</label>
+                <select
+                  value={form.currency}
+                  onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                  className={fieldClass}
+                >
+                  <option value="USD">USD</option>
+                  <option value="ZiG">ZiG</option>
+                  <option value="ZAR">ZAR</option>
+                  <option value="GBP">GBP</option>
+                  <option value="EUR">EUR</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">Capital</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Capital (e.g. $500)"
+                  value={form.availableCapital}
+                  onChange={(e) => setForm({ ...form, availableCapital: e.target.value })}
+                  className={fieldClass}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">Target market</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Target market"
+                  value={form.targetMarket}
+                  onChange={(e) => setForm({ ...form, targetMarket: e.target.value })}
+                  className={fieldClass}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[12px] font-medium text-[var(--muted)]">Business description</label>
+              <textarea
+                required
+                rows={2}
+                placeholder="Business description & core offering"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="w-full rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 py-3 text-[16px] outline-none border-0"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[12px] font-medium text-[var(--muted)]">12-month objectives</label>
+              <textarea
+                required
+                rows={2}
+                placeholder="Key 12-month objectives"
+                value={form.objectives}
+                onChange={(e) => setForm({ ...form, objectives: e.target.value })}
+                className="w-full rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 py-3 text-[16px] outline-none border-0"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={generating}
+              className="w-full h-[48px] rounded-[12px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] font-semibold text-[16px] disabled:opacity-60 cursor-pointer"
             >
-              <option value="USD">USD</option>
-              <option value="ZiG">ZiG</option>
-              <option value="ZAR">ZAR</option>
-              <option value="GBP">GBP</option>
-              <option value="EUR">EUR</option>
-            </select>
+              {generating ? 'Drafting business plan...' : 'Generate Business Plan'}
+            </button>
           </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              required
-              placeholder="Available Capital (e.g. $500)"
-              value={form.availableCapital}
-              onChange={(e) => setForm({ ...form, availableCapital: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Target Market"
-              value={form.targetMarket}
-              onChange={(e) => setForm({ ...form, targetMarket: e.target.value })}
-              className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-            />
-          </div>
-          <textarea
-            required
-            rows={2}
-            placeholder="Business description & core offering"
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-            className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 py-3 text-[14px] outline-none"
-          />
-          <textarea
-            required
-            rows={2}
-            placeholder="Key 12-month objectives"
-            value={form.objectives}
-            onChange={(e) => setForm({ ...form, objectives: e.target.value })}
-            className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 py-3 text-[14px] outline-none"
-          />
-          <button
-            type="submit"
-            disabled={generating}
-            className="w-full h-[52px] rounded-[16px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] font-semibold text-[14px] disabled:opacity-60 cursor-pointer"
-          >
-            {generating ? 'Drafting business plan...' : 'Generate Business Plan'}
-          </button>
         </form>
 
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-5">
-          <h3 className="font-display text-base font-semibold">Saved Plans ({(plans ?? []).length})</h3>
-          <div className="mt-3 space-y-2 max-h-60 overflow-y-auto">
-            {(plans ?? []).length === 0 ? (
-              <p className="text-xs text-[var(--muted)]">No business plans generated yet.</p>
-            ) : (
-              (plans ?? []).map((p) => (
+        <div className="space-y-2 pt-2">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+            Saved Plans ({(plans ?? []).length})
+          </p>
+          {(plans ?? []).length === 0 ? (
+            <p className="text-[15px] text-[var(--muted)]">No business plans yet.</p>
+          ) : (
+            <div className="text-[var(--text)] max-h-60 overflow-y-auto space-y-2">
+              {(plans ?? []).map((p) => (
                 <button
                   key={p.id}
+                  type="button"
                   onClick={() => setSelectedPlan(p)}
-                  className={`w-full p-3 rounded-xl text-left text-xs border transition-colors ${
-                    selectedPlan?.id === p.id
-                      ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] font-semibold'
-                      : 'border-[var(--border)] hover:bg-black/5 dark:hover:bg-white/5'
-                  }`}
+                  className="w-full py-2 text-left cursor-pointer hover:opacity-80"
+                  style={{
+                    color: selectedPlan?.id === p.id ? 'var(--primary)' : 'var(--text)',
+                  }}
                 >
-                  <p>{p.businessName}</p>
-                  <p className="text-[11px] text-[var(--muted)] mt-0.5">
+                  <p className="text-[17px] leading-[22px]" style={{ fontWeight: selectedPlan?.id === p.id ? 600 : 400 }}>{p.businessName}</p>
+                  <p className="text-[14px] text-[var(--muted)] mt-0.5">
                     {p.industry} · {p.location} · {p.currency}
                   </p>
                 </button>
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Editable 13-Section Viewer */}
-      <div className="lg:col-span-7 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
+      {/* Editable Viewer */}
+      <div className="lg:col-span-7 space-y-5">
         {!selectedPlan ? (
-          <div className="py-16 text-center">
-            <FileText className="w-10 h-10 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
-            <p className="mt-3 font-display text-lg font-semibold">No Plan Selected</p>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Enter your business details on the left to create an editable plan.
-            </p>
-          </div>
+          <p className="text-[15px] text-[var(--muted)] px-1 py-4">
+            Create or select a business plan to edit and export.
+          </p>
         ) : (
           <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
               <div>
-                <h2 className="font-display text-xl font-semibold">{selectedPlan.businessName}</h2>
-                <p className="text-xs text-[var(--muted)]">
-                  {selectedPlan.industry} · {selectedPlan.location} · Capital: {selectedPlan.availableCapital} ({selectedPlan.currency})
+                <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">{selectedPlan.businessName}</h2>
+                <p className="text-[15px] text-[var(--muted)]">
+                  {selectedPlan.industry} · {selectedPlan.location} · {selectedPlan.availableCapital} ({selectedPlan.currency})
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
+                  type="button"
                   onClick={handleSaveEdits}
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-4 h-[40px] rounded-[10px] bg-[var(--primary)] text-[var(--on-primary)] text-[15px] font-semibold cursor-pointer"
                 >
-                  <Save className="w-3.5 h-3.5" />
+                  <Save className="w-4 h-4" />
                   {saving ? 'Saving' : 'Save Edits'}
                 </button>
                 <button
+                  type="button"
                   onClick={handleExportPDF}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/15 dark:border-white/15 text-xs font-semibold"
+                  className="inline-flex items-center gap-1 text-[15px] font-semibold text-[var(--primary)] cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-4 h-4" />
                   PDF
                 </button>
                 <button
+                  type="button"
                   onClick={handleExportDOCX}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-black/15 dark:border-white/15 text-xs font-semibold"
+                  className="inline-flex items-center gap-1 text-[15px] font-semibold text-[var(--primary)] cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-4 h-4" />
                   DOCX
                 </button>
                 <button
+                  type="button"
                   onClick={() =>
                     shareBusinessPlan(
                       selectedPlan.businessName,
                       `${selectedPlan.sections.executiveSummary}\n\nStartup Budget:\n${selectedPlan.sections.startupBudget}`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F5F2F] text-[var(--primary)] dark:text-[var(--accent)] text-xs font-semibold"
+                  className="inline-flex items-center gap-1 text-[15px] font-semibold text-[var(--primary)] cursor-pointer"
                 >
-                  <MessageCircle className="w-3.5 h-3.5" />
+                  <MessageCircle className="w-4 h-4" />
                   WhatsApp
                 </button>
               </div>
             </div>
 
-            <div className="space-y-5 max-h-[620px] overflow-y-auto pr-1">
+            <div className="text-[var(--text)] space-y-5">
               {SECTION_LABELS.map((sec) => (
                 <div key={sec.key} className="space-y-1.5">
-                  <label className="text-xs font-semibold text-[var(--primary)] dark:text-[var(--accent)]">
+                  <label className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)] block">
                     {sec.title}
                   </label>
                   <textarea
@@ -541,7 +573,7 @@ export const BusinessPlanGenerator: React.FC<{
                         },
                       })
                     }
-                    className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] p-3 text-[14px] leading-relaxed outline-none"
+                    className="w-full rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] p-3 text-[16px] leading-relaxed outline-none border-0"
                   />
                 </div>
               ))}
@@ -631,92 +663,107 @@ export const BusinessIdeaLab: React.FC<{
     }
   };
 
+  const fieldClass = 'w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 text-[16px] outline-none border-0';
   return (
     <div className="space-y-6">
-      <form onSubmit={handleGenerate} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
-        <h2 className="font-display text-lg font-semibold">Business Idea Lab</h2>
-        <p className="text-xs text-[var(--muted)] mt-1">
-          Explore practical business ideas matched to your budget, city, and skills.
+      <form onSubmit={handleGenerate} className="space-y-4">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+          Business Idea Lab
         </p>
+        <div className="text-[var(--text)] space-y-3">
+          <div className="grid sm:grid-cols-4 gap-3">
+            <div className="space-y-1">
+              <label className="block text-[12px] font-medium text-[var(--muted)]">Capital tier</label>
+              <select
+                value={capitalTier}
+                onChange={(e) => setCapitalTier(e.target.value as 'zero' | 'low' | 'growth')}
+                className={fieldClass}
+              >
+                <option value="zero">Zero-Capital ($0-$20)</option>
+                <option value="low">Low-Capital ($50-$500)</option>
+                <option value="growth">Growth Capital ($1,000+)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[12px] font-medium text-[var(--muted)]">Industry</label>
+              <input
+                type="text"
+                placeholder="Industry"
+                value={industry}
+                onChange={(e) => setIndustry(e.target.value)}
+                className={fieldClass}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[12px] font-medium text-[var(--muted)]">Location</label>
+              <input
+                type="text"
+                placeholder="Location"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                className={fieldClass}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[12px] font-medium text-[var(--muted)]">Skills or assets</label>
+              <input
+                type="text"
+                placeholder="Skills or assets"
+                value={skills}
+                onChange={(e) => setSkills(e.target.value)}
+                className={fieldClass}
+              />
+            </div>
+          </div>
 
-        <div className="mt-4 grid sm:grid-cols-4 gap-3">
-          <select
-            value={capitalTier}
-            onChange={(e) => setCapitalTier(e.target.value as 'zero' | 'low' | 'growth')}
-            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
+          <button
+            type="submit"
+            disabled={generating}
+            className="px-5 h-[48px] rounded-[12px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] text-[16px] font-semibold disabled:opacity-60 cursor-pointer"
           >
-            <option value="zero">Zero-Capital ($0-$20)</option>
-            <option value="low">Low-Capital ($50-$500)</option>
-            <option value="growth">Growth Capital ($1,000+)</option>
-          </select>
-          <input
-            type="text"
-            placeholder="Industry (e.g. Logistics, Food, Tech)"
-            value={industry}
-            onChange={(e) => setIndustry(e.target.value)}
-            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-          />
-          <input
-            type="text"
-            placeholder="Location (e.g. Bulawayo, Zimbabwe)"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-          />
-          <input
-            type="text"
-            placeholder="Your skills or assets"
-            value={skills}
-            onChange={(e) => setSkills(e.target.value)}
-            className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-          />
+            {generating ? 'Generating ideas...' : 'Generate Ideas'}
+          </button>
         </div>
-
-        <button
-          type="submit"
-          disabled={generating}
-          className="mt-4 px-5 h-[52px] rounded-[16px] bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
-        >
-          {generating ? 'Generating ideas...' : 'Generate Ideas'}
-        </button>
       </form>
 
       {(ideas ?? []).length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-black/15 dark:border-white/15 p-10 text-center">
-          <Lightbulb className="w-8 h-8 mx-auto text-[#0F5F2F]/50 dark:text-[#B7F36B]/50" />
-          <p className="mt-2 font-semibold text-sm">No saved ideas yet</p>
-          <p className="text-xs text-[var(--muted)]">Generate ideas above to compare options and build a plan.</p>
-        </div>
+        <p className="text-[15px] text-[var(--muted)]">
+          No saved ideas yet. Generate ideas above to compare options.
+        </p>
       ) : (
-        <div className="grid md:grid-cols-2 gap-5">
-          {(ideas ?? []).map((idea) => (
-            <div key={idea.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 flex flex-col justify-between">
-              <div>
+        <div className="space-y-4 pt-2">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+            Saved Ideas ({(ideas ?? []).length})
+          </p>
+          <div className="text-[var(--text)] space-y-6">
+            {(ideas ?? []).map((idea) => (
+              <div key={idea.id} className="space-y-2">
                 <div className="flex items-start justify-between gap-3">
-                  <p className="text-xs font-medium text-[var(--primary)] dark:text-[var(--accent)]">
-                    {idea.capitalTier.toUpperCase()} CAPITAL · {idea.location} · Est. {idea.estimatedCost}
-                  </p>
-                  <button onClick={() => handleDelete(idea.id)} aria-label="Delete idea" className="text-[var(--muted)] hover:text-red-600">
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+                      {idea.capitalTier} · {idea.location} · Est. {idea.estimatedCost}
+                    </p>
+                    <h3 className="text-[17px] leading-[22px] font-semibold mt-0.5">{idea.title}</h3>
+                  </div>
+                  <button type="button" onClick={() => handleDelete(idea.id)} aria-label="Delete idea" className="text-[var(--muted)] hover:text-red-600 cursor-pointer">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-                <h3 className="font-display text-lg font-semibold mt-2">{idea.title}</h3>
-                <p className="text-sm text-[var(--text)] opacity-80 mt-2 leading-relaxed">{idea.description}</p>
-                <div className="mt-4 pt-3 border-t border-[var(--border)] space-y-1 text-xs text-[var(--muted)]">
-                  <p><strong>Target Market:</strong> {idea.targetMarket}</p>
-                  <p><strong>Revenue Model:</strong> {idea.revenueModel}</p>
-                  <p><strong>Monetisation:</strong> {idea.monetisation}</p>
-                </div>
+                <p className="text-[15px] leading-[21px] text-[var(--muted)]">{idea.description}</p>
+                <p className="text-[14px] text-[var(--muted)]">
+                  Target: {idea.targetMarket} · Model: {idea.revenueModel}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onTurnIntoPlan(idea)}
+                  className="inline-flex items-center gap-1 text-[15px] font-semibold text-[var(--primary)] cursor-pointer pt-1"
+                >
+                  Create Business Plan
+                  <ArrowRight className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                onClick={() => onTurnIntoPlan(idea)}
-                className="mt-5 w-full h-[52px] rounded-[16px] bg-[var(--primary)] text-[var(--on-primary)] text-[14px] font-semibold inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                Create Business Plan
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
     </div>

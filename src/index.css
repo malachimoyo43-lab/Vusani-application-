@@ -4,40 +4,44 @@
 @layer base {
   :root,
   [data-theme="light"] {
-    --bg: #F7F5EE;
-    --card: #FFFFFF;
-    --text: #141A12;
-    --muted: #6B7267;
-    --border: #E3E0D5;
-    --accent: #A8D81A;
-    --primary: #0A3D2C;
-    --on-primary: #FFFFFF;
+    --bg: #F6F1E9;
+    --card: #FFFCF7;
+    --text: #1C1917;
+    --muted: #78716C;
+    --border: #E7DDD0;
+    --accent: #C2512C;
+    --primary: #1C1917;
+    --on-primary: #FFFCF7;
 
-    --vusani-forest: #0A3D2C;
-    --vusani-deep: #062E20;
-    --vusani-lime: #A8D81A;
-    --vusani-lime-hover: #98C516;
+    --vusani-forest: #1C1917;
+    --vusani-deep: #1C1917;
+    --vusani-lime: #C2512C;
+    --vusani-lime-hover: #A84222;
     --vusani-cream: var(--bg);
-    --vusani-stone: #ECEAE3;
+    --vusani-stone: #EDE6DA;
     --vusani-brown: var(--muted);
-    --vusani-dark-bg: #0E120E;
-    --vusani-dark-card: #1A201A;
+    --vusani-dark-bg: #141210;
+    --vusani-dark-card: #1E1B18;
     --vusani-charcoal: var(--text);
   }
 
   [data-theme="dark"],
   html.dark {
-    --bg: #0E120E;
-    --card: #1A201A;
-    --text: #F2F4EE;
-    --muted: #9AA398;
-    --border: #2A322A;
-    --accent: #A8D81A;
-    --primary: #0A3D2C;
+    --bg: #141210;
+    --card: #1E1B18;
+    --text: #F6F1E9;
+    --muted: #A8A095;
+    --border: #2E2924;
+    --accent: #C2512C;
+    --primary: #C2512C;
     --on-primary: #FFFFFF;
 
+    --vusani-forest: #1C1917;
+    --vusani-deep: #1C1917;
+    --vusani-lime: #C2512C;
+    --vusani-lime-hover: #A84222;
     --vusani-cream: var(--bg);
-    --vusani-stone: #232A23;
+    --vusani-stone: #26221E;
     --vusani-brown: var(--muted);
     --vusani-dark-bg: var(--bg);
     --vusani-dark-card: var(--card);
@@ -173,6 +177,10 @@
   .bg-\[\#A8C61A\] {
     background-color: var(--accent);
   }
+  html:not([data-vusani-theme="ocean"]):not([data-vusani-theme="amber"]):not([data-vusani-theme="purple"]) .bg-\[\#B7F36B\].text-\[\#092A1A\],
+  html:not([data-vusani-theme="ocean"]):not([data-vusani-theme="amber"]):not([data-vusani-theme="purple"]) .bg-\[\#A8D81A\].text-\[\#062E20\] {
+    color: #FFFCF7;
+  }
   .text-\[\#B7F36B\],
   .text-\[\#A8D81A\],
   .text-\[\#A8C61A\],
@@ -247,252 +255,252 @@
     color: var(--muted);
   }
 
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\] {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\] {
     background-color: var(--vusani-forest);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/5 {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\]\/5 {
     background-color: color-mix(in srgb, var(--vusani-forest) 5%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/8 {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\]\/8 {
     background-color: color-mix(in srgb, var(--vusani-forest) 8%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/10 {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\]\/10 {
     background-color: color-mix(in srgb, var(--vusani-forest) 10%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/15 {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\]\/15 {
     background-color: color-mix(in srgb, var(--vusani-forest) 15%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/40 {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\]\/40 {
     background-color: color-mix(in srgb, var(--vusani-forest) 40%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#0F5F2F\]\/60 {
+  html[data-vusani-theme] .bg-\[\#0F5F2F\]\/60 {
     background-color: color-mix(in srgb, var(--vusani-forest) 60%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#0F5F2F\]:hover {
+  html[data-vusani-theme] .hover\:bg-\[\#0F5F2F\]:hover {
     background-color: var(--vusani-forest);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#0F5F2F\]\/10:hover {
+  html[data-vusani-theme] .hover\:bg-\[\#0F5F2F\]\/10:hover {
     background-color: color-mix(in srgb, var(--vusani-forest) 10%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#0F5F2F\]\/15:hover {
+  html[data-vusani-theme] .hover\:bg-\[\#0F5F2F\]\/15:hover {
     background-color: color-mix(in srgb, var(--vusani-forest) 15%, transparent);
   }
 
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\] {
+  html[data-vusani-theme] .bg-\[\#092A1A\] {
     background-color: var(--vusani-deep);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\]\/10 {
+  html[data-vusani-theme] .bg-\[\#092A1A\]\/10 {
     background-color: color-mix(in srgb, var(--vusani-deep) 10%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\]\/20 {
+  html[data-vusani-theme] .bg-\[\#092A1A\]\/20 {
     background-color: color-mix(in srgb, var(--vusani-deep) 20%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#092A1A\]\/95 {
+  html[data-vusani-theme] .bg-\[\#092A1A\]\/95 {
     background-color: color-mix(in srgb, var(--vusani-deep) 95%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#092A1A\]:hover {
+  html[data-vusani-theme] .hover\:bg-\[\#092A1A\]:hover {
     background-color: var(--vusani-deep);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .from-\[\#092A1A\]\/85 {
+  html[data-vusani-theme] .from-\[\#092A1A\]\/85 {
     --tw-gradient-from: color-mix(in srgb, var(--vusani-deep) 85%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .via-\[\#092A1A\]\/20 {
+  html[data-vusani-theme] .via-\[\#092A1A\]\/20 {
     --tw-gradient-via: color-mix(in srgb, var(--vusani-deep) 20%, transparent);
   }
 
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#B7F36B\] {
+  html[data-vusani-theme] .bg-\[\#B7F36B\] {
     background-color: var(--vusani-lime);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#B7F36B\]\/15 {
+  html[data-vusani-theme] .bg-\[\#B7F36B\]\/15 {
     background-color: color-mix(in srgb, var(--vusani-lime) 15%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#B7F36B\]\/20 {
+  html[data-vusani-theme] .bg-\[\#B7F36B\]\/20 {
     background-color: color-mix(in srgb, var(--vusani-lime) 20%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#a6e656\]:hover,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#a5e556\]:hover {
+  html[data-vusani-theme] .hover\:bg-\[\#a6e656\]:hover,
+  html[data-vusani-theme] .hover\:bg-\[\#a5e556\]:hover {
     background-color: var(--vusani-lime-hover);
   }
 
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\] {
+  html[data-vusani-theme] .bg-\[\#F7F7F0\] {
     background-color: var(--vusani-cream);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\]\/60 {
+  html[data-vusani-theme] .bg-\[\#F7F7F0\]\/60 {
     background-color: color-mix(in srgb, var(--vusani-cream) 60%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\]\/70 {
+  html[data-vusani-theme] .bg-\[\#F7F7F0\]\/70 {
     background-color: color-mix(in srgb, var(--vusani-cream) 70%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .bg-\[\#F7F7F0\]\/90 {
+  html[data-vusani-theme] .bg-\[\#F7F7F0\]\/90 {
     background-color: color-mix(in srgb, var(--vusani-cream) 90%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:bg-\[\#F7F7F0\]:hover {
+  html[data-vusani-theme] .hover\:bg-\[\#F7F7F0\]:hover {
     background-color: var(--vusani-cream);
   }
 
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#0F5F2F\] {
+  html[data-vusani-theme] .text-\[\#0F5F2F\] {
     color: var(--vusani-forest);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#0F5F2F\]\/50 {
+  html[data-vusani-theme] .text-\[\#0F5F2F\]\/50 {
     color: color-mix(in srgb, var(--vusani-forest) 50%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#0F5F2F\]\/60 {
+  html[data-vusani-theme] .text-\[\#0F5F2F\]\/60 {
     color: color-mix(in srgb, var(--vusani-forest) 60%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:text-\[\#0F5F2F\]:hover,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .group:hover .group-hover\:text-\[\#0F5F2F\] {
+  html[data-vusani-theme] .hover\:text-\[\#0F5F2F\]:hover,
+  html[data-vusani-theme] .group:hover .group-hover\:text-\[\#0F5F2F\] {
     color: var(--vusani-forest);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#092A1A\] {
+  html[data-vusani-theme] .text-\[\#092A1A\] {
     color: var(--vusani-deep);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .text-\[\#B7F36B\] {
+  html[data-vusani-theme] .text-\[\#B7F36B\] {
     color: var(--vusani-lime);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .fill-\[\#B7F36B\] {
+  html[data-vusani-theme] .fill-\[\#B7F36B\] {
     fill: var(--vusani-lime);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .accent-\[\#0F5F2F\] {
+  html[data-vusani-theme] .accent-\[\#0F5F2F\] {
     accent-color: var(--vusani-forest);
   }
 
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\] {
+  html[data-vusani-theme] .border-\[\#0F5F2F\] {
     border-color: var(--vusani-forest);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\]\/20 {
+  html[data-vusani-theme] .border-\[\#0F5F2F\]\/20 {
     border-color: color-mix(in srgb, var(--vusani-forest) 20%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\]\/25 {
+  html[data-vusani-theme] .border-\[\#0F5F2F\]\/25 {
     border-color: color-mix(in srgb, var(--vusani-forest) 25%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#0F5F2F\]\/30 {
+  html[data-vusani-theme] .border-\[\#0F5F2F\]\/30 {
     border-color: color-mix(in srgb, var(--vusani-forest) 30%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#0F5F2F\]:hover,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#0F5F2F\]\/40:hover,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#0F5F2F\]\/60:hover,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .focus\:border-\[\#0F5F2F\]:focus,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .focus-within\:border-\[\#0F5F2F\]:focus-within {
+  html[data-vusani-theme] .hover\:border-\[\#0F5F2F\]:hover,
+  html[data-vusani-theme] .hover\:border-\[\#0F5F2F\]\/40:hover,
+  html[data-vusani-theme] .hover\:border-\[\#0F5F2F\]\/60:hover,
+  html[data-vusani-theme] .focus\:border-\[\#0F5F2F\]:focus,
+  html[data-vusani-theme] .focus-within\:border-\[\#0F5F2F\]:focus-within {
     border-color: var(--vusani-forest);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#092A1A\],
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#092A1A\]\/20 {
+  html[data-vusani-theme] .border-\[\#092A1A\],
+  html[data-vusani-theme] .border-\[\#092A1A\]\/20 {
     border-color: color-mix(in srgb, var(--vusani-deep) 25%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\] {
+  html[data-vusani-theme] .border-\[\#B7F36B\] {
     border-color: var(--vusani-lime);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/25 {
+  html[data-vusani-theme] .border-\[\#B7F36B\]\/25 {
     border-color: color-mix(in srgb, var(--vusani-lime) 25%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/30 {
+  html[data-vusani-theme] .border-\[\#B7F36B\]\/30 {
     border-color: color-mix(in srgb, var(--vusani-lime) 30%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/40 {
+  html[data-vusani-theme] .border-\[\#B7F36B\]\/40 {
     border-color: color-mix(in srgb, var(--vusani-lime) 40%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .border-\[\#B7F36B\]\/50,
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .hover\:border-\[\#B7F36B\]\/50:hover {
+  html[data-vusani-theme] .border-\[\#B7F36B\]\/50,
+  html[data-vusani-theme] .hover\:border-\[\#B7F36B\]\/50:hover {
     border-color: color-mix(in srgb, var(--vusani-lime) 50%, transparent);
   }
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .ring-\[\#0F5F2F\],
-  html[data-vusani-theme]:not([data-vusani-theme="forest"]) .focus\:ring-\[\#0F5F2F\]:focus {
+  html[data-vusani-theme] .ring-\[\#0F5F2F\],
+  html[data-vusani-theme] .focus\:ring-\[\#0F5F2F\]:focus {
     --tw-ring-color: var(--vusani-forest);
   }
 
   /* Dark-mode surface & accent overrides */
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\] {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#0D1310\] {
     background-color: var(--vusani-dark-bg);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\]\/60 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#0D1310\]\/60 {
     background-color: color-mix(in srgb, var(--vusani-dark-bg) 60%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\]\/90 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#0D1310\]\/90 {
     background-color: color-mix(in srgb, var(--vusani-dark-bg) 90%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0D1310\]\/95 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#0D1310\]\/95 {
     background-color: color-mix(in srgb, var(--vusani-dark-bg) 95%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:bg-\[\#0D1310\]:hover {
+  html.dark[data-vusani-theme] .dark\:hover\:bg-\[\#0D1310\]:hover {
     background-color: var(--vusani-dark-bg);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\] {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#171C19\] {
     background-color: var(--vusani-dark-card);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/70 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#171C19\]\/70 {
     background-color: color-mix(in srgb, var(--vusani-dark-card) 70%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/80 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#171C19\]\/80 {
     background-color: color-mix(in srgb, var(--vusani-dark-card) 80%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/92 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#171C19\]\/92 {
     background-color: color-mix(in srgb, var(--vusani-dark-card) 92%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#171C19\]\/95 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#171C19\]\/95 {
     background-color: color-mix(in srgb, var(--vusani-dark-card) 95%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#092A1A\],
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#092A1A\]\/90 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#092A1A\],
+  html.dark[data-vusani-theme] .dark\:bg-\[\#092A1A\]\/90 {
     background-color: var(--vusani-deep);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#0F5F2F\] {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#0F5F2F\] {
     background-color: var(--vusani-forest);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\] {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#B7F36B\] {
     background-color: var(--vusani-lime);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\]\/10 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#B7F36B\]\/10 {
     background-color: color-mix(in srgb, var(--vusani-lime) 10%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\]\/15 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#B7F36B\]\/15 {
     background-color: color-mix(in srgb, var(--vusani-lime) 15%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:bg-\[\#B7F36B\]\/20 {
+  html.dark[data-vusani-theme] .dark\:bg-\[\#B7F36B\]\/20 {
     background-color: color-mix(in srgb, var(--vusani-lime) 20%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#B7F36B\],
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:text-\[\#B7F36B\]:hover,
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .group:hover .dark\:group-hover\:text-\[\#B7F36B\] {
+  html.dark[data-vusani-theme] .dark\:text-\[\#B7F36B\],
+  html.dark[data-vusani-theme] .dark\:hover\:text-\[\#B7F36B\]:hover,
+  html.dark[data-vusani-theme] .group:hover .dark\:group-hover\:text-\[\#B7F36B\] {
     color: var(--vusani-lime);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#B7F36B\]\/50 {
+  html.dark[data-vusani-theme] .dark\:text-\[\#B7F36B\]\/50 {
     color: color-mix(in srgb, var(--vusani-lime) 50%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#B7F36B\]\/60 {
+  html.dark[data-vusani-theme] .dark\:text-\[\#B7F36B\]\/60 {
     color: color-mix(in srgb, var(--vusani-lime) 60%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:text-\[\#092A1A\] {
+  html.dark[data-vusani-theme] .dark\:text-\[\#092A1A\] {
     color: var(--vusani-deep);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#171C19\] {
+  html.dark[data-vusani-theme] .dark\:border-\[\#171C19\] {
     border-color: var(--vusani-dark-card);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\] {
+  html.dark[data-vusani-theme] .dark\:border-\[\#B7F36B\] {
     border-color: var(--vusani-lime);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\]\/20 {
+  html.dark[data-vusani-theme] .dark\:border-\[\#B7F36B\]\/20 {
     border-color: color-mix(in srgb, var(--vusani-lime) 20%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\]\/25 {
+  html.dark[data-vusani-theme] .dark\:border-\[\#B7F36B\]\/25 {
     border-color: color-mix(in srgb, var(--vusani-lime) 25%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:border-\[\#B7F36B\]\/30,
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:focus-within\:border-\[\#B7F36B\]:focus-within {
+  html.dark[data-vusani-theme] .dark\:border-\[\#B7F36B\]\/30,
+  html.dark[data-vusani-theme] .dark\:focus-within\:border-\[\#B7F36B\]:focus-within {
     border-color: color-mix(in srgb, var(--vusani-lime) 45%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:border-\[\#B7F36B\]\/60:hover {
+  html.dark[data-vusani-theme] .dark\:hover\:border-\[\#B7F36B\]\/60:hover {
     border-color: color-mix(in srgb, var(--vusani-lime) 60%, transparent);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:ring-\[\#171C19\] {
+  html.dark[data-vusani-theme] .dark\:ring-\[\#171C19\] {
     --tw-ring-color: var(--vusani-dark-card);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:ring-\[\#B7F36B\] {
+  html.dark[data-vusani-theme] .dark\:ring-\[\#B7F36B\] {
     --tw-ring-color: var(--vusani-lime);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:ring-offset-\[\#0D1310\] {
+  html.dark[data-vusani-theme] .dark\:ring-offset-\[\#0D1310\] {
     --tw-ring-offset-color: var(--vusani-dark-bg);
   }
-  html.dark[data-vusani-theme]:not([data-vusani-theme="forest"]) .dark\:hover\:bg-\[\#B7F36B\]\/10:hover {
+  html.dark[data-vusani-theme] .dark\:hover\:bg-\[\#B7F36B\]\/10:hover {
     background-color: color-mix(in srgb, var(--vusani-lime) 10%, transparent);
   }
 }

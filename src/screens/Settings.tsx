@@ -75,19 +75,21 @@ import {
   Textarea,
 } from '../components/DesignSystem.tsx';
 import { ScrollReveal } from '../components/MotionPrimitives.tsx';
+import { ToggleSwitch } from '../components/ToggleSwitch.tsx';
+import { isRemoved } from '../lib/v01-scope.ts';
 
 const ALL_NAV_CHOICES = [
   { path: '/', label: 'Home' },
   { path: '/ai', label: 'AI' },
   { path: '/market', label: 'Marketplace' },
   { path: '/reels', label: 'Reels' },
-  { path: '/tutorials', label: 'Tutorials' },
+  { path: '/studios?tool=academy', label: 'Academy' },
   { path: '/wallet', label: 'Wallet' },
   { path: '/studios', label: 'Studios' },
   { path: '/jobs', label: 'Jobs' },
   { path: '/ecosystem', label: 'Mukando' },
   { path: '/planner', label: 'My Day' },
-  { path: '/markets', label: 'Markets' },
+  ...(isRemoved('markets') ? [] : [{ path: '/markets', label: 'Markets' }]),
   { path: '/profile', label: 'Profile' },
 ];
 
@@ -107,6 +109,7 @@ export const SettingsScreen: React.FC = () => {
   const [pickedFeatures, setPickedFeatures] = useState<AppFeatureId[]>(() => getPickedFeatures());
   const [themeConfig, setThemeConfig] = useState(() => getThemeConfig());
   const [dataStats, setDataStats] = useState(() => getDataUsageStats());
+  const [wifiOnlyUploads, setWifiOnlyUploadsState] = useState(() => getWifiOnlyUploads());
   const [storageUsed, setStorageUsed] = useState(() => formatStorageUsed());
   const [streak] = useState(() => getStreakState());
 
@@ -331,7 +334,7 @@ export const SettingsScreen: React.FC = () => {
 
       {/* SECTION A: MY PROFILE */}
       <ScrollReveal>
-      <Card>
+      <div className="pt-2">
         <form onSubmit={handleSaveProfileMemory} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
@@ -351,8 +354,8 @@ export const SettingsScreen: React.FC = () => {
                 <Camera className="w-3.5 h-3.5" /> Camera
               </GhostButton>
               <label
-                className="inline-flex items-center justify-center px-3.5 rounded-[12px] border text-[13px] font-semibold cursor-pointer"
-                style={{ height: 40, borderColor: 'var(--border)', color: c.primary }}
+                className="inline-flex items-center justify-center px-2 text-[15px] font-semibold cursor-pointer"
+                style={{ height: 40, color: c.primary }}
               >
                 Gallery
                 <input type="file" accept="image/*" onChange={handleWebPhotoFile} className="hidden" />
@@ -417,35 +420,31 @@ export const SettingsScreen: React.FC = () => {
             </GhostButton>
           </div>
         </form>
-      </Card>
+      </div>
       </ScrollReveal>
 
       {/* SECTION B: HOW VUSANI TALKS TO ME */}
       <ScrollReveal delayMs={30}>
-      <Card className="space-y-4">
+      <div className="space-y-4 pt-4">
         <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
           How Vusani Talks To Me
         </h2>
 
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="rounded-[12px] p-1 grid grid-cols-2 gap-1" style={{ backgroundColor: 'var(--vusani-stone)' }}>
           <button
             type="button"
             onClick={() => {
               setTalkMode('friend');
               setTalkModeState('friend');
             }}
-            className="p-4 rounded-[16px] border text-left cursor-pointer transition-colors duration-200"
+            className="py-2 px-3 rounded-[9px] text-center cursor-pointer transition-all"
             style={{
-              borderColor: talkMode === 'friend' ? c.primary : subtleBorder,
-              backgroundColor: talkMode === 'friend' ? `${c.primary}14` : undefined,
+              backgroundColor: talkMode === 'friend' ? c.card : 'transparent',
+              color: talkMode === 'friend' ? c.text : c.grey,
             }}
           >
-            <p className="text-[14px] font-semibold" style={{ color: talkMode === 'friend' ? c.primary : c.text }}>
-              Friend Mode (Default)
-            </p>
-            <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
-              Simple words, encouraging tone, local mix
-            </p>
+            <p className="text-[15px] font-semibold">Friend Mode</p>
+            <p className="text-[12px] opacity-80">Simple & encouraging</p>
           </button>
           <button
             type="button"
@@ -453,21 +452,14 @@ export const SettingsScreen: React.FC = () => {
               setTalkMode('professional');
               setTalkModeState('professional');
             }}
-            className="p-4 rounded-[16px] border text-left cursor-pointer transition-colors duration-200"
+            className="py-2 px-3 rounded-[9px] text-center cursor-pointer transition-all"
             style={{
-              borderColor: talkMode === 'professional' ? c.primary : subtleBorder,
-              backgroundColor: talkMode === 'professional' ? `${c.primary}14` : undefined,
+              backgroundColor: talkMode === 'professional' ? c.card : 'transparent',
+              color: talkMode === 'professional' ? c.text : c.grey,
             }}
           >
-            <p
-              className="text-[14px] font-semibold"
-              style={{ color: talkMode === 'professional' ? c.primary : c.text }}
-            >
-              Professional Mode
-            </p>
-            <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
-              Formal business English for banks and reports
-            </p>
+            <p className="text-[15px] font-semibold">Professional</p>
+            <p className="text-[12px] opacity-80">Formal business English</p>
           </button>
         </div>
 
@@ -546,40 +538,28 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
-            style={{ borderColor: subtleBorder }}
-          >
-            <input
-              type="checkbox"
-              checked={settings.simpleWordsOnly}
-              onChange={(e) => handleUpdateSettings({ simpleWordsOnly: e.target.checked })}
-            />
-            Simple words only
-          </label>
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
-            style={{ borderColor: subtleBorder }}
-          >
-            <input
-              type="checkbox"
-              checked={settings.voiceEnabled}
-              onChange={(e) => handleUpdateSettings({ voiceEnabled: e.target.checked })}
-            />
-            Voice reading on
-          </label>
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
-            style={{ borderColor: subtleBorder }}
-          >
-            <input
-              type="checkbox"
-              checked={settings.autoSpeakReplies}
-              onChange={(e) => handleUpdateSettings({ autoSpeakReplies: e.target.checked })}
-            />
-            Auto-read replies
-          </label>
+        <div className="divide-y" style={{ borderColor: subtleBorder }}>
+          {[
+            { key: 'simpleWordsOnly', label: 'Simple words only' },
+            { key: 'voiceEnabled', label: 'Voice reading on' },
+            { key: 'autoSpeakReplies', label: 'Auto-read replies' },
+          ].map((row) => (
+            <div
+              key={row.key}
+              onClick={() => handleUpdateSettings({ [row.key]: !Boolean((settings as any)[row.key]) } as any)}
+              className="py-3 flex items-center justify-between gap-3 cursor-pointer select-none"
+              style={{ borderColor: subtleBorder }}
+            >
+              <span className="text-[17px]" style={{ color: c.text }}>{row.label}</span>
+              <ToggleSwitch
+                checked={Boolean((settings as any)[row.key])}
+                onChange={(next) => handleUpdateSettings({ [row.key]: next } as any)}
+                label={row.label}
+              />
+            </div>
+          ))}
+        </div>
+        <div>
           <GhostButton
             compact
             onClick={() => {
@@ -604,12 +584,12 @@ export const SettingsScreen: React.FC = () => {
             Test AI Voice
           </GhostButton>
         </div>
-      </Card>
+      </div>
       </ScrollReveal>
 
       {/* SECTION C: MY DAY + NOTIFICATIONS + PERMISSIONS */}
       <ScrollReveal delayMs={50}>
-      <Card className="space-y-4">
+      <div className="space-y-4 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
             <Bell className="w-4 h-4" style={{ color: c.primary }} />
@@ -626,7 +606,7 @@ export const SettingsScreen: React.FC = () => {
           </GhostButton>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3 text-[13px]">
+        <div className="divide-y" style={{ borderColor: subtleBorder }}>
           {[
             { key: 'streakReminderEnabled', label: 'Daily 8am streak reminder' },
             { key: 'morningGreetingEnabled', label: 'Morning plan greeting' },
@@ -634,47 +614,45 @@ export const SettingsScreen: React.FC = () => {
             { key: 'plannerReminderEnabled', label: '30m planner reminders' },
             { key: 'businessTipsEnabled', label: 'Smart business nudges' },
           ].map((row) => (
-            <label
+            <div
               key={row.key}
-              className="flex items-center justify-between px-3.5 py-3 rounded-[14px] border cursor-pointer"
+              onClick={() => handleUpdateSettings({ [row.key]: !Boolean((settings as any)[row.key]) } as any)}
+              className="flex items-center justify-between gap-3 py-3 cursor-pointer select-none"
               style={{ borderColor: subtleBorder }}
             >
-              <span className="font-medium">{row.label}</span>
-              <input
-                type="checkbox"
+              <span className="text-[17px]" style={{ color: c.text }}>{row.label}</span>
+              <ToggleSwitch
                 checked={Boolean((settings as any)[row.key])}
-                onChange={(e) => handleUpdateSettings({ [row.key]: e.target.checked } as any)}
+                onChange={(next) => handleUpdateSettings({ [row.key]: next } as any)}
+                label={row.label}
               />
-            </label>
+            </div>
           ))}
-          <div
-            className="flex items-center justify-between px-3.5 py-2.5 rounded-[14px] border"
-            style={{ borderColor: subtleBorder }}
-          >
-            <span className="font-medium">Morning time</span>
+          <div className="flex items-center justify-between py-3" style={{ borderColor: subtleBorder }}>
+            <span className="text-[17px]" style={{ color: c.text }}>Morning time</span>
             <input
               type="time"
               value={settings.morningTime}
               onChange={(e) => handleUpdateSettings({ morningTime: e.target.value })}
-              className="rounded-lg border px-2 py-1 bg-transparent"
-              style={{ borderColor: 'var(--border)' }}
+              className="rounded-[10px] px-3 py-1.5 text-[15px] outline-none border-0"
+              style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
             />
           </div>
         </div>
 
-        <div className="pt-3 border-t space-y-2.5" style={{ borderColor: subtleBorder }}>
-          <p className="text-[13px] font-semibold">Device Permissions</p>
-          <div className="grid sm:grid-cols-2 gap-2.5 text-[13px]">
+        <div className="pt-3 border-t space-y-1" style={{ borderColor: subtleBorder }}>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em] pb-1" style={{ color: c.grey }}>Device Permissions</p>
+          <div className="divide-y" style={{ borderColor: subtleBorder }}>
             {(['camera', 'microphone', 'notifications', 'photos'] as PermissionName[]).map((perm) => (
               <div
                 key={perm}
-                className="flex items-center justify-between px-3.5 py-2.5 rounded-[14px] border"
+                className="flex items-center justify-between py-2.5"
                 style={{ borderColor: subtleBorder }}
               >
-                <span className="capitalize font-medium">
-                  {perm}:{' '}
-                  <span style={{ color: perms[perm] === 'granted' ? c.primary : c.grey }}>
-                    {perms[perm]}
+                <span className="capitalize text-[17px]" style={{ color: c.text }}>
+                  {perm}{' '}
+                  <span className="text-[15px]" style={{ color: perms[perm] === 'granted' ? c.primary : c.grey }}>
+                    · {perms[perm]}
                   </span>
                 </span>
                 <GhostButton compact onClick={() => handleRequestPerm(perm)}>
@@ -684,49 +662,41 @@ export const SettingsScreen: React.FC = () => {
             ))}
           </div>
         </div>
-      </Card>
+      </div>
       </ScrollReveal>
 
       {/* SECTION D: APP, DATA & CUSTOMIZATION */}
       <ScrollReveal delayMs={70}>
-      <Card className="space-y-4">
+      <div className="space-y-4 pt-4">
         <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
           <Database className="w-4 h-4" style={{ color: c.primary }} />
           App, Data Saver & Layout
         </h2>
 
-        <div className="grid sm:grid-cols-3 gap-3 text-[13px]">
-          <div className="p-3.5 rounded-[14px] border space-y-1" style={{ borderColor: subtleBorder }}>
-            <p className="text-[12px]" style={{ color: c.grey }}>
-              Connection
-            </p>
-            <p className="font-semibold">{diag.label}</p>
+        <div className="grid sm:grid-cols-3 gap-4">
+          <div>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Connection</p>
+            <p className="text-[17px] font-semibold mt-0.5">{diag.label}</p>
             <button
               type="button"
               onClick={() => recheck()}
-              className="text-[12px] font-semibold hover:underline cursor-pointer"
+              className="text-[14px] font-semibold cursor-pointer mt-0.5"
               style={{ color: c.primary }}
             >
               {checking ? 'Checking...' : 'Check now'}
             </button>
           </div>
-          <div className="p-3.5 rounded-[14px] border space-y-1" style={{ borderColor: subtleBorder }}>
-            <p className="text-[12px]" style={{ color: c.grey }}>
-              Storage used
-            </p>
-            <p className="font-semibold">{storageUsed}</p>
-            <p className="text-[12px]" style={{ color: c.grey }}>
-              Version {APP_CONFIG.version}
-            </p>
+          <div>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Storage Used</p>
+            <p className="text-[17px] font-semibold mt-0.5">{storageUsed}</p>
+            <p className="text-[14px]" style={{ color: c.grey }}>Version {APP_CONFIG.version}</p>
           </div>
-          <div className="p-3.5 rounded-[14px] border space-y-1" style={{ borderColor: subtleBorder }}>
-            <p className="text-[12px]" style={{ color: c.grey }}>
-              Video quality
-            </p>
+          <div>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em] mb-1" style={{ color: c.grey }}>Video Quality</p>
             <Select
               value={dataStats.watchQuality}
               onChange={(e) => setDataStats(saveDataUsageStats({ watchQuality: e.target.value as any }))}
-              style={{ height: 40 }}
+              style={{ height: 42 }}
             >
               <option value="auto">Auto (Mobile Saver)</option>
               <option value="360p">360p Low Data</option>
@@ -737,73 +707,92 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2.5 text-[13px]">
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+        <div className="divide-y" style={{ borderColor: subtleBorder }}>
+          <div
+            onClick={() => {
+              handleUpdateSettings({ alwaysOfflineMode: !settings.alwaysOfflineMode });
+              recheck();
+            }}
+            className="flex items-center justify-between py-3 cursor-pointer select-none"
             style={{ borderColor: subtleBorder }}
           >
-            <input
-              type="checkbox"
+            <span className="text-[17px]" style={{ color: c.text }}>Always offline mode</span>
+            <ToggleSwitch
               checked={settings.alwaysOfflineMode}
-              onChange={(e) => {
-                handleUpdateSettings({ alwaysOfflineMode: e.target.checked });
+              onChange={(next) => {
+                handleUpdateSettings({ alwaysOfflineMode: next });
                 recheck();
               }}
+              label="Always offline mode"
             />
-            Always offline mode
-          </label>
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+          </div>
+          <div
+            onClick={() => {
+              const next = !wifiOnlyUploads;
+              setWifiOnlyUploads(next);
+              setWifiOnlyUploadsState(next);
+              notify(next ? 'Video uploads set to Wi-Fi only' : 'Video uploads allowed on mobile data', 'info');
+            }}
+            className="flex items-center justify-between py-3 cursor-pointer select-none"
             style={{ borderColor: subtleBorder }}
           >
-            <input
-              type="checkbox"
-              defaultChecked={getWifiOnlyUploads()}
-              onChange={(e) => {
-                setWifiOnlyUploads(e.target.checked);
-                notify(e.target.checked ? 'Video uploads set to Wi-Fi only' : 'Video uploads allowed on mobile data', 'info');
+            <span className="text-[17px]" style={{ color: c.text }}>Wi-Fi only video uploads</span>
+            <ToggleSwitch
+              checked={wifiOnlyUploads}
+              onChange={(next) => {
+                setWifiOnlyUploads(next);
+                setWifiOnlyUploadsState(next);
+                notify(next ? 'Video uploads set to Wi-Fi only' : 'Video uploads allowed on mobile data', 'info');
               }}
+              label="Wi-Fi only video uploads"
             />
-            Wi-Fi only video uploads
-          </label>
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+          </div>
+          <div
+            onClick={() =>
+              handleUpdateSettings({
+                appearanceMode: !settings.darkMode ? 'dark' : 'light',
+                darkMode: !settings.darkMode,
+              })
+            }
+            className="flex items-center justify-between py-3 cursor-pointer select-none"
             style={{ borderColor: subtleBorder }}
           >
-            <input
-              type="checkbox"
+            <span className="text-[17px]" style={{ color: c.text }}>Dark mode</span>
+            <ToggleSwitch
               checked={settings.darkMode}
-              onChange={(e) =>
+              onChange={(next) =>
                 handleUpdateSettings({
-                  appearanceMode: e.target.checked ? 'dark' : 'light',
-                  darkMode: e.target.checked,
+                  appearanceMode: next ? 'dark' : 'light',
+                  darkMode: next,
                 })
               }
+              label="Dark mode"
             />
-            Dark mode
-          </label>
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+          </div>
+          <div
+            onClick={() => setFunPrefs(saveFunPrefs({ funAnimations: !funPrefs.funAnimations }))}
+            className="flex items-center justify-between py-3 cursor-pointer select-none"
             style={{ borderColor: subtleBorder }}
           >
-            <input
-              type="checkbox"
+            <span className="text-[17px]" style={{ color: c.text }}>Fun animations</span>
+            <ToggleSwitch
               checked={funPrefs.funAnimations}
-              onChange={(e) => setFunPrefs(saveFunPrefs({ funAnimations: e.target.checked }))}
+              onChange={(next) => setFunPrefs(saveFunPrefs({ funAnimations: next }))}
+              label="Fun animations"
             />
-            Fun animations
-          </label>
-          <label
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-[14px] border cursor-pointer"
+          </div>
+          <div
+            onClick={() => setFunPrefs(saveFunPrefs({ emojiMode: !funPrefs.emojiMode }))}
+            className="flex items-center justify-between py-3 cursor-pointer select-none"
             style={{ borderColor: subtleBorder }}
           >
-            <input
-              type="checkbox"
+            <span className="text-[17px]" style={{ color: c.text }}>Emoji mode</span>
+            <ToggleSwitch
               checked={funPrefs.emojiMode}
-              onChange={(e) => setFunPrefs(saveFunPrefs({ emojiMode: e.target.checked }))}
+              onChange={(next) => setFunPrefs(saveFunPrefs({ emojiMode: next }))}
+              label="Emoji mode"
             />
-            Emoji mode
-          </label>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2.5">
@@ -864,25 +853,32 @@ export const SettingsScreen: React.FC = () => {
                 Reset layout
               </button>
             </div>
-            <div className="space-y-1.5">
+            <div className="divide-y" style={{ borderColor: subtleBorder }}>
               {homeLayout.map((sec, idx) => (
                 <div
                   key={sec.id}
-                  className="flex items-center justify-between px-3 py-2 rounded-[14px] border text-[13px]"
+                  className="flex items-center justify-between py-2.5 text-[16px]"
                   style={{ borderColor: subtleBorder }}
                 >
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <div
+                    onClick={() => {
+                      const next = homeLayout.map((s) => (s.id === sec.id ? { ...s, visible: !s.visible } : s));
+                      setHomeLayout(next);
+                      saveHomeLayout(next);
+                    }}
+                    className="flex items-center gap-2.5 cursor-pointer select-none min-w-0"
+                  >
+                    <ToggleSwitch
                       checked={sec.visible}
-                      onChange={() => {
-                        const next = homeLayout.map((s) => (s.id === sec.id ? { ...s, visible: !s.visible } : s));
+                      onChange={(checked) => {
+                        const next = homeLayout.map((s) => (s.id === sec.id ? { ...s, visible: checked } : s));
                         setHomeLayout(next);
                         saveHomeLayout(next);
                       }}
+                      label={`Show ${sec.label}`}
                     />
-                    {sec.label}
-                  </label>
+                    <span className="truncate">{sec.label}</span>
+                  </div>
                   <div className="flex gap-1">
                     <button
                       type="button"
@@ -922,24 +918,23 @@ export const SettingsScreen: React.FC = () => {
                 Reset tabs
               </button>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="divide-y" style={{ borderColor: subtleBorder }}>
               {ALL_NAV_CHOICES.map((t) => {
                 const active = navConfig.pinnedTabs.includes(t.path);
                 return (
-                  <button
+                  <div
                     key={t.path}
-                    type="button"
                     onClick={() => toggleBottomNavPath(t.path)}
-                    className="px-3 rounded-full text-[12px] font-medium border cursor-pointer transition-colors duration-200"
-                    style={{
-                      height: 36,
-                      backgroundColor: active ? `${c.primary}1F` : 'transparent',
-                      color: active ? c.primary : c.text,
-                      borderColor: active ? `${c.primary}55` : 'var(--border)',
-                    }}
+                    className="flex items-center justify-between py-2 cursor-pointer select-none"
+                    style={{ borderColor: subtleBorder }}
                   >
-                    {t.label}
-                  </button>
+                    <span className="text-[16px]" style={{ color: c.text }}>{t.label}</span>
+                    <ToggleSwitch
+                      checked={active}
+                      onChange={() => toggleBottomNavPath(t.path)}
+                      label={`Pin ${t.label}`}
+                    />
+                  </div>
                 );
               })}
             </div>
@@ -968,19 +963,19 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </div>
         </div>
-      </Card>
+      </div>
       </ScrollReveal>
 
       {/* SECTION E: HELP, SCAM CHECKER & SUPPORT */}
       <ScrollReveal delayMs={90}>
-      <Card className="space-y-4">
+      <div className="space-y-4 pt-4">
         <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
           <HelpCircle className="w-4 h-4" style={{ color: c.primary }} />
           Help, Scam Checker & Support
         </h2>
 
-        <div className="p-4 rounded-[16px] border space-y-3" style={{ borderColor: subtleBorder }}>
-          <p className="text-[14px] font-semibold flex items-center gap-1.5">
+        <div className="space-y-3">
+          <p className="text-[15px] font-semibold flex items-center gap-1.5">
             <ShieldAlert className="w-4 h-4 text-amber-600" />
             Scam Checker
           </p>
@@ -1000,10 +995,7 @@ export const SettingsScreen: React.FC = () => {
           </PrimaryButton>
 
           {scamResult && (
-            <div
-              className="p-3.5 rounded-[14px] border text-[13px] space-y-1.5"
-              style={{ borderColor: subtleBorder }}
-            >
+            <div className="pt-2 border-t text-[15px] space-y-1.5" style={{ borderColor: subtleBorder }}>
               <p className="font-semibold">{scamResult.verdictLabel}</p>
               {scamResult.redFlags.map((rf, i) => (
                 <p key={i}>• {rf}</p>
@@ -1015,7 +1007,7 @@ export const SettingsScreen: React.FC = () => {
                 className="font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer"
                 style={{ color: c.primary }}
               >
-                <MessageCircle className="w-3.5 h-3.5" /> Warn friends on WhatsApp
+                <MessageCircle className="w-4 h-4" /> Warn friends on WhatsApp
               </button>
             </div>
           )}
@@ -1046,18 +1038,18 @@ export const SettingsScreen: React.FC = () => {
             <MessageCircle className="w-4 h-4" /> WhatsApp Support
           </GhostButton>
         </div>
-      </Card>
+      </div>
       </ScrollReveal>
 
       {/* SECTION F: LEGAL, PRIVACY & ACCOUNT DATA */}
       <ScrollReveal delayMs={110}>
-      <Card className="space-y-4">
+      <div className="space-y-4 pt-4">
         <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
           <ShieldCheck className="w-4 h-4" style={{ color: c.primary }} />
           Legal, Privacy & Account Data
         </h2>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div className="divide-y" style={{ borderColor: subtleBorder }}>
           {(
             [
               { tab: 'privacy', label: 'Privacy Policy' },
@@ -1072,7 +1064,7 @@ export const SettingsScreen: React.FC = () => {
               key={item.tab}
               type="button"
               onClick={() => navigate(`/legal?tab=${item.tab}`)}
-              className="min-h-[44px] px-3.5 py-2.5 rounded-[14px] border hover:bg-black/5 dark:hover:bg-white/5 text-left text-[13px] font-medium flex items-center gap-2 transition-colors duration-200 cursor-pointer"
+              className="w-full min-h-[46px] py-2.5 hover:opacity-75 text-left text-[17px] flex items-center gap-3 cursor-pointer"
               style={{ borderColor: subtleBorder, color: c.text }}
             >
               <FileText className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
@@ -1081,31 +1073,18 @@ export const SettingsScreen: React.FC = () => {
           ))}
         </div>
 
-        <div
-          className="flex items-center justify-between gap-4 p-4 rounded-[16px] border"
-          style={{ borderColor: subtleBorder }}
-        >
+        <div className="flex items-center justify-between gap-4 pt-3 border-t" style={{ borderColor: subtleBorder }}>
           <div className="min-w-0">
-            <p className="text-[14px] font-semibold">Marketing emails & tips</p>
-            <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
-              Separate from essential order receipts and delivery updates. Turn off anytime.
+            <p className="text-[17px]">Marketing emails & tips</p>
+            <p className="text-[14px] mt-0.5" style={{ color: c.grey }}>
+              Separate from essential order receipts and delivery updates.
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={marketingOptIn}
-            aria-label="Toggle marketing emails and tips"
-            onClick={handleToggleMarketing}
-            className="min-h-[32px] w-14 rounded-full p-1 transition-colors duration-200 ease-out shrink-0 cursor-pointer"
-            style={{ backgroundColor: marketingOptIn ? c.primary : isDark ? 'rgba(255,255,255,0.2)' : '#DDE5DF' }}
-          >
-            <span
-              className={`block w-6 h-6 rounded-full bg-white shadow transition-transform duration-200 ease-out ${
-                marketingOptIn ? 'translate-x-6' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          <ToggleSwitch
+            checked={marketingOptIn}
+            onChange={() => void handleToggleMarketing()}
+            label="Toggle marketing emails and tips"
+          />
         </div>
 
         <div className="flex flex-wrap gap-2.5">
@@ -1131,7 +1110,7 @@ export const SettingsScreen: React.FC = () => {
             <Trash2 className="w-4 h-4" /> Delete Account
           </GhostButton>
         </div>
-      </Card>
+      </div>
       </ScrollReveal>
 
       {/* Confirm Reset BottomSheet */}

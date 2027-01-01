@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode, Suspense, lazy, useEffect, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { MotionConfig, motion } from 'motion/react';
 import {
   BookOpen,
@@ -31,6 +31,12 @@ import type { MarketplaceSubTab } from './components/MarketplaceHubView.tsx';
 import { setAppMode, useAppMode } from './lib/appMode.ts';
 import { type RoomId, useRoleRooms } from './lib/rooms.ts';
 import { FEATURE_FLAGS } from './lib/featureFlags.ts';
+import {
+  isRemoved,
+  REMOVED_ROUTES,
+  resolveRoom,
+  type RoomId as V01RoomId,
+} from './lib/v01-scope.ts';
 import { RoomGate } from './components/RoomGate.tsx';
 import { FirstTimeTour } from './components/FirstTimeTour.tsx';
 
@@ -188,12 +194,37 @@ const STUDIO_TOOL_ROOM: Record<string, RoomId> = {
   academy: 'academy',
 };
 
+const V01_ROOM_PATHS: Record<V01RoomId, string> = {
+  money: '/ecosystem',
+  pricing: '/studios?tool=finance&sub=calculator',
+  documents: '/studios?tool=documents',
+  businessStudios: '/studios',
+  ideaLab: '/studios?tool=ideas',
+  businessPlan: '/studios?tool=planner',
+  academy: '/studios?tool=academy',
+  planner: '/planner',
+  reels: '/reels',
+  aiPartner: '/ai',
+  callVusani: '/call',
+};
+
+const UnknownRoomRedirect: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const path = `/rooms/${id || ''}`;
+  const target = REMOVED_ROUTES[path] ?? resolveRoom(id || '');
+  return <Navigate to={V01_ROOM_PATHS[target]} replace />;
+};
+
 const StudiosRouteGate: React.FC<{ initialTool: BusinessSubTool }> = ({ initialTool }) => {
   const location = useLocation();
   const { isActive } = useRoleRooms();
   const params = new URLSearchParams(location.search);
   const toolParam = params.get('tool') || '';
   const subParam = params.get('sub') || '';
+
+  if (toolParam === 'reel-factory' && isRemoved('reelFactoryAiGeneration')) {
+    return <Navigate to="/reels" replace />;
+  }
 
   // Keep Seller dashboard Price Calculator accessible even while Studio/Finance live in Rooms
   if (toolParam === 'finance' && subParam === 'calculator') {
@@ -714,15 +745,38 @@ const VusaniShell: React.FC = () => {
                 </RoomGate>
               }
             />
-            <Route path="/tutorials" element={<TutorialsScreen />} />
+            <Route
+              path="/tutorials"
+              element={
+                isRemoved('tutorials') ? (
+                  <Navigate to={V01_ROOM_PATHS.academy} replace />
+                ) : (
+                  <TutorialsScreen />
+                )
+              }
+            />
             <Route path="/wallet" element={<WalletScreen />} />
             <Route path="/jobs" element={<JobsScreen />} />
             <Route path="/jobs/post" element={<PostJobScreen />} />
             <Route path="/jobs/applications" element={<MyApplicationsScreen />} />
             <Route path="/ecosystem" element={<EcosystemScreen />} />
+            {Object.entries(REMOVED_ROUTES).map(([oldPath, targetRoom]) => (
+              <Route
+                key={oldPath}
+                path={oldPath}
+                element={<Navigate to={V01_ROOM_PATHS[targetRoom]} replace />}
+              />
+            ))}
+            <Route path="/rooms/:id" element={<UnknownRoomRedirect />} />
             <Route
               path="/markets"
-              element={FEATURE_FLAGS.MARKETS_ENABLED ? <MarketHubView /> : <Navigate to="/" replace />}
+              element={
+                FEATURE_FLAGS.MARKETS_ENABLED && !isRemoved('markets') ? (
+                  <MarketHubView />
+                ) : (
+                  <Navigate to={V01_ROOM_PATHS.money} replace />
+                )
+              }
             />
             <Route
               path="/market"
@@ -787,13 +841,18 @@ const ToastBanner: React.FC<{ toast: { message: string; type: 'success' | 'error
     initial={{ opacity: 0, y: 12, scale: 0.96 }}
     animate={{ opacity: 1, y: 0, scale: 1 }}
     role="status"
-    style={{ zIndex: LAYERS.toast }}
+    style={{
+      zIndex: LAYERS.toast,
+      ...(toast.type === 'error'
+        ? undefined
+        : {
+            backgroundColor: 'var(--card)',
+            color: 'var(--text)',
+            borderColor: toast.type === 'success' ? 'var(--accent)' : 'var(--border)',
+          }),
+    }}
     className={`fixed bottom-28 md:bottom-5 left-4 right-4 sm:left-auto sm:right-4 pointer-events-none sm:max-w-sm rounded-2xl px-4 py-3 text-xs font-semibold shadow-xl border backdrop-blur-xl ${
-      toast.type === 'error'
-        ? 'bg-red-950/95 text-red-100 border-red-700'
-        : toast.type === 'success'
-          ? 'bg-[#092A1A]/95 text-[#B7F36B] border-[#0F5F2F]'
-          : 'bg-[#171C19]/95 text-white border-white/15'
+      toast.type === 'error' ? 'bg-red-950/95 text-red-100 border-red-700' : ''
     }`}
   >
     {toast.message}

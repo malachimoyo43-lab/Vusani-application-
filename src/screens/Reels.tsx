@@ -42,6 +42,7 @@ import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { shareToWhatsApp } from '../lib/whatsapp.ts';
 import { ReelComment } from '../components/LikesComments.tsx';
 import { Withdraw } from '../components/Withdraw.tsx';
+import { ToggleSwitch } from '../components/ToggleSwitch.tsx';
 import {
   BottomSheet,
   Card,
@@ -1031,7 +1032,7 @@ export const ReelsScreen: React.FC = () => {
                 type="button"
                 onClick={() => {
                   triggerHaptic('light');
-                  navigate('/tutorials');
+                  navigate('/studios?tool=academy');
                 }}
                 className="relative py-1 text-[16px] tracking-tight cursor-pointer transition-opacity"
                 style={{
@@ -1556,30 +1557,19 @@ export const ReelsScreen: React.FC = () => {
           onClose={() => setPlusSheetOpen(false)}
           title="Create & Manage Reels"
         >
-          <div className="space-y-2.5">
+          <div className="space-y-1">
             <button
               type="button"
               onClick={() => openUploadMode('free')}
-              className="w-full p-4 rounded-[16px] flex items-center gap-3.5 text-left cursor-pointer transition-colors"
-              style={{
-                backgroundColor: isDark ? c.card : '#FFFFFF',
-                borderWidth: 1,
-                borderStyle: 'solid',
-                borderColor: subtleBorder,
-              }}
+              className="w-full py-3.5 flex items-center gap-3 text-left cursor-pointer"
             >
-              <span
-                className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
-                style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
-              >
-                <Upload className="w-5 h-5" />
-              </span>
+              <Upload className="w-5 h-5 shrink-0" style={{ color: c.primary }} />
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-bold" style={{ color: c.text }}>
+                <p className="text-[17px] font-medium" style={{ color: c.text }}>
                   Upload Free Reel
                 </p>
-                <p className="text-[12px]" style={{ color: c.grey }}>
-                  Share tips & grow followers in Discover
+                <p className="text-[14px]" style={{ color: c.grey }}>
+                  Share tips &amp; grow followers in Discover
                 </p>
               </div>
             </button>
@@ -1587,25 +1577,14 @@ export const ReelsScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => openUploadMode('paid')}
-              className="w-full p-4 rounded-[16px] flex items-center gap-3.5 text-left cursor-pointer transition-colors"
-              style={{
-                backgroundColor: isDark ? c.card : '#FFFFFF',
-                borderWidth: 1,
-                borderStyle: 'solid',
-                borderColor: '#F5C45188',
-              }}
+              className="w-full py-3.5 flex items-center gap-3 text-left cursor-pointer"
             >
-              <span
-                className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
-                style={{ backgroundColor: '#F5C4512E', color: isDark ? '#F5C451' : '#8A6300' }}
-              >
-                <Crown className="w-5 h-5" />
-              </span>
+              <Crown className="w-5 h-5 shrink-0" style={{ color: c.primary }} />
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-bold" style={{ color: c.text }}>
+                <p className="text-[17px] font-medium" style={{ color: c.text }}>
                   Sell Exclusive Reel
                 </p>
-                <p className="text-[12px]" style={{ color: c.grey }}>
+                <p className="text-[14px]" style={{ color: c.grey }}>
                   $1–$50 · you keep 90% · reviewed before sale
                 </p>
               </div>
@@ -1617,26 +1596,15 @@ export const ReelsScreen: React.FC = () => {
                 setPlusSheetOpen(false);
                 setSubTab('balance');
               }}
-              className="w-full p-4 rounded-[16px] flex items-center gap-3.5 text-left cursor-pointer transition-colors"
-              style={{
-                backgroundColor: isDark ? c.card : '#FFFFFF',
-                borderWidth: 1,
-                borderStyle: 'solid',
-                borderColor: subtleBorder,
-              }}
+              className="w-full py-3.5 flex items-center gap-3 text-left cursor-pointer"
             >
-              <span
-                className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
-                style={{ backgroundColor: `${c.primary}12`, color: c.text }}
-              >
-                <Wallet className="w-5 h-5" />
-              </span>
+              <Wallet className="w-5 h-5 shrink-0" style={{ color: c.text }} />
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-bold" style={{ color: c.text }}>
-                  My Uploads & Sales
+                <p className="text-[17px] font-medium" style={{ color: c.text }}>
+                  My Uploads &amp; Sales
                 </p>
-                <p className="text-[12px]" style={{ color: c.grey }}>
-                  Balance, withdrawals, review status & ledger
+                <p className="text-[14px]" style={{ color: c.grey }}>
+                  Balance, withdrawals, review status &amp; ledger
                 </p>
               </div>
             </button>
@@ -1649,36 +1617,22 @@ export const ReelsScreen: React.FC = () => {
                 persistDataSaver(next);
                 notify(next ? 'Data Saver ON (480p stream)' : 'Data Saver OFF (720p stream)', 'info');
               }}
-              className="w-full p-4 rounded-[16px] flex items-center justify-between gap-3.5 text-left cursor-pointer transition-colors"
-              style={{
-                backgroundColor: isDark ? c.card : '#FFFFFF',
-                borderWidth: 1,
-                borderStyle: 'solid',
-                borderColor: dataSaver ? c.primary : subtleBorder,
-              }}
+              className="w-full py-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
             >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <span
-                  className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: dataSaver ? `${c.primary}1F` : `${c.primary}10`, color: dataSaver ? c.primary : c.text }}
-                >
-                  <WifiOff className="w-5 h-5" />
-                </span>
+              <div className="flex items-center gap-3 min-w-0">
+                <WifiOff className="w-5 h-5 shrink-0" style={{ color: dataSaver ? c.primary : c.text }} />
                 <div className="min-w-0">
-                  <p className="text-[15px] font-bold" style={{ color: c.text }}>
+                  <p className="text-[17px] font-medium" style={{ color: c.text }}>
                     Data Saver (480p)
                   </p>
-                  <p className="text-[12px]" style={{ color: c.grey }}>
-                    Uses smaller video & fewer preloads on slow 4G
+                  <p className="text-[14px]" style={{ color: c.grey }}>
+                    Smaller video &amp; fewer preloads on slow 4G
                   </p>
                 </div>
               </div>
               <span
-                className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0"
-                style={{
-                  backgroundColor: dataSaver ? c.primary : isDark ? 'rgba(255,255,255,0.1)' : '#E8EDE9',
-                  color: dataSaver ? '#FFFFFF' : c.grey,
-                }}
+                className="text-[14px] font-semibold shrink-0"
+                style={{ color: dataSaver ? c.primary : c.grey }}
               >
                 {dataSaver ? 'ON' : 'OFF'}
               </span>
@@ -1695,24 +1649,22 @@ export const ReelsScreen: React.FC = () => {
           {commentsReel && (
             <div className="space-y-3">
               {(commentsReel.comments || []).length === 0 ? (
-                <p className="text-[13px] py-4 text-center" style={{ color: c.grey }}>
-                  No comments yet. Be the first!
+                <p className="text-[15px] py-2" style={{ color: c.grey }}>
+                  No comments yet.
                 </p>
               ) : (
-                (commentsReel.comments || []).map((cm) => (
-                  <div
-                    key={cm.id}
-                    className="p-3 rounded-[14px]"
-                    style={{ borderWidth: 1, borderStyle: 'solid', borderColor: subtleBorder }}
-                  >
-                    <p className="text-[12px] font-semibold" style={{ color: c.text }}>
-                      {cm.authorName}
-                    </p>
-                    <p className="text-[13px] mt-0.5" style={{ color: c.grey }}>
-                      {cm.text}
-                    </p>
-                  </div>
-                ))
+                <div className="space-y-3">
+                  {(commentsReel.comments || []).map((cm) => (
+                    <div key={cm.id} className="py-1">
+                      <p className="text-[13px] font-semibold" style={{ color: c.text }}>
+                        {cm.authorName}
+                      </p>
+                      <p className="text-[15px] mt-0.5" style={{ color: c.grey }}>
+                        {cm.text}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               )}
               <form onSubmit={handleAddComment} className="flex gap-2">
                 <Input
@@ -1739,18 +1691,18 @@ export const ReelsScreen: React.FC = () => {
           {checkoutVideo && (
             <div className="space-y-3.5">
               <div
-                className="p-3.5 rounded-[14px] text-[13px] font-mono-num space-y-1"
-                style={{ borderWidth: 1, borderStyle: 'solid', borderColor: '#F5C45166' }}
+                className="p-4 rounded-[12px] text-[14px] font-mono-num space-y-1.5"
+                style={{ backgroundColor: 'var(--vusani-stone)' }}
               >
                 <div className="flex justify-between font-bold">
                   <span className="truncate pr-2">{checkoutVideo.title}</span>
                   <span>{money(checkoutVideo.priceUsd)}</span>
                 </div>
-                <div className="flex justify-between text-[12px]" style={{ color: c.grey }}>
+                <div className="flex justify-between text-[13px]" style={{ color: c.grey }}>
                   <span>Creator (90%)</span>
                   <span>{money(checkoutVideo.priceUsd * 0.9)}</span>
                 </div>
-                <div className="flex justify-between text-[12px]" style={{ color: c.grey }}>
+                <div className="flex justify-between text-[13px]" style={{ color: c.grey }}>
                   <span>Vusani Orphans (10%)</span>
                   <span>{money(checkoutVideo.priceUsd * 0.1)}</span>
                 </div>
@@ -1824,16 +1776,14 @@ export const ReelsScreen: React.FC = () => {
           aria-label="Back to Reels feed"
           className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
           style={{
-            borderWidth: 1,
-            borderStyle: 'solid',
-            borderColor: subtleBorder,
+            backgroundColor: 'var(--vusani-stone)',
             color: c.text,
           }}
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
         <div className="min-w-0">
-          <h1 className="font-display text-[22px] font-bold leading-tight truncate" style={{ color: c.text }}>
+          <h1 className="text-[28px] leading-[1.12] font-bold tracking-[-0.03em] truncate" style={{ color: c.text }}>
             {subTab === 'upload'
               ? videoType === 'paid'
                 ? 'Sell Exclusive Reel'
@@ -1854,7 +1804,7 @@ export const ReelsScreen: React.FC = () => {
       {subTab === 'upload' && (
         publishedReel ? (
           /* Dedicated Success Screen (never banner over video!) */
-          <Card className="max-w-lg mx-auto py-8 text-center space-y-4">
+          <div className="max-w-lg mx-auto py-8 text-center space-y-4">
             <div
               className="w-16 h-16 mx-auto rounded-full flex items-center justify-center"
               style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
@@ -1902,13 +1852,13 @@ export const ReelsScreen: React.FC = () => {
             >
               Upload Another Reel
             </button>
-          </Card>
+          </div>
         ) : (
-          <div className="max-w-xl mx-auto space-y-4">
+          <div className="max-w-xl mx-auto space-y-6">
             {/* 1. VIDEO FIRST: preview / duration / size / cover frame */}
-            <Card className="space-y-3">
-              <p className="text-[15px] font-semibold" style={{ color: c.text }}>
-                1. Choose your video
+            <div className="space-y-3">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                Choose your video
               </p>
               {previewUrl && selectedFile ? (
                 <div className="space-y-3">
@@ -1982,9 +1932,7 @@ export const ReelsScreen: React.FC = () => {
                               style={{
                                 width: 56,
                                 height: 76,
-                                borderWidth: 2,
-                                borderStyle: 'solid',
-                                borderColor: selected ? c.primary : subtleBorder,
+                                outline: selected ? `2px solid ${c.primary}` : 'none',
                               }}
                             >
                               <img src={frame} alt={`Cover option ${i + 1}`} className="w-full h-full object-cover" />
@@ -1997,20 +1945,17 @@ export const ReelsScreen: React.FC = () => {
                 </div>
               ) : (
                 <label
-                  className="flex flex-col items-center justify-center gap-2 py-8 px-4 rounded-[16px] border-dashed cursor-pointer text-center"
+                  className="flex flex-col items-center justify-center gap-2 py-8 px-4 rounded-[12px] cursor-pointer text-center"
                   style={{
-                    borderWidth: 1.5,
-                    borderStyle: 'dashed',
-                    borderColor: c.primary,
-                    backgroundColor: `${c.primary}0D`,
+                    backgroundColor: 'var(--vusani-stone)',
                   }}
                 >
                   <Upload className="w-7 h-7" style={{ color: c.primary }} />
-                  <span className="text-[14px] font-semibold" style={{ color: c.text }}>
+                  <span className="text-[15px] font-semibold" style={{ color: c.text }}>
                     Tap to pick video (MP4, WebM, MOV)
                   </span>
-                  <span className="text-[12px]" style={{ color: c.grey }}>
-                    MP4, MOV or WebM · up to 3 min · auto-optimized to 720p
+                  <span className="text-[13px]" style={{ color: c.grey }}>
+                    Up to 3 min · auto-optimized to 720p
                   </span>
                   <input
                     type="file"
@@ -2025,18 +1970,18 @@ export const ReelsScreen: React.FC = () => {
                   <AlertCircle className="w-3.5 h-3.5" /> Video too long, max 3 min.
                 </p>
               )}
-            </Card>
+            </div>
 
-            {/* 2. FREE OR EXCLUSIVE */}
-            <Card className="space-y-2.5">
-              <p className="text-[15px] font-semibold" style={{ color: c.text }}>
-                2. Free or Exclusive
+            {/* FREE OR EXCLUSIVE */}
+            <div className="space-y-1.5">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em] px-1" style={{ color: c.grey }}>
+                Free or Exclusive
               </p>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px]" style={{ backgroundColor: 'var(--vusani-stone)' }}>
                 {(
                   [
-                    { id: 'free', label: 'Free Reel', desc: 'Everyone watches ($0)' },
-                    { id: 'paid', label: 'Exclusive Reel', desc: '$1–$50 · you earn 90%' },
+                    { id: 'free', label: 'Free Reel', desc: 'Everyone ($0)' },
+                    { id: 'paid', label: 'Exclusive', desc: '$1–$50 · 90%' },
                   ] as const
                 ).map((opt) => {
                   const active = videoType === opt.id;
@@ -2045,42 +1990,42 @@ export const ReelsScreen: React.FC = () => {
                       key={opt.id}
                       type="button"
                       onClick={() => setVideoType(opt.id)}
-                      className="p-3.5 rounded-[14px] text-left cursor-pointer transition-colors"
+                      className="py-2 rounded-[8px] text-center cursor-pointer transition-colors"
                       style={{
-                        borderWidth: 1.5,
-                        borderStyle: 'solid',
-                        borderColor: active ? c.primary : subtleBorder,
-                        backgroundColor: active ? `${c.primary}18` : 'transparent',
+                        backgroundColor: active ? c.card : 'transparent',
                       }}
                     >
-                      <p className="text-[14px] font-bold" style={{ color: active ? c.primary : c.text }}>
+                      <p className="text-[14px] font-semibold" style={{ color: active ? c.text : c.grey }}>
                         {opt.label}
                       </p>
-                      <p className="text-[12px] mt-0.5" style={{ color: c.grey }}>
+                      <p className="text-[11px]" style={{ color: c.grey }}>
                         {opt.desc}
                       </p>
                     </button>
                   );
                 })}
               </div>
-            </Card>
+            </div>
 
-            {/* 3. CAPTION & CATEGORY */}
-            <Card className="space-y-3">
+            {/* CAPTION & CATEGORY */}
+            <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-[15px] font-semibold" style={{ color: c.text }}>
-                  3. Caption {videoType === 'free' ? '(optional)' : '(10+ chars)'}
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Caption {videoType === 'free' ? '(optional)' : '(10+ chars)'}
                 </p>
                 <button
                   type="button"
                   onClick={() => navigate('/studios')}
-                  className="text-[12px] font-semibold cursor-pointer hover:underline"
+                  className="text-[13px] font-medium cursor-pointer"
                   style={{ color: c.primary }}
                 >
                   Open Studios
                 </button>
               </div>
               <div>
+                <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                  Title
+                </label>
                 <Input
                   value={upTitle}
                   onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' })}
@@ -2094,31 +2039,41 @@ export const ReelsScreen: React.FC = () => {
                   <p className="text-[12px] font-semibold text-red-600 mt-1">{titleError}</p>
                 )}
               </div>
-              <Textarea
-                rows={2}
-                value={upDescription}
-                onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                onChange={(e) => {
-                  setUpDescription(e.target.value);
-                  if (uploadPhase === 'failed') { setUploadError(null); setUploadErrorCode(null); setUploadPhase('idle'); }
-                }}
-                placeholder="More details (optional)"
-              />
-              <Select value={upCategory} onChange={(e) => setUpCategory(e.target.value)}>
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </Select>
-            </Card>
+              <div>
+                <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                  Details (optional)
+                </label>
+                <Textarea
+                  rows={2}
+                  value={upDescription}
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  onChange={(e) => {
+                    setUpDescription(e.target.value);
+                    if (uploadPhase === 'failed') { setUploadError(null); setUploadErrorCode(null); setUploadPhase('idle'); }
+                  }}
+                  placeholder="More details (optional)"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                  Category
+                </label>
+                <Select value={upCategory} onChange={(e) => setUpCategory(e.target.value)}>
+                  {CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
 
-            {/* 4. PRICE (if Exclusive) — inline red validation min $1 max $50 */}
+            {/* PRICE (if Exclusive) — inline red validation min $1 max $50 */}
             {videoType === 'paid' && (
-              <Card className="space-y-2.5">
-                <p className="text-[15px] font-semibold" style={{ color: c.text }}>
-                  4. Exclusive Price ($1–$50 USD)
-                </p>
+              <div className="space-y-2">
+                <label className="block text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Exclusive Price ($1–$50 USD)
+                </label>
                 <Input
                   type="number"
                   min={1}
@@ -2142,44 +2097,48 @@ export const ReelsScreen: React.FC = () => {
                     You earn {money(numericPrice * 0.9)} (90%) · Vusani Orphans {money(numericPrice * 0.1)} (10%)
                   </p>
                 )}
-              </Card>
+              </div>
             )}
 
             {/* 5. ONE-TIME CREATOR AGREEMENT (hidden after first accepted upload) */}
             {!creatorAgreedBefore && (
-              <Card className="space-y-3">
-                <p className="text-[15px] font-semibold" style={{ color: c.text }}>
+              <div className="space-y-3">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                   One-time creator safety agreement
                 </p>
-                <label className="flex items-center gap-2.5 text-[12px] cursor-pointer" style={{ color: c.text }}>
-                  <input
-                    type="checkbox"
+                <div
+                  onClick={() => setNoChildHarmChecked(!noChildHarmChecked)}
+                  className="flex items-center gap-2.5 text-[13px] cursor-pointer select-none"
+                  style={{ color: c.text }}
+                >
+                  <ToggleSwitch
                     checked={noChildHarmChecked}
-                    onChange={(e) => setNoChildHarmChecked(e.target.checked)}
-                    className="w-4 h-4 shrink-0"
-                    style={{ accentColor: c.primary }}
+                    onChange={(next) => setNoChildHarmChecked(next)}
+                    label="No child safety harm or abusive content"
                   />
-                  No child safety harm or abusive content
-                </label>
-                <label className="flex items-center gap-2.5 text-[12px] cursor-pointer" style={{ color: c.text }}>
-                  <input
-                    type="checkbox"
+                  <span>No child safety harm or abusive content</span>
+                </div>
+                <div
+                  onClick={() => setOriginalityChecked(!originalityChecked)}
+                  className="flex items-center gap-2.5 text-[13px] cursor-pointer select-none"
+                  style={{ color: c.text }}
+                >
+                  <ToggleSwitch
                     checked={originalityChecked}
-                    onChange={(e) => setOriginalityChecked(e.target.checked)}
-                    className="w-4 h-4 shrink-0"
-                    style={{ accentColor: c.primary }}
+                    onChange={(next) => setOriginalityChecked(next)}
+                    label="Original content (no stolen copyright or third-party watermark)"
                   />
-                  Original content (no stolen copyright or third-party watermark)
-                </label>
-                <p className="text-[11px]" style={{ color: c.grey }}>
+                  <span>Original content (no stolen copyright or third-party watermark)</span>
+                </div>
+                <p className="text-[12px]" style={{ color: c.grey }}>
                   Shown once on your first upload. Exclusive reels are reviewed before sale.
                 </p>
-              </Card>
+              </div>
             )}
 
             {/* Upload State Machine: compressing -> uploading -> processing -> failed (with code & retry same file) */}
             {(uploading || uploadPhase === 'failed') && (
-              <Card className="space-y-2.5">
+              <div className="space-y-2.5">
                 {uploading ? (
                   <>
                     <div className="flex items-center justify-between text-[13px] font-mono-num">
@@ -2226,7 +2185,7 @@ export const ReelsScreen: React.FC = () => {
                     </GhostButton>
                   </div>
                 ) : null}
-              </Card>
+              </div>
             )}
 
             {/* Sticky Upload button above keyboard + disabled reason list */}
@@ -2267,9 +2226,9 @@ export const ReelsScreen: React.FC = () => {
       {subTab === 'balance' && (
         <div className="space-y-4">
           <Withdraw onBalanceChange={(nextBal) => setRealBalanceUsd(nextBal)} />
-          <div className="grid md:grid-cols-2 gap-3">
-            <Card className="space-y-2.5">
-              <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
+          <div className="grid md:grid-cols-2 gap-6">
+            <div className="space-y-2.5">
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                 My Reels ({myListedVideos.length})
               </h2>
               {myListedVideos.length === 0 ? (
@@ -2277,26 +2236,27 @@ export const ReelsScreen: React.FC = () => {
                   No reels uploaded yet.
                 </p>
               ) : (
-                myListedVideos.map((v) => (
-                  <div
-                    key={v.id}
-                    className="py-2 border-b last:border-b-0 flex items-center justify-between gap-2 text-[13px]"
-                    style={{ borderColor: subtleBorder }}
-                  >
-                    <span className="truncate font-medium">{v.title}</span>
-                    <span className="font-mono-num shrink-0 text-[12px]" style={{ color: c.grey }}>
-                      {v.status === 'review_pending'
-                        ? 'Pending review'
-                        : v.forSale
-                          ? `${money(v.priceUsd)} · ${v.sales} sold`
-                          : 'Free'}
-                    </span>
-                  </div>
-                ))
+                <div className="space-y-2">
+                  {myListedVideos.map((v) => (
+                    <div
+                      key={v.id}
+                      className="py-1.5 flex items-center justify-between gap-2 text-[14px]"
+                    >
+                      <span className="truncate font-medium">{v.title}</span>
+                      <span className="font-mono-num shrink-0 text-[12px]" style={{ color: c.grey }}>
+                        {v.status === 'review_pending'
+                          ? 'Pending review'
+                          : v.forSale
+                            ? `${money(v.priceUsd)} · ${v.sales} sold`
+                            : 'Free'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
-            </Card>
-            <Card className="space-y-2.5">
-              <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
+            </div>
+            <div className="space-y-2.5">
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                 Sales Ledger
               </h2>
               {mySales.length === 0 ? (
@@ -2304,20 +2264,21 @@ export const ReelsScreen: React.FC = () => {
                   No completed sales yet — $0.00 earned.
                 </p>
               ) : (
-                mySales.map((s) => (
-                  <div
-                    key={s.id}
-                    className="py-2 border-b last:border-b-0 flex items-center justify-between gap-2 text-[12px]"
-                    style={{ borderColor: subtleBorder }}
-                  >
-                    <span className="font-mono-num font-semibold">{s.reference}</span>
-                    <span className="font-mono-num font-bold" style={{ color: c.primary }}>
-                      +{money(s.sellerEarningsUsd)}
-                    </span>
-                  </div>
-                ))
+                <div className="space-y-2">
+                  {mySales.map((s) => (
+                    <div
+                      key={s.id}
+                      className="py-1.5 flex items-center justify-between gap-2 text-[13px]"
+                    >
+                      <span className="font-mono-num font-semibold">{s.reference}</span>
+                      <span className="font-mono-num font-bold" style={{ color: c.primary }}>
+                        +{money(s.sellerEarningsUsd)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
-            </Card>
+            </div>
           </div>
         </div>
       )}

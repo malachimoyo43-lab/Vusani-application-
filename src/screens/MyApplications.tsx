@@ -107,66 +107,88 @@ export const MyApplicationsScreen: React.FC = () => {
     <div className="space-y-6">
       <Link
         to="/jobs"
-        className="inline-flex items-center gap-1.5 text-xs font-bold"
+        className="inline-flex items-center gap-1.5 text-[15px] font-medium"
         style={{ color: 'var(--primary)' }}
       >
         <ArrowLeft className="w-4 h-4" /> Back to Jobs Board
       </Link>
 
-      <div className="rounded-3xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
-        <h1 className="font-display text-2xl font-bold">My Job Applications ({apps.length})</h1>
+      <h1
+        className="text-[28px] leading-[1.12] font-bold tracking-[-0.03em]"
+        style={{ color: 'var(--text)' }}
+      >
+        Applications
+      </h1>
+
+      <section className="space-y-3">
+        <p
+          className="text-[12px] font-semibold uppercase tracking-[0.06em]"
+          style={{ color: 'var(--grey)' }}
+        >
+          My Job Applications ({apps.length})
+        </p>
         {loading ? (
-          <p className="text-xs opacity-70">Loading applications...</p>
+          <p className="text-[15px]" style={{ color: 'var(--grey)' }}>
+            Loading applications...
+          </p>
         ) : apps.length === 0 ? (
-          <p className="text-xs opacity-70">
-            You haven&apos;t applied to any jobs yet. Browse open Zimbabwe jobs and apply free!
+          <p className="text-[15px]" style={{ color: 'var(--grey)' }}>
+            You haven&apos;t applied to any jobs yet.
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {apps.map((app) => (
-              <div
-                key={app.id}
-                className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-3"
-              >
-                <div>
-                  <p className="text-sm font-bold">{app.jobTitle}</p>
-                  <p className="text-xs opacity-75">
-                    {app.companyName} · Applied {new Date(app.appliedAt).toLocaleDateString()}
+              <div key={app.id} className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[17px] leading-[22px] font-medium" style={{ color: 'var(--text)' }}>
+                    {app.jobTitle}
                   </p>
-                  {app.note && <p className="text-xs opacity-80 mt-1">{app.note}</p>}
+                  <p className="text-[15px]" style={{ color: 'var(--grey)' }}>
+                    {app.companyName} · {new Date(app.appliedAt).toLocaleDateString()}
+                  </p>
+                  {app.note && (
+                    <p className="text-[14px] mt-1" style={{ color: 'var(--grey)' }}>
+                      {app.note}
+                    </p>
+                  )}
                 </div>
-                <span className="px-3 py-1 rounded-xl bg-[var(--vusani-deep)] text-[var(--accent)] text-xs font-bold">
+                <span className="text-[14px] font-semibold shrink-0" style={{ color: 'var(--primary)' }}>
                   {app.status}
                 </span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
       {myPostedJobs.length > 0 && (
-        <div className="rounded-3xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold">Jobs I Posted ({myPostedJobs.length})</h2>
-          <div className="space-y-4">
+        <section className="space-y-4">
+          <p
+            className="text-[12px] font-semibold uppercase tracking-[0.06em]"
+            style={{ color: 'var(--grey)' }}
+          >
+            Jobs I Posted ({myPostedJobs.length})
+          </p>
+          <div className="space-y-6">
             {myPostedJobs.map((j) => {
               const jobApps = applicantsByJob[j.id];
               return (
-                <div
-                  key={j.id}
-                  className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] space-y-3"
-                >
+                <div key={j.id} className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p className="text-sm font-bold">{j.title}</p>
-                      <p className="text-xs opacity-70">
-                        {j.city} · Status: {j.status.toUpperCase()}
+                      <p className="text-[17px] font-medium" style={{ color: 'var(--text)' }}>
+                        {j.title}
+                      </p>
+                      <p className="text-[15px]" style={{ color: 'var(--grey)' }}>
+                        {j.city} · {j.status.toUpperCase()}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-4">
                       <button
                         type="button"
                         onClick={() => handleLoadApplicants(j.id)}
-                        className="px-3 py-1.5 rounded-xl border border-[var(--border)] text-xs font-bold"
+                        className="text-[14px] font-medium cursor-pointer"
+                        style={{ color: 'var(--primary)' }}
                       >
                         View Applicants
                       </button>
@@ -174,16 +196,17 @@ export const MyApplicationsScreen: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openWhatsApp(j.whatsappPhone, `Checking applicants for ${j.title}`)}
-                          className="px-3 py-1.5 rounded-xl bg-[var(--vusani-deep)] text-[var(--accent)] text-xs font-bold inline-flex items-center gap-1"
+                          className="text-[14px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                          style={{ color: 'var(--text)' }}
                         >
-                          <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                          <MessageCircle className="w-4 h-4" style={{ color: 'var(--primary)' }} /> WhatsApp
                         </button>
                       )}
                       {j.status === 'open' && (
                         <button
                           type="button"
                           onClick={() => handleMarkFilled(j.id)}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold"
+                          className="h-9 px-4 rounded-[10px] text-[14px] font-semibold cursor-pointer"
                           style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
                         >
                           Mark Filled
@@ -193,21 +216,29 @@ export const MyApplicationsScreen: React.FC = () => {
                   </div>
 
                   {jobApps && (
-                    <div className="pt-2 border-t border-[var(--border)] space-y-2">
+                    <div className="pt-2 space-y-3">
                       {jobApps.length === 0 ? (
-                        <p className="text-xs opacity-70">No applications yet.</p>
+                        <p className="text-[14px]" style={{ color: 'var(--grey)' }}>
+                          No applications yet.
+                        </p>
                       ) : (
                         jobApps.map((app) => (
                           <div
                             key={app.id}
-                            className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2"
+                            className="flex flex-wrap items-center justify-between gap-2"
                           >
-                            <div>
-                              <p className="text-xs font-bold">
+                            <div className="min-w-0">
+                              <p className="text-[15px] font-medium" style={{ color: 'var(--text)' }}>
                                 {app.applicantName} · {app.applicantCity}
                               </p>
-                              <p className="text-xs opacity-75">{app.applicantPhone}</p>
-                              {app.note && <p className="text-xs opacity-80 mt-0.5">{app.note}</p>}
+                              <p className="text-[14px]" style={{ color: 'var(--grey)' }}>
+                                {app.applicantPhone}
+                              </p>
+                              {app.note && (
+                                <p className="text-[13px] mt-0.5" style={{ color: 'var(--grey)' }}>
+                                  {app.note}
+                                </p>
+                              )}
                             </div>
                             <select
                               value={app.status}
@@ -215,7 +246,8 @@ export const MyApplicationsScreen: React.FC = () => {
                                 handleEmployerStatusChange(j.id, app.id, e.target.value as any)
                               }
                               aria-label="Update applicant status"
-                              className="rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] px-2 py-1 text-xs"
+                              className="rounded-[10px] px-2.5 py-1.5 text-[14px] focus:outline-none"
+                              style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
                             >
                               <option>Applied</option>
                               <option>Viewed</option>
@@ -231,7 +263,7 @@ export const MyApplicationsScreen: React.FC = () => {
               );
             })}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

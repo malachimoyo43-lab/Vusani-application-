@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Award, CheckCircle2, PlayCircle } from 'lucide-react';
+import { Award, Check, ChevronRight, PlayCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useTheme } from '../../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
@@ -176,57 +176,44 @@ export const AcademyTool: React.FC = () => {
   return (
     <div className="grid lg:grid-cols-12 gap-6">
       {/* Course Catalog */}
-      <div className="lg:col-span-4 space-y-4">
-        <div
-          className="rounded-[20px] overflow-hidden border"
-          style={{
-            backgroundColor: isDark ? c.card : '#FFFFFF',
-            borderColor: 'var(--border)',
-          }}
-        >
-          <img
-            src="/src/assets/images/academy_leadership_1796404037100.jpg"
-            alt="Vusani Business Academy curriculum"
-            referrerPolicy="no-referrer"
-            className="w-full h-36 object-cover"
-          />
-          <div className="p-4">
-            <h2 className="font-display text-[16px] font-semibold" style={{ color: c.text }}>
-              Vusani Business Academy
-            </h2>
-            <p className="text-[12px] mt-1" style={{ color: c.grey }}>
-              Earn XP and completion certificates.
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          {safeCourses.map((c) => {
-            const enr = safeEnrollments.find((e) => e.courseId === c.id);
+      <div className="lg:col-span-4 space-y-3">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+          Courses
+        </p>
+        <div className="space-y-1">
+          {safeCourses.map((course) => {
+            const enr = safeEnrollments.find((e) => e.courseId === course.id);
             const doneCount = enr?.completedLessonIds?.length ?? 0;
-            const totalLessons = c?.lessons?.length ?? 0;
+            const totalLessons = course?.lessons?.length ?? 0;
+            const selected = activeCourse?.id === course.id;
             return (
               <button
-                key={c.id}
+                key={course.id}
+                type="button"
                 onClick={() => {
-                  setActiveCourse(c);
+                  setActiveCourse(course);
                   setActiveLessonIdx(0);
                   setQuizAnswers({});
                 }}
-                className={`w-full text-left p-4 rounded-2xl border transition-colors ${
-                  activeCourse?.id === c.id
-                    ? 'border-[#0F5F2F] bg-[var(--card)] text-[var(--text)] shadow-sm'
-                    : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)]'
-                }`}
+                className="w-full text-left py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:opacity-80 transition-opacity"
               >
-                <p className="text-xs font-medium text-[var(--primary)] dark:text-[var(--accent)]">
-                  {c.category} · {c.level} · {c.durationMinutes} min
-                </p>
-                <h3 className="font-display text-sm font-semibold mt-1">{c.title}</h3>
-                <p className="text-xs text-[var(--muted)] mt-2">
-                  Progress: {doneCount}/{totalLessons} lessons
-                  {enr?.certificateCode ? ' · Certified' : ''}
-                </p>
+                <div className="min-w-0">
+                  <h3
+                    className="text-[17px] leading-[22px] truncate"
+                    style={{ color: selected ? c.primary : c.text, fontWeight: selected ? 600 : 400 }}
+                  >
+                    {course.title}
+                  </h3>
+                  <p className="text-[15px] leading-[20px] mt-0.5 truncate" style={{ color: c.grey }}>
+                    {course.category} · {doneCount}/{totalLessons} lessons
+                    {enr?.certificateCode ? ' · Certified' : ''}
+                  </p>
+                </div>
+                {selected ? (
+                  <Check className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
+                ) : (
+                  <ChevronRight className="w-4 h-4 shrink-0 opacity-45" style={{ color: c.grey }} />
+                )}
               </button>
             );
           })}
@@ -234,19 +221,26 @@ export const AcademyTool: React.FC = () => {
       </div>
 
       {/* Course Player & Quiz */}
-      <div className="lg:col-span-8 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-6">
+      <div className="lg:col-span-8 space-y-6">
         {!activeCourse ? (
-          <p className="text-sm text-[var(--muted)]">Select a course on the left.</p>
+          <p className="text-[15px] px-1" style={{ color: c.grey }}>
+            Select a course to start learning.
+          </p>
         ) : (
           <>
-            <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[var(--border)]">
-              <div>
-                <p className="text-xs text-[var(--primary)] dark:text-[var(--accent)] font-medium">{activeCourse.instructor}</p>
-                <h2 className="font-display text-2xl font-semibold mt-1">{activeCourse.title}</h2>
-                <p className="text-sm text-[var(--text)] opacity-80 mt-1">{activeCourse.description}</p>
-              </div>
+            <div className="space-y-1.5 px-1">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                {activeCourse.instructor} · {activeCourse.level} · {activeCourse.durationMinutes} min
+              </p>
+              <h2 className="text-[28px] leading-[34px] font-bold tracking-[-0.03em]" style={{ color: c.text }}>
+                {activeCourse.title}
+              </h2>
+              <p className="text-[15px] leading-[21px]" style={{ color: c.grey }}>
+                {activeCourse.description}
+              </p>
               {activeEnrollment?.certificateCode && (
                 <button
+                  type="button"
                   onClick={() =>
                     exportCertificatePDF({
                       studentName: profile?.displayName || profile?.email || 'Vusani Graduate',
@@ -255,8 +249,8 @@ export const AcademyTool: React.FC = () => {
                       completedDate: new Date().toLocaleDateString(),
                     })
                   }
-                  className="inline-flex items-center gap-2 px-4 h-[44px] rounded-[14px] text-[13px] font-semibold cursor-pointer"
-                  style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                  className="mt-2 inline-flex items-center gap-2 text-[15px] font-semibold cursor-pointer"
+                  style={{ color: c.primary }}
                 >
                   <Award className="w-4 h-4" />
                   Download Certificate
@@ -264,96 +258,123 @@ export const AcademyTool: React.FC = () => {
               )}
             </div>
 
-            {/* Lesson Tabs */}
-            <div className="flex flex-wrap gap-2">
-              {(activeCourse.lessons ?? []).map((l, idx) => {
-                const isDone = (activeEnrollment?.completedLessonIds ?? []).includes(l.id);
-                return (
-                  <button
-                    key={l.id}
-                    onClick={() => setActiveLessonIdx(idx)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border ${
-                      activeLessonIdx === idx
-                        ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
-                        : 'border-black/15 dark:border-white/15'
-                    }`}
-                  >
-                    {isDone ? <CheckCircle2 className="w-3.5 h-3.5" /> : <PlayCircle className="w-3.5 h-3.5" />}
-                    Lesson {idx + 1}
-                  </button>
-                );
-              })}
+            {/* Lessons as Apple inset grouped list */}
+            <div className="space-y-2">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                Lessons
+              </p>
+              <div className="space-y-1">
+                {(activeCourse.lessons ?? []).map((l, idx) => {
+                  const isDone = (activeEnrollment?.completedLessonIds ?? []).includes(l.id);
+                  const selected = activeLessonIdx === idx;
+                  return (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => setActiveLessonIdx(idx)}
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:opacity-80"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {isDone ? (
+                          <Check className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
+                        ) : (
+                          <PlayCircle className="w-4 h-4 shrink-0" style={{ color: selected ? c.primary : c.grey }} />
+                        )}
+                        <span
+                          className="text-[17px] leading-[22px] truncate"
+                          style={{ color: selected ? c.primary : c.text, fontWeight: selected ? 600 : 400 }}
+                        >
+                          {l.title}
+                        </span>
+                      </div>
+                      <span className="text-[15px] font-mono-num shrink-0" style={{ color: c.grey }}>
+                        {l.videoDuration}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {currentLesson && (
-              <div
-                className="rounded-[16px] border p-5 space-y-4"
-                style={{
-                  backgroundColor: isDark ? c.bg : '#FFFFFF',
-                  borderColor: 'var(--border)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-4">
-                  <h3 className="font-display text-lg font-semibold">{currentLesson.title}</h3>
-                  <span className="text-xs font-mono-num text-[var(--muted)]">
+              <div className="space-y-4 pt-2">
+                <div className="flex items-baseline justify-between gap-4">
+                  <h3 className="text-[17px] leading-[22px] font-semibold" style={{ color: c.text }}>
+                    {currentLesson.title}
+                  </h3>
+                  <span className="text-[13px] font-mono-num shrink-0" style={{ color: c.grey }}>
                     {currentLesson.videoDuration}
                   </span>
                 </div>
-                <p className="text-sm leading-relaxed text-[var(--text)] opacity-85">
+                <p className="text-[15px] leading-[22px]" style={{ color: c.text }}>
                   {currentLesson.summary}
                 </p>
                 <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-[var(--primary)] dark:text-[var(--accent)]">Key Action Takeaways</p>
-                  <ul className="list-disc pl-5 text-sm space-y-1">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                    Key Takeaways
+                  </p>
+                  <ul className="list-disc pl-5 text-[15px] space-y-1" style={{ color: c.text }}>
                     {(currentLesson.keyTakeaways ?? []).map((k) => (
                       <li key={k}>{k}</li>
                     ))}
                   </ul>
                 </div>
                 <button
+                  type="button"
                   onClick={() => markLessonComplete(currentLesson.id)}
-                  className="px-4 py-2 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold"
+                  className="px-5 h-[46px] rounded-[12px] text-[16px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: c.primary, color: c.onPrimary }}
                 >
                   {(activeEnrollment?.completedLessonIds ?? []).includes(currentLesson.id)
                     ? 'Completed'
-                    : 'Mark Lesson Complete (+35 XP)'}
+                    : 'Mark Lesson Complete'}
                 </button>
               </div>
             )}
 
             {/* Assessment Quiz */}
-            <div className="pt-4 border-t border-[var(--border)] space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-semibold">Course Assessment</h3>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between px-1">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Course Assessment
+                </p>
                 {activeEnrollment?.quizScore !== null && activeEnrollment?.quizScore !== undefined && (
-                  <span className="font-mono-num text-xs font-semibold text-[var(--primary)] dark:text-[var(--accent)]">
-                    Latest Score: {activeEnrollment.quizScore}%
+                  <span className="font-mono-num text-[13px] font-semibold" style={{ color: c.primary }}>
+                    Latest score: {activeEnrollment.quizScore}%
                   </span>
                 )}
               </div>
               {(activeCourse.quiz ?? []).map((q, qIdx) => (
                 <div key={qIdx} className="space-y-2">
-                  <p className="text-sm font-medium">{qIdx + 1}. {q.question}</p>
-                  <div className="grid sm:grid-cols-2 gap-2">
-                    {(q.options ?? []).map((opt, oIdx) => (
-                      <button
-                        key={oIdx}
-                        onClick={() => setQuizAnswers({ ...quizAnswers, [qIdx]: oIdx })}
-                        className={`p-2.5 rounded-xl border text-left text-xs transition-colors ${
-                          quizAnswers[qIdx] === oIdx
-                            ? 'border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] font-semibold'
-                            : 'border-[var(--border)]'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
+                  <p className="text-[17px] leading-[22px] font-medium" style={{ color: c.text }}>
+                    {q.question}
+                  </p>
+                  <div className="space-y-1">
+                    {(q.options ?? []).map((opt, oIdx) => {
+                      const picked = quizAnswers[qIdx] === oIdx;
+                      return (
+                        <button
+                          key={oIdx}
+                          type="button"
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [qIdx]: oIdx })}
+                          className="w-full py-2.5 flex items-center justify-between gap-3 text-left text-[15px] cursor-pointer hover:opacity-80"
+                          style={{
+                            color: picked ? c.primary : c.text,
+                            fontWeight: picked ? 600 : 400,
+                          }}
+                        >
+                          <span>{opt}</span>
+                          {picked && <Check className="w-4 h-4 shrink-0" style={{ color: c.primary }} />}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
               <button
+                type="button"
                 onClick={submitQuiz}
-                className="px-5 h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+                className="px-5 h-[48px] rounded-[12px] text-[16px] font-semibold cursor-pointer"
                 style={{ backgroundColor: c.primary, color: c.onPrimary }}
               >
                 Submit Assessment

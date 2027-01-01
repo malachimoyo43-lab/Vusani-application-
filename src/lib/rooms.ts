@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { type AppMode, getAppMode, subscribeAppMode } from './appMode.ts';
+import { isRemoved } from './v01-scope.ts';
 
 export type VusaniRole = 'buyer' | 'seller';
 
@@ -179,7 +180,22 @@ function resolveCurrentRole(role?: VusaniRole): VusaniRole {
   return modeToRole(getAppMode());
 }
 
+const ROOM_TO_V01_FLAG: Partial<Record<RoomId, string>> = {
+  reel_factory: 'reelFactoryAiGeneration',
+  price_checker: 'priceChecker',
+  loan_helper: 'loanHelper',
+  emergency_fund: 'emergencyFund',
+  credits: 'creditsRoom',
+  mentors: 'mentors',
+};
+
+export function isV01RemovedRoom(room: RoomId): boolean {
+  const flag = ROOM_TO_V01_FLAG[room];
+  return flag ? isRemoved(flag) : false;
+}
+
 export function isRoomActive(room: RoomId, role?: VusaniRole): boolean {
+  if (isV01RemovedRoom(room)) return false;
   const targetRole = resolveCurrentRole(role);
   const overrides = readOverrides();
   const explicit = overrides[targetRole]?.[room];
@@ -200,6 +216,7 @@ export function applyRole(role: VusaniRole): RoleLayout {
   const overrides = readOverrides();
   const allRooms = Object.keys(ROOM_DEFINITIONS) as RoomId[];
   const hidden = allRooms.filter((room) => {
+    if (isV01RemovedRoom(room)) return true;
     const explicit = overrides[safeRole]?.[room];
     if (typeof explicit === 'boolean') return !explicit;
     return ROLE_DEFAULT_HIDDEN[safeRole].includes(room);
@@ -245,7 +262,9 @@ export function resetRoleRooms(role?: VusaniRole): void {
 
 export function getRoleRooms(role?: VusaniRole): RoomDefinition[] {
   const targetRole = resolveCurrentRole(role);
-  return ROLE_DEFAULT_HIDDEN[targetRole].map((id) => ROOM_DEFINITIONS[id]);
+  return ROLE_DEFAULT_HIDDEN[targetRole]
+    .filter((id) => !isV01RemovedRoom(id))
+    .map((id) => ROOM_DEFINITIONS[id]);
 }
 
 export function subscribeRooms(cb: () => void): () => void {

@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Briefcase,
   Calculator,
-  CheckCircle2,
-  Clapperboard,
+  Check,
   ClipboardCheck,
   FileText,
   GraduationCap,
@@ -15,22 +14,23 @@ import { BusinessIdeaLab, BusinessPlanGenerator } from './tools/PlanAndIdeaTools
 import { FinanceTool } from './tools/FinanceTool.tsx';
 import { CreativeStudioTool, DocumentGeneratorTool } from './tools/CreativeAndDocTools.tsx';
 import { AcademyTool } from './tools/AcademyTool.tsx';
-import { ReelFactoryTool } from './tools/ReelFactoryTool.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { enqueueSync, getLocalWorkspace, saveLocalWorkspace } from '../lib/offlineStore.ts';
 import { type RoomId, useRoleRooms } from '../lib/rooms.ts';
+import { isRemoved } from '../lib/v01-scope.ts';
 import {
-  Card,
-  GhostButton,
   Input,
-  ScreenHeader,
-  ToolChipItem,
-  ToolChips,
   ToolPanel,
 } from './DesignSystem.tsx';
-import { NumberCountUp, ScrollReveal } from './MotionPrimitives.tsx';
+import {
+  CategoryHeader,
+  CategoryList,
+  CategorySheet,
+  type CategoryNavItem,
+} from './CategoryNav.tsx';
+import { NumberCountUp } from './MotionPrimitives.tsx';
 
 export type BusinessSubTool =
   | 'planner'
@@ -38,26 +38,23 @@ export type BusinessSubTool =
   | 'finance'
   | 'registration'
   | 'creative'
-  | 'reel-factory'
   | 'documents'
   | 'academy';
 
-const TOOL_TABS: Array<ToolChipItem<BusinessSubTool>> = [
-  { id: 'planner', label: 'Business Plan', icon: Briefcase },
-  { id: 'ideas', label: 'Idea Lab', icon: Lightbulb },
-  { id: 'finance', label: 'Finance', icon: Calculator },
-  { id: 'registration', label: 'Registration', icon: ClipboardCheck },
-  { id: 'creative', label: 'Design Studio', icon: Palette },
-  { id: 'reel-factory', label: 'Reel Factory', icon: Clapperboard },
-  { id: 'documents', label: 'Documents', icon: FileText },
-  { id: 'academy', label: 'Academy', icon: GraduationCap },
+const TOOL_TABS: Array<CategoryNavItem<BusinessSubTool>> = [
+  { id: 'planner', label: 'Business Plan', subtitle: 'Build a complete business plan', icon: Briefcase, primary: true },
+  { id: 'finance', label: 'Finance', subtitle: 'Sales, expenses, budgets & invoices', icon: Calculator, primary: true },
+  { id: 'documents', label: 'Documents', subtitle: 'Letters, contracts & templates', icon: FileText, primary: true },
+  { id: 'ideas', label: 'Idea Lab', subtitle: 'Test and shape business ideas', icon: Lightbulb },
+  { id: 'registration', label: 'Registration', subtitle: 'Track company formalization steps', icon: ClipboardCheck },
+  { id: 'creative', label: 'Design Studio', subtitle: 'Visual posts and captions', icon: Palette },
+  { id: 'academy', label: 'Academy', subtitle: 'Short practical business courses', icon: GraduationCap },
 ];
 
 const STUDIO_TAB_ROOM: Partial<Record<BusinessSubTool, RoomId>> = {
   planner: 'business_plan',
   ideas: 'idea_lab',
   finance: 'finance',
-  'reel-factory': 'reel_factory',
   documents: 'documents',
   academy: 'academy',
 };
@@ -65,31 +62,27 @@ const STUDIO_TAB_ROOM: Partial<Record<BusinessSubTool, RoomId>> = {
 const REGISTRATION_STEPS = [
   {
     key: 'nameSearch',
-    stepNumber: 1,
-    title: '1. Name Search (DCIP)',
+    title: 'Name Search (DCIP)',
     agency: 'Department of Deeds, Companies & Intellectual Property',
-    summary: 'Reserve up to 4 preferred company or PBC names and receive your CV4 / Name Reservation approval.',
+    summary: 'Reserve up to 4 preferred company or PBC names and receive your CV4 approval.',
   },
   {
     key: 'pbc',
-    stepNumber: 2,
-    title: '2. PBC / Company Incorporation',
+    title: 'PBC / Company Incorporation',
     agency: 'Private Business Corporation (PBC) or Pvt Ltd',
     summary: 'Submit incorporation forms and obtain your Certificate of Incorporation to trade formally.',
   },
   {
     key: 'zimra',
-    stepNumber: 3,
-    title: '3. ZIMRA Tax Registration (BPN & ITF263)',
+    title: 'ZIMRA Tax Registration (BPN & ITF263)',
     agency: 'Zimbabwe Revenue Authority (ZIMRA)',
-    summary: 'Register for a Business Partner Number (BPN) and Tax Clearance Certificate (ITF263) for corporate tenders.',
+    summary: 'Register for a Business Partner Number (BPN) and Tax Clearance Certificate (ITF263).',
   },
   {
     key: 'bank',
-    stepNumber: 4,
-    title: '4. Business Bank & Merchant Wallet',
+    title: 'Business Bank & Merchant Wallet',
     agency: 'Local USD/ZiG Commercial Bank + EcoCash Merchant',
-    summary: 'Open a separate SME bank account and merchant line to keep personal and business cash separate.',
+    summary: 'Open a separate SME bank account and merchant line for business cash flow.',
   },
 ] as const;
 
@@ -165,23 +158,21 @@ const BusinessRegistrationTracker: React.FC = () => {
   };
 
   return (
-    <div className="space-y-3">
-      <Card className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[12px] font-medium" style={{ color: c.primary }}>
-              Zimbabwe formalization guide
-            </p>
-            <h2 className="text-[16px] font-semibold mt-0.5" style={{ color: c.text }}>
-              Business Registration Tracker
-            </h2>
-          </div>
-          <span className="font-mono-num text-[18px] font-semibold" style={{ color: c.primary }}>
-            {completedCount} / 4 (<NumberCountUp value={pct} suffix="%" />)
+    <div className="space-y-6">
+      <div className="space-y-2 px-1">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+          Formalization Progress
+        </p>
+        <div className="flex items-baseline gap-2.5">
+          <span className="font-mono-num text-[32px] leading-[36px] font-bold tracking-[-0.03em]" style={{ color: c.text }}>
+            {completedCount} / 4
+          </span>
+          <span className="text-[15px]" style={{ color: c.grey }}>
+            <NumberCountUp value={pct} suffix="%" /> complete
           </span>
         </div>
         <div
-          className="h-2 rounded-full overflow-hidden"
+          className="h-1.5 rounded-full overflow-hidden max-w-sm"
           style={{ backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#ECEAE3' }}
         >
           <div
@@ -189,64 +180,54 @@ const BusinessRegistrationTracker: React.FC = () => {
             className="h-full rounded-full transition-all duration-300 ease-out"
           />
         </div>
-        <p className="text-[13px]" style={{ color: c.grey }}>
-          Track each step from DCIP Name Search through PBC, ZIMRA BPN, and SME bank account setup.
-        </p>
-      </Card>
+      </div>
 
-      <ScrollReveal>
-        <div className="grid md:grid-cols-2 gap-3.5">
-        {REGISTRATION_STEPS.map((step) => {
-          const done = Boolean(steps[step.key]);
-          return (
-            <Card
-              key={step.key}
-              className="space-y-3"
-              style={done ? { borderColor: c.primary } : undefined}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[12px] font-medium" style={{ color: c.primary }}>
-                    {step.agency}
-                  </p>
-                  <h3 className="text-[16px] font-semibold mt-0.5" style={{ color: c.text }}>
-                    {step.title}
-                  </h3>
+      <section className="space-y-4">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+          Registration Steps
+        </p>
+        <div className="space-y-6">
+          {REGISTRATION_STEPS.map((step) => {
+            const done = Boolean(steps[step.key]);
+            return (
+              <div key={step.key} className="space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-[17px] leading-[22px] font-medium" style={{ color: c.text }}>
+                      {step.title}
+                    </h3>
+                    <p className="text-[15px] leading-[20px] mt-0.5" style={{ color: c.grey }}>
+                      {step.summary}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => toggleStep(step.key)}
+                    className="shrink-0 inline-flex items-center gap-1 text-[15px] font-medium min-h-[36px] px-1 cursor-pointer disabled:opacity-50"
+                    style={{ color: done ? c.primary : c.grey }}
+                  >
+                    {done && <Check className="w-4 h-4" />}
+                    {done ? 'Done' : 'Mark done'}
+                  </button>
                 </div>
-                <GhostButton
-                  compact
-                  disabled={saving}
-                  onClick={() => toggleStep(step.key)}
-                  style={
-                    done
-                      ? { backgroundColor: c.primary, color: c.onPrimary, borderColor: c.primary }
-                      : undefined
-                  }
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {done ? 'Done' : 'Mark Done'}
-                </GhostButton>
+                <div className="space-y-1">
+                  <label className="block text-[12px] font-medium" style={{ color: c.grey }}>
+                    Reference number
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="CV4, PBC, BPN, or account"
+                    value={docRefs[step.key] || ''}
+                    onChange={(e) => updateDocRef(step.key, e.target.value)}
+                    className="font-mono-num"
+                  />
+                </div>
               </div>
-              <p className="text-[14px] leading-relaxed" style={{ color: c.grey }}>
-                {step.summary}
-              </p>
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
-                  Reference number (CV4, PBC, BPN, or Account)
-                </label>
-                <Input
-                  type="text"
-                  placeholder="Enter reference or certificate number"
-                  value={docRefs[step.key] || ''}
-                  onChange={(e) => updateDocRef(step.key, e.target.value)}
-                  className="font-mono-num"
-                />
-              </div>
-            </Card>
-          );
-        })}
+            );
+          })}
         </div>
-      </ScrollReveal>
+      </section>
     </div>
   );
 };
@@ -259,42 +240,32 @@ export const BusinessToolsView: React.FC<{
   priceCalculatorOnly = false,
 }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { isActive: isRoomActive } = useRoleRooms();
-  const resolveTool = (): BusinessSubTool => {
+  const validTools: BusinessSubTool[] = [
+    'planner',
+    'ideas',
+    'finance',
+    'registration',
+    'creative',
+    'documents',
+    'academy',
+  ];
+  const resolveToolFromUrl = (): BusinessSubTool | null => {
     const search = location.search || (typeof window !== 'undefined' ? window.location.search : '');
     const t = new URLSearchParams(search).get('tool');
-    const valid: BusinessSubTool[] = [
-      'planner',
-      'ideas',
-      'finance',
-      'registration',
-      'creative',
-      'reel-factory',
-      'documents',
-      'academy',
-    ];
-    if (t && valid.includes(t as BusinessSubTool)) return t as BusinessSubTool;
-    return initialTool;
+    if (!t) return null;
+    if (t === 'reel-factory' && isRemoved('reelFactoryAiGeneration')) return null;
+    if (validTools.includes(t as BusinessSubTool)) return t as BusinessSubTool;
+    return null;
   };
-  const [activeTool, setActiveTool] = useState<BusinessSubTool>(() => resolveTool());
+  const [activeTool, setActiveTool] = useState<BusinessSubTool | null>(() => resolveToolFromUrl());
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [planPrefill, setPlanPrefill] = useState<any>(undefined);
 
   useEffect(() => {
-    setActiveTool(resolveTool());
+    setActiveTool(resolveToolFromUrl());
   }, [initialTool, location.search]);
-
-  if (priceCalculatorOnly) {
-    return (
-      <div className="space-y-4">
-        <ScreenHeader
-          title="Price Calculator"
-          subtitle="Calculate USD and ZiG margins including fees."
-          subdivision="studios"
-        />
-        <FinanceTool calculatorOnly />
-      </div>
-    );
-  }
 
   const visibleToolTabs = TOOL_TABS.filter((tab) => {
     const room = STUDIO_TAB_ROOM[tab.id];
@@ -302,47 +273,84 @@ export const BusinessToolsView: React.FC<{
     return isRoomActive(room) || isRoomActive('business_studios');
   });
 
+  const landingTools = visibleToolTabs.filter((tab) => tab.primary).slice(0, 3);
+  const fallbackLandingTools = landingTools.length > 0 ? landingTools : visibleToolTabs.slice(0, 3);
+
+  const handleSelectTool = (toolId: BusinessSubTool) => {
+    setActiveTool(toolId);
+    navigate(`/studios?tool=${toolId}`, { replace: true });
+  };
+
+  if (priceCalculatorOnly) {
+    return (
+      <div className="space-y-4">
+        <CategoryHeader
+          subdivision="studios"
+          title="Price Calculator"
+          subtitle="Calculate USD and ZiG margins including fees."
+          onOpenSwitcher={() => setSheetOpen(true)}
+          switcherAriaLabel="Switch studio feature"
+        />
+        <FinanceTool calculatorOnly />
+        <CategorySheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          title="Business Studios"
+          items={visibleToolTabs}
+          activeId="finance"
+          onSelect={handleSelectTool}
+        />
+      </div>
+    );
+  }
+
+  const currentTabItem = activeTool ? visibleToolTabs.find((t) => t.id === activeTool) : undefined;
+
   return (
     <div className="space-y-4">
-      <ScreenHeader
-        title="Business Studios"
-        subtitle="Plans, finance, registration, design, documents, and courses."
+      <CategoryHeader
         subdivision="studios"
+        title={currentTabItem ? currentTabItem.label : 'Business Studios'}
+        onOpenSwitcher={() => setSheetOpen(true)}
+        switcherAriaLabel="Switch studio feature"
       />
 
-      {visibleToolTabs.length > 1 && (
-        <ToolChips
-          items={visibleToolTabs}
-          value={activeTool}
-          onChange={setActiveTool}
-          ariaLabel="Business studios tools"
-        />
+      {!activeTool ? (
+        <CategoryList items={fallbackLandingTools} onSelect={handleSelectTool} />
+      ) : (
+        <ToolPanel panelKey={activeTool}>
+          {activeTool === 'planner' && <BusinessPlanGenerator prefill={planPrefill} />}
+          {activeTool === 'ideas' && (
+            <BusinessIdeaLab
+              onTurnIntoPlan={(idea) => {
+                setPlanPrefill({
+                  businessName: idea.title,
+                  industry: idea.industry,
+                  location: idea.location,
+                  description: idea.description,
+                  targetMarket: idea.targetMarket,
+                  availableCapital: idea.estimatedCost,
+                });
+                handleSelectTool('planner');
+              }}
+            />
+          )}
+          {activeTool === 'finance' && <FinanceTool />}
+          {activeTool === 'registration' && <BusinessRegistrationTracker />}
+          {activeTool === 'creative' && <CreativeStudioTool />}
+          {activeTool === 'documents' && <DocumentGeneratorTool />}
+          {activeTool === 'academy' && <AcademyTool />}
+        </ToolPanel>
       )}
 
-      <ToolPanel panelKey={activeTool}>
-        {activeTool === 'planner' && <BusinessPlanGenerator prefill={planPrefill} />}
-        {activeTool === 'ideas' && (
-          <BusinessIdeaLab
-            onTurnIntoPlan={(idea) => {
-              setPlanPrefill({
-                businessName: idea.title,
-                industry: idea.industry,
-                location: idea.location,
-                description: idea.description,
-                targetMarket: idea.targetMarket,
-                availableCapital: idea.estimatedCost,
-              });
-              setActiveTool('planner');
-            }}
-          />
-        )}
-        {activeTool === 'finance' && <FinanceTool />}
-        {activeTool === 'registration' && <BusinessRegistrationTracker />}
-        {activeTool === 'creative' && <CreativeStudioTool />}
-        {activeTool === 'reel-factory' && <ReelFactoryTool />}
-        {activeTool === 'documents' && <DocumentGeneratorTool />}
-        {activeTool === 'academy' && <AcademyTool />}
-      </ToolPanel>
+      <CategorySheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="Business Studios"
+        items={visibleToolTabs}
+        activeId={activeTool}
+        onSelect={handleSelectTool}
+      />
     </div>
   );
 };

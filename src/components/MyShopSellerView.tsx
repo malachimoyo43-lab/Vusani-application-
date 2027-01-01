@@ -411,32 +411,29 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
         </GhostButton>
       </div>
 
-      {/* Open hairline-divided summary strip */}
+      {/* Plain summary stats (no borders, no box) */}
       {(sellerStats.todaySalesUsd > 0 || orders.length > 0 || totalViews > 0) && (
-        <div
-          className="grid grid-cols-3 divide-x py-3 border-y"
-          style={{ borderColor: subtleBorder }}
-        >
+        <div className="flex flex-wrap items-center gap-8 py-1 px-1">
           {sellerStats.todaySalesUsd > 0 && (
-            <div className="px-2 text-center">
-              <p className="text-[11.5px] font-medium" style={{ color: c.grey }}>Today sales</p>
-              <p className="text-[18px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.primary }}>
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Today sales</p>
+              <p className="text-[24px] font-bold font-mono-num tracking-[-0.02em]" style={{ color: c.primary }}>
                 $<NumberCountUp value={sellerStats.todaySalesUsd} decimals={2} />
               </p>
             </div>
           )}
           {orders.length > 0 && (
-            <div className="px-2 text-center">
-              <p className="text-[11.5px] font-medium" style={{ color: c.grey }}>Orders</p>
-              <p className="text-[18px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Orders</p>
+              <p className="text-[24px] font-bold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
                 <NumberCountUp value={orders.length} />
               </p>
             </div>
           )}
           {totalViews > 0 && (
-            <div className="px-2 text-center">
-              <p className="text-[11.5px] font-medium" style={{ color: c.grey }}>Views</p>
-              <p className="text-[18px] font-semibold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Views</p>
+              <p className="text-[24px] font-bold font-mono-num tracking-[-0.02em]" style={{ color: c.text }}>
                 <NumberCountUp value={totalViews} />
               </p>
             </div>
@@ -446,20 +443,16 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
 
       {/* Product Rows */}
       <ScrollReveal>
-      <Card className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[16px] font-semibold" style={{ color: c.text }}>
-            Products ({myProducts.length})
-          </h3>
-        </div>
+      <section className="space-y-3">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+          Products ({myProducts.length})
+        </p>
         {myProducts.length === 0 ? (
-          <EmptyState
-            icon={Store}
-            title="No products yet"
-            description="Tap Add Product to list your first real item with a photo and price."
-          />
+          <p className="text-[15px]" style={{ color: c.grey }}>
+            No products yet. Tap Add Product to list your first item.
+          </p>
         ) : (
-          <div className="divide-y" style={{ borderColor: subtleBorder }}>
+          <div className="space-y-3">
             {myProducts.map((p) => {
               const low = p.stock <= 2 && p.stock > 0;
               const out = p.stock <= 0;
@@ -471,25 +464,25 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                     setManageOrigin(getTapOrigin(e.currentTarget));
                     setManageProduct(p);
                   }}
-                  className="w-full py-2.5 flex items-center gap-3 text-left cursor-pointer"
+                  className="w-full py-1.5 flex items-center gap-3 text-left cursor-pointer"
                 >
-                  <div className="w-14 h-14 rounded-[12px] overflow-hidden bg-[var(--bg)] border border-[var(--border)] shrink-0">
+                  <div className="w-12 h-12 rounded-[10px] overflow-hidden bg-[var(--vusani-stone)] shrink-0">
                     {p.imageUrl ? (
                       <img src={p.imageUrl} alt={p.title} className="w-full h-full object-cover" />
                     ) : null}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold truncate" style={{ color: c.text }}>
+                    <p className="text-[17px] font-medium truncate" style={{ color: c.text }}>
                       {p.title} {p.isBundle ? '· Bundle' : ''}
                     </p>
-                    <p className="text-[12px] flex items-center gap-2 mt-0.5" style={{ color: c.grey }}>
+                    <p className="text-[14px] flex items-center gap-2 mt-0.5" style={{ color: c.grey }}>
                       <span className="font-mono-num font-semibold" style={{ color: c.text }}>
                         {money(p.priceUsd)}
                       </span>
                       {out ? (
-                        <span className="text-red-600 font-semibold">Out of stock</span>
+                        <span className="text-red-600 font-medium">Out of stock</span>
                       ) : low ? (
-                        <span className="text-amber-600 font-semibold">Low: {p.stock}</span>
+                        <span className="text-amber-600 font-medium">Low: {p.stock}</span>
                       ) : (
                         <span>{p.stock} in stock</span>
                       )}
@@ -502,35 +495,34 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
             })}
           </div>
         )}
-      </Card>
+      </section>
 
       {/* Last Activity */}
-      <Card className="space-y-3">
-        <h3 className="text-[16px] font-semibold" style={{ color: c.text }}>
+      <section className="space-y-3 mt-6">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
           Last Activity
-        </h3>
+        </p>
         {lastActivities.length === 0 ? (
-          <p className="text-[13px]" style={{ color: c.grey }}>
+          <p className="text-[15px]" style={{ color: c.grey }}>
             Orders, payments, and stock alerts will appear here.
           </p>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
             {lastActivities.map((act) => (
               <div
                 key={act.id}
-                className="p-3 rounded-[14px] border flex items-center justify-between gap-2 text-[13px]"
-                style={{ borderColor: subtleBorder }}
+                className="py-1 flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
-                  <p className="font-semibold truncate" style={{ color: c.text }}>{act.title}</p>
-                  <p className="text-[12px]" style={{ color: c.grey }}>{act.subtitle}</p>
+                  <p className="text-[15px] font-medium truncate" style={{ color: c.text }}>{act.title}</p>
+                  <p className="text-[13px]" style={{ color: c.grey }}>{act.subtitle}</p>
                 </div>
                 {act.tone === 'stock' && <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />}
               </div>
             ))}
           </div>
         )}
-      </Card>
+      </section>
       </ScrollReveal>
 
       {/* Product Manage Sheet */}
@@ -545,15 +537,15 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
         {manageProduct && (
           <div className="space-y-4">
             {manageProduct.imageUrl && (
-              <div className="aspect-[4/3] w-full rounded-[18px] overflow-hidden border" style={{ borderColor: subtleBorder }}>
+              <div className="aspect-[4/3] w-full rounded-[12px] overflow-hidden">
                 <img src={manageProduct.imageUrl} alt={manageProduct.title} className="w-full h-full object-cover" />
               </div>
             )}
 
             {/* Tappable Price & Stock inline editors */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3 rounded-[16px] border space-y-1.5" style={{ borderColor: subtleBorder }}>
-                <p className="text-[12px]" style={{ color: c.grey }}>Price (tap to edit)</p>
+            <div className="grid grid-cols-2 gap-4 py-1">
+              <div className="space-y-1">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Price (tap to edit)</p>
                 {editingPrice ? (
                   <div className="flex items-center gap-1.5">
                     <Input
@@ -580,7 +572,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditingPrice(true)}
-                    className="text-[20px] font-bold font-mono-num cursor-pointer"
+                    className="text-[26px] font-bold font-mono-num cursor-pointer"
                     style={{ color: c.primary }}
                   >
                     {money(manageProduct.priceUsd)}
@@ -588,8 +580,8 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                 )}
               </div>
 
-              <div className="p-3 rounded-[16px] border space-y-1.5" style={{ borderColor: subtleBorder }}>
-                <p className="text-[12px]" style={{ color: c.grey }}>Stock (tap to edit)</p>
+              <div className="space-y-1">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Stock (tap to edit)</p>
                 {editingStock ? (
                   <div className="flex items-center gap-1.5">
                     <Input
@@ -615,7 +607,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditingStock(true)}
-                    className="text-[20px] font-bold font-mono-num cursor-pointer"
+                    className="text-[26px] font-bold font-mono-num cursor-pointer"
                     style={{ color: manageProduct.stock <= 0 ? '#DC2626' : c.text }}
                   >
                     {manageProduct.stock}
@@ -625,7 +617,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
             </div>
 
             {/* Week / Month sales chart */}
-            <div className="p-3.5 rounded-[16px] border space-y-3" style={{ borderColor: subtleBorder }}>
+            <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between">
                 <p className="text-[14px] font-semibold" style={{ color: c.text }}>
                   Sales chart
@@ -747,7 +739,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
             </div>
 
             {confirmDelete && (
-              <div className="p-4 rounded-[16px] border border-red-200/80 bg-red-50/70 dark:bg-red-950/20 dark:border-red-900/40 space-y-3">
+              <div className="p-4 rounded-[12px] bg-red-50/70 dark:bg-red-950/20 space-y-3">
                 <div className="space-y-0.5">
                   <p className="text-[14px] font-semibold text-red-700 dark:text-red-400">
                     Delete &ldquo;{manageProduct.title}&rdquo;?
@@ -793,7 +785,7 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
           <p className="text-[12px]" style={{ color: c.grey }}>
             Grid stays default for food, farming, electronics, and services. Rail is built for clothing &amp; fashion sellers.
           </p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px]" style={{ backgroundColor: 'var(--vusani-stone)' }}>
             {(
               [
                 { id: 'grid', label: 'Grid', desc: 'Default all' },
@@ -807,15 +799,12 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setPreviewStyle(opt.id)}
-                  className="p-3 rounded-[14px] text-center cursor-pointer"
+                  className="py-2 rounded-[8px] text-center cursor-pointer transition-colors"
                   style={{
-                    borderWidth: 1,
-                    borderStyle: 'solid',
-                    borderColor: active ? c.primary : subtleBorder,
-                    backgroundColor: active ? `${c.primary}18` : 'transparent',
+                    backgroundColor: active ? c.card : 'transparent',
                   }}
                 >
-                  <p className="text-[13px] font-bold" style={{ color: active ? c.primary : c.text }}>
+                  <p className="text-[14px] font-semibold" style={{ color: active ? c.text : c.grey }}>
                     {opt.label}
                   </p>
                   <p className="text-[11px]" style={{ color: c.grey }}>
@@ -826,12 +815,9 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
             })}
           </div>
 
-          <div
-            className="p-3 rounded-[18px]"
-            style={{ borderWidth: 1, borderStyle: 'solid', borderColor: subtleBorder }}
-          >
+          <div className="pt-2">
             <p className="text-[12px] font-semibold mb-2 flex items-center gap-1" style={{ color: c.grey }}>
-              <Eye className="w-3.5 h-3.5" /> Live preview (save to apply)
+              <Eye className="w-3.5 h-3.5" /> Live preview
             </p>
             <ShopRailView
               sellerName={profile?.displayName || 'My Shop'}
@@ -874,29 +860,26 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
           </p>
 
           {ownInStockProducts.length < 2 ? (
-            <EmptyState
-              icon={Layers}
-              title="Need at least 2 in-stock items"
-              description="Add more products with stock above 0 to build a bundle."
-            />
+            <p className="text-[15px]" style={{ color: c.grey }}>
+              Need at least 2 in-stock items to create a bundle.
+            </p>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               {ownInStockProducts.map((p) => {
                 const qty = bundleSelection[p.id] || 0;
                 const maxed = bundleItemsList.length >= 5 && qty === 0;
                 return (
                   <div
                     key={p.id}
-                    className="p-3 rounded-[14px] border flex items-center justify-between gap-2"
-                    style={{ borderColor: qty > 0 ? c.primary : subtleBorder }}
+                    className="py-1.5 flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {p.imageUrl && (
                         <img src={p.imageUrl} alt={p.title} className="w-11 h-11 rounded-[10px] object-cover shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <p className="text-[13px] font-semibold truncate" style={{ color: c.text }}>{p.title}</p>
-                        <p className="text-[12px] font-mono-num" style={{ color: c.grey }}>
+                        <p className="text-[15px] font-medium truncate" style={{ color: c.text }}>{p.title}</p>
+                        <p className="text-[13px] font-mono-num" style={{ color: c.grey }}>
                           {money(p.priceUsd)} · {p.stock} left
                         </p>
                       </div>
@@ -909,8 +892,8 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                         onClick={() =>
                           setBundleSelection((prev) => ({ ...prev, [p.id]: Math.max(0, (prev[p.id] || 0) - 1) }))
                         }
-                        className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer disabled:opacity-35"
-                        style={{ borderColor: subtleBorder }}
+                        className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-35"
+                        style={{ backgroundColor: 'var(--vusani-stone)' }}
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
@@ -921,8 +904,8 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                         onClick={() =>
                           setBundleSelection((prev) => ({ ...prev, [p.id]: Math.min(p.stock, (prev[p.id] || 0) + 1) }))
                         }
-                        className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer disabled:opacity-35"
-                        style={{ borderColor: subtleBorder }}
+                        className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-35"
+                        style={{ backgroundColor: 'var(--vusani-stone)' }}
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
@@ -934,19 +917,19 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
           )}
 
           {bundleItemsList.length >= 2 && (
-            <div className="space-y-3 pt-2 border-t" style={{ borderColor: subtleBorder }}>
+            <div className="space-y-4 pt-2">
               <div>
-                <label className="text-[12px] font-semibold block mb-1" style={{ color: c.text }}>
+                <label className="text-[12px] font-semibold uppercase tracking-[0.06em] block mb-1.5" style={{ color: c.grey }}>
                   Bundle title
                 </label>
                 <Input value={bundleTitle} onChange={(e) => setBundleTitle(e.target.value)} />
               </div>
 
               <div className="space-y-1.5">
-                <p className="text-[12px] font-semibold" style={{ color: c.text }}>
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                   Discount
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-[10px]" style={{ backgroundColor: 'var(--vusani-stone)' }}>
                   {[
                     { pct: 0, label: 'None' },
                     { pct: 10, label: '10%' },
@@ -958,11 +941,10 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                       key={d.label}
                       type="button"
                       onClick={() => setBundleDiscount(d.pct)}
-                      className="px-3 h-9 rounded-full border text-[12px] font-semibold cursor-pointer"
+                      className="h-8 rounded-[8px] text-[12px] font-semibold cursor-pointer"
                       style={{
-                        borderColor: bundleDiscount === d.pct ? c.primary : subtleBorder,
-                        backgroundColor: bundleDiscount === d.pct ? `${c.primary}18` : 'transparent',
-                        color: bundleDiscount === d.pct ? c.primary : c.text,
+                        backgroundColor: bundleDiscount === d.pct ? c.card : 'transparent',
+                        color: bundleDiscount === d.pct ? c.text : c.grey,
                       }}
                     >
                       {d.label}
@@ -982,25 +964,25 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
                 )}
               </div>
 
-              <div className="p-3.5 rounded-[14px] border flex items-center justify-between" style={{ borderColor: subtleBorder }}>
+              <div className="py-2 flex items-center justify-between">
                 <div>
-                  <p className="text-[12px]" style={{ color: c.grey }}>Bundle price</p>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Bundle price</p>
                   <p className="text-[13px] line-through font-mono-num" style={{ color: c.grey }}>
                     {money(bundleOriginalTotal)}
                   </p>
                 </div>
-                <p className="text-[24px] font-extrabold font-mono-num" style={{ color: c.primary }}>
+                <p className="text-[28px] font-bold font-mono-num" style={{ color: c.primary }}>
                   {money(bundleFinalPrice)}
                 </p>
               </div>
 
               {belowCostWarning && (
-                <div className="p-3 rounded-[12px] bg-amber-50 border border-amber-200 text-[12px] text-amber-800 flex items-start gap-2">
+                <p className="text-[13px] text-amber-700 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
-                    Warning: Bundle price ({money(bundleFinalPrice)}) is below your total cost ({money(bundleTotalCost)}).
+                    Bundle price ({money(bundleFinalPrice)}) is below total cost ({money(bundleTotalCost)}).
                   </span>
-                </div>
+                </p>
               )}
             </div>
           )}
@@ -1015,15 +997,15 @@ export const MyShopSellerView: React.FC<MyShopSellerViewProps> = ({
         layer="sheet"
       >
         {lastActivities.length === 0 ? (
-          <p className="text-[13px] py-4" style={{ color: c.grey }}>
-            You are all caught up. No pending orders or low-stock alerts.
+          <p className="text-[15px] py-4" style={{ color: c.grey }}>
+            You are all caught up.
           </p>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
             {lastActivities.map((a) => (
-              <div key={a.id} className="p-3 rounded-[14px] border" style={{ borderColor: subtleBorder }}>
-                <p className="text-[14px] font-semibold" style={{ color: c.text }}>{a.title}</p>
-                <p className="text-[12px]" style={{ color: c.grey }}>{a.subtitle}</p>
+              <div key={a.id} className="py-1">
+                <p className="text-[15px] font-medium" style={{ color: c.text }}>{a.title}</p>
+                <p className="text-[13px]" style={{ color: c.grey }}>{a.subtitle}</p>
               </div>
             ))}
           </div>

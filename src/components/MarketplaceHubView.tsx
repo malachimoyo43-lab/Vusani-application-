@@ -38,10 +38,13 @@ import {
   PrimaryButton,
   ScreenHeader,
   SkeletonCard,
-  ToolChipItem,
-  ToolChips,
   ToolPanel,
 } from './DesignSystem.tsx';
+import {
+  CategoryHeader,
+  CategorySheet,
+  type CategoryNavItem,
+} from './CategoryNav.tsx';
 import { ProductDetailSheet, type MarketplaceProduct } from './ProductDetailSheet.tsx';
 import { AddProductSheet } from './AddProductSheet.tsx';
 import { ShopRailView, type ShopfrontStyle } from './ShopRailView.tsx';
@@ -83,7 +86,7 @@ interface SellerStats {
 
 const CATEGORIES = ['All', 'Food', 'Fashion', 'Tech', 'Beauty', 'Home', 'Agri', 'Other'] as const;
 
-const CATEGORY_CHIPS: Array<ToolChipItem<(typeof CATEGORIES)[number]>> = [
+const CATEGORY_CHIPS: Array<CategoryNavItem<(typeof CATEGORIES)[number]>> = [
   { id: 'All', label: 'All', icon: Grid2x2 },
   { id: 'Food', label: 'Food', icon: Utensils },
   { id: 'Fashion', label: 'Fashion', icon: Shirt },
@@ -132,6 +135,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const [sellerTab, setSellerTab] = useState<'dashboard' | 'products' | 'orders' | 'earnings'>(() =>
     initialTab === 'orders' || queryTab === 'orders' ? 'orders' : initialTab === 'payments' ? 'earnings' : 'dashboard'
   );
+  const [navSheetOpen, setNavSheetOpen] = useState(false);
 
   // Real DB data only — no fake arrays
   const [products, setProducts] = useState<ProductRow[]>([]);
@@ -343,12 +347,12 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
     [orders]
   );
 
-  const buyerChips: Array<ToolChipItem<'browse' | 'orders'>> = [
+  const buyerChips: Array<CategoryNavItem<'browse' | 'orders'>> = [
     { id: 'browse', label: 'Explore', icon: Compass },
     { id: 'orders', label: `My Orders (${buyerOrders.length})`, icon: Package },
   ];
 
-  const sellerChips: Array<ToolChipItem<'dashboard' | 'products' | 'orders' | 'earnings'>> = [
+  const sellerChips: Array<CategoryNavItem<'dashboard' | 'products' | 'orders' | 'earnings'>> = [
     { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
     { id: 'products', label: `My Products (${myProducts.length})`, icon: ShoppingBag },
     { id: 'orders', label: `Orders (${sellerOrders.length})`, icon: ClipboardList },
@@ -508,75 +512,144 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const headerTitle = isAdmin
     ? 'Marketplace Dispatch'
     : isSeller
-      ? 'Seller Dashboard'
-      : 'Marketplace';
-
-  const headerSubtitle = isAdmin
-    ? 'Order status and delivery dispatch management.'
-    : isSeller
-      ? 'Products, incoming orders, and delivery options.'
-      : 'Browse local products and track your orders.';
+      ? sellerChips.find((i) => i.id === sellerTab)?.label || 'Seller Dashboard'
+      : buyerTab === 'orders'
+        ? `My Orders (${buyerOrders.length})`
+        : category !== 'All'
+          ? category
+          : 'Marketplace';
 
   return (
     <div className="space-y-4 min-w-0">
-      <ScreenHeader
-        title={headerTitle}
-        subtitle={headerSubtitle}
-        subdivision="market"
-        action={
-          <div className="flex items-center gap-2">
-            {!isSeller && !isAdmin && (
-              <motion.button
-                ref={headerCartRef}
-                key={cartPulse}
-                type="button"
-                onClick={() => setCartOpen(true)}
-                aria-label={`Open cart (${cartCount} items)`}
-                initial={cartPulse > 0 && !reduced ? { scale: 1.24 } : undefined}
-                animate={{ scale: 1 }}
-                whileTap={reduced ? undefined : { scale: 0.94 }}
-                transition={spring}
-                className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
-                style={{
-                  borderWidth: 1,
-                  borderStyle: 'solid',
-                  borderColor: subtleBorder,
-                  color: c.text,
-                }}
-              >
-                <ShoppingCart className="w-4 h-4" />
-                {cartCount > 0 && (
-                  <motion.span
-                    key={cartCount}
-                    initial={reduced ? false : { scale: 0.4 }}
-                    animate={{ scale: 1 }}
-                    transition={spring}
-                    className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
-                    style={{ backgroundColor: c.primary, color: c.onPrimary }}
-                  >
-                    {cartCount}
-                  </motion.span>
-                )}
-              </motion.button>
-            )}
-            <span
-              className="h-[34px] px-3 rounded-full text-[12px] font-medium inline-flex items-center border"
-              style={{
-                backgroundColor: `${c.primary}18`,
-                color: c.primary,
-                borderColor: `${c.primary}40`,
-              }}
-            >
-              {isAdmin ? 'Admin' : isSeller ? 'Seller' : 'Buyer'}
+      {isAdmin ? (
+        <ScreenHeader
+          title={headerTitle}
+          subtitle="Order status and delivery dispatch management."
+          subdivision="market"
+          action={
+            <span className="text-[13px] font-semibold" style={{ color: c.primary }}>
+              Admin
             </span>
-          </div>
-        }
-      />
+          }
+        />
+      ) : (
+        <CategoryHeader
+          subdivision="market"
+          title={headerTitle}
+          onOpenSwitcher={() => setNavSheetOpen(true)}
+          switcherAriaLabel="Switch marketplace view"
+          action={
+            <div className="flex items-center gap-2">
+              {!isSeller && (
+                <motion.button
+                  ref={headerCartRef}
+                  key={cartPulse}
+                  type="button"
+                  onClick={() => setCartOpen(true)}
+                  aria-label={`Open cart (${cartCount} items)`}
+                  initial={cartPulse > 0 && !reduced ? { scale: 1.24 } : undefined}
+                  animate={{ scale: 1 }}
+                  whileTap={reduced ? undefined : { scale: 0.94 }}
+                  transition={spring}
+                  className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--vusani-stone)',
+                    color: c.text,
+                  }}
+                >
+                  <ShoppingCart className="w-4 h-4" />
+                  {cartCount > 0 && (
+                    <motion.span
+                      key={cartCount}
+                      initial={reduced ? false : { scale: 0.4 }}
+                      animate={{ scale: 1 }}
+                      transition={spring}
+                      className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
+                      style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                    >
+                      {cartCount}
+                    </motion.span>
+                  )}
+                </motion.button>
+              )}
+            </div>
+          }
+        />
+      )}
+
+      {!isAdmin && !isSeller && (
+        <CategorySheet
+          open={navSheetOpen}
+          onClose={() => setNavSheetOpen(false)}
+          title="Marketplace"
+          items={buyerChips}
+          activeId={buyerTab}
+          onSelect={(id) => {
+            setBuyerTab(id);
+            if (id !== 'browse') setViewingSeller(null);
+          }}
+          footer={
+            <div className="space-y-1">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em] pb-1" style={{ color: c.grey }}>
+                Categories
+              </p>
+              {CATEGORY_CHIPS.map((catItem) => {
+                const CatIcon = catItem.icon;
+                const active = category === catItem.id;
+                return (
+                  <button
+                    key={catItem.id}
+                    type="button"
+                    onClick={() => {
+                      setCategory(catItem.id);
+                      setBuyerTab('browse');
+                      setViewingSeller(null);
+                      setNavSheetOpen(false);
+                    }}
+                    className="w-full min-h-[44px] py-2 flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <CatIcon
+                        className="w-4 h-4 shrink-0"
+                        strokeWidth={active ? 2.2 : 1.7}
+                      />
+                      <span
+                        className="text-[15px] truncate"
+                        style={{
+                          color: active ? c.primary : c.text,
+                          fontWeight: active ? 600 : 400,
+                        }}
+                      >
+                        {catItem.label}
+                      </span>
+                    </span>
+                    {active && (
+                      <span className="text-[12px] font-semibold" style={{ color: c.primary }}>
+                        Selected
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          }
+        />
+      )}
+
+      {!isAdmin && isSeller && (
+        <CategorySheet
+          open={navSheetOpen}
+          onClose={() => setNavSheetOpen(false)}
+          title="Seller Dashboard"
+          items={sellerChips}
+          activeId={sellerTab}
+          onSelect={(id) => setSellerTab(id)}
+        />
+      )}
 
       {/* =========================== BUYER VIEW (Buyers only) =========================== */}
       {!isSeller && !isAdmin && (
         <div className="space-y-4">
-          <ToolChips items={buyerChips} value={buyerTab} onChange={setBuyerTab} ariaLabel="Buyer views" layoutId="mktBuyerTabPill" />
 
           <AnimatePresence mode="wait" initial={false}>
           {buyerTab === 'browse' && viewingSeller ? (
@@ -625,14 +698,6 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   }}
                 />
               </div>
-
-              <ToolChips
-                items={CATEGORY_CHIPS}
-                value={category}
-                onChange={setCategory}
-                ariaLabel="Product categories"
-                layoutId="mktCategoryPill"
-              />
 
               {loading && products.length === 0 ? (
                 <div className="space-y-3">
@@ -754,31 +819,32 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   }
                 />
               ) : (
-                buyerOrders.map((o) => {
+                <div className="space-y-6">
+                {buyerOrders.map((o) => {
                   const stepIdx = Math.max(
                     0,
                     ORDER_STEPS.indexOf(o.status === 'packed' ? 'ready_for_pickup' : o.status)
                   );
                   return (
-                    <Card key={o.id} className="space-y-3">
+                    <div key={o.id} className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-[16px] font-semibold truncate" style={{ color: c.text }}>
+                          <p className="text-[17px] font-medium truncate" style={{ color: c.text }}>
                             #{o.id} · {o.listingTitle} × {o.quantity}
                           </p>
-                          <p className="text-[12px]" style={{ color: c.grey }}>
+                          <p className="text-[14px]" style={{ color: c.grey }}>
                             Product {money(o.amountUsd)} + Delivery {money(o.deliveryFeeUsd)} ={' '}
                             <strong style={{ color: c.text }}>{money(o.totalUsd)}</strong>
                           </p>
                           {o.deliveryAddress && (
-                            <p className="text-[12px] mt-0.5 truncate" style={{ color: c.grey }}>
+                            <p className="text-[13px] mt-0.5 truncate" style={{ color: c.grey }}>
                               Delivery to: {o.deliveryAddress}
                             </p>
                           )}
                         </div>
                         <span
-                          className="text-[12px] font-semibold px-3 py-1 rounded-full shrink-0"
-                          style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
+                          className="text-[14px] font-semibold shrink-0"
+                          style={{ color: c.primary }}
                         >
                           {STATUS_LABELS[o.status] || o.status}
                         </span>
@@ -821,9 +887,10 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                           );
                         })}
                       </div>
-                    </Card>
+                    </div>
                   );
-                })
+                })}
+                </div>
               )}
             </motion.div>
           )}
@@ -834,7 +901,6 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       {/* =========================== SELLER VIEW (Sellers only) =========================== */}
       {isSeller && !isAdmin && (
         <div className="space-y-4">
-          <ToolChips items={sellerChips} value={sellerTab} onChange={setSellerTab} ariaLabel="Seller views" layoutId="mktSellerTabPill" />
 
           <AnimatePresence mode="wait" initial={false}>
           {(sellerTab === 'dashboard' || sellerTab === 'products') && (
@@ -874,34 +940,35 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   description="Incoming buyer orders will appear here ready for pickup."
                 />
               ) : (
-                sellerOrders.map((o) => {
+                <div className="space-y-6">
+                {sellerOrders.map((o) => {
                   const canMarkReady = ['new', 'paid', 'preparing'].includes(o.status);
                   return (
-                    <Card key={o.id} className="space-y-3">
+                    <div key={o.id} className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="text-[16px] font-semibold" style={{ color: c.text }}>
+                          <p className="text-[17px] font-medium" style={{ color: c.text }}>
                             Order #{o.id} · {o.listingTitle} × {o.quantity}
                           </p>
-                          <p className="text-[12px]" style={{ color: c.grey }}>
+                          <p className="text-[14px]" style={{ color: c.grey }}>
                             Product {money(o.amountUsd)} + Delivery bonus 10% {money(o.sellerDeliveryBonusUsd)}
                           </p>
                         </div>
                         <span
-                          className="text-[12px] font-semibold px-3 py-1 rounded-full"
-                          style={{ backgroundColor: `${c.primary}1A`, color: c.primary }}
+                          className="text-[14px] font-semibold"
+                          style={{ color: c.primary }}
                         >
                           {STATUS_LABELS[o.status] || o.status}
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-3">
                         {canMarkReady ? (
                           <PrimaryButton onClick={() => handleReadyForPickup(o.id)}>
                             <CheckCircle2 className="w-4 h-4" />
                             Ready for Vusani pickup
                           </PrimaryButton>
                         ) : (
-                          <p className="text-[12px] w-full" style={{ color: c.grey }}>
+                          <p className="text-[13px] w-full" style={{ color: c.grey }}>
                             Vusani internal rider handles pickup and delivery.
                           </p>
                         )}
@@ -912,9 +979,10 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                           Plan Delivery
                         </GhostButton>
                       </div>
-                    </Card>
+                    </div>
                   );
-                })
+                })}
+                </div>
               )}
             </motion.div>
           )}
@@ -923,39 +991,35 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
             <motion.div
               key="seller-earnings"
               {...(reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.1 } } : screenMotion)}
-              className="space-y-3"
+              className="space-y-5"
             >
-              <Card className="space-y-3">
-                <p className="text-[12px]" style={{ color: c.grey }}>
+              <div className="space-y-1">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                   Total seller earnings
                 </p>
-                <p className="text-[28px] font-bold tabular-nums leading-none" style={{ color: c.text }}>
+                <p className="text-[32px] font-bold tabular-nums leading-none" style={{ color: c.text }}>
                   {money(sellerStats.totalSellerEarningsUsd)}
                 </p>
-                <div className="pt-3 border-t space-y-2 text-[14px]" style={{ borderColor: subtleBorder }}>
-                  <div className="flex items-center justify-between">
-                    <span style={{ color: c.grey }}>Product money</span>
-                    <span className="font-semibold tabular-nums" style={{ color: c.text }}>
-                      {money(sellerStats.totalProductEarningsUsd)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span style={{ color: c.primary }}>10% delivery bonus</span>
-                    <span className="font-semibold tabular-nums" style={{ color: c.primary }}>
-                      + {money(sellerStats.totalDeliveryBonusUsd)}
-                    </span>
-                  </div>
-                </div>
-              </Card>
+              </div>
 
-              <Card className="space-y-1 text-[14px]">
-                <p className="text-[16px] font-semibold" style={{ color: c.text }}>
-                  Example order breakdown
-                </p>
-                <p style={{ color: c.grey }}>Product $10.00 · Delivery $2.00 · Customer pays $12.00</p>
-                <p style={{ color: c.primary }}>Seller gets product money + $0.20 delivery bonus</p>
-                <p style={{ color: c.grey }}>Vusani keeps $1.80 delivery</p>
-              </Card>
+              <div className="space-y-4 text-[15px]">
+                <div>
+                  <p className="text-[12px] font-medium" style={{ color: c.grey }}>Product money</p>
+                  <p className="text-[20px] font-semibold tabular-nums" style={{ color: c.text }}>
+                    {money(sellerStats.totalProductEarningsUsd)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[12px] font-medium" style={{ color: c.grey }}>10% delivery bonus</p>
+                  <p className="text-[20px] font-semibold tabular-nums" style={{ color: c.primary }}>
+                    + {money(sellerStats.totalDeliveryBonusUsd)}
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-[13px] leading-[19px]" style={{ color: c.grey }}>
+                Example: Product $10.00 + Delivery $2.00 = $12.00 paid. Seller receives product money + $0.20 delivery bonus. Vusani keeps $1.80.
+              </p>
             </motion.div>
           )}
           </AnimatePresence>
@@ -964,8 +1028,8 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
 
       {/* =========================== ADMIN DISPATCH VIEW (Admin only) =========================== */}
       {isAdmin && (
-        <Card className="space-y-3">
-          <p className="text-[16px] font-semibold" style={{ color: c.text }}>
+        <div className="space-y-4">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
             Internal Rider Dispatch
           </p>
           {orders.length === 0 ? (
@@ -975,12 +1039,11 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
               description="Orders awaiting rider dispatch will appear here."
             />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {orders.map((o) => (
                 <div
                   key={o.id}
-                  className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b last:border-b-0 last:pb-0 text-[12px]"
-                  style={{ borderColor: subtleBorder }}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[12px]"
                 >
                   <div className="min-w-0">
                     <p className="text-[14px] font-semibold truncate" style={{ color: c.text }}>
@@ -1007,7 +1070,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
               ))}
             </div>
           )}
-        </Card>
+        </div>
       )}
 
       {/* ==================== PRODUCT DETAIL SHEET (Buyers only) ==================== */}
@@ -1043,21 +1106,21 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
           />
         ) : (
           <div className="space-y-3">
+            <div className="space-y-3">
             {cart.map((item, idx) => (
               <div
                 key={`${item.product.id}-${idx}`}
-                className="p-3 rounded-[14px] border flex items-center justify-between gap-2"
-                style={{ borderColor: subtleBorder }}
+                className="py-1.5 flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
-                  <p className="text-[14px] font-semibold truncate">{item.product.title}</p>
-                  <p className="text-[12px]" style={{ color: c.grey }}>
+                  <p className="text-[15px] font-medium truncate">{item.product.title}</p>
+                  <p className="text-[13px]" style={{ color: c.grey }}>
                     {item.qty} × {money(item.product.priceUsd)}
                     {item.selectedSize ? ` · ${item.selectedSize}` : ''}
                     {item.selectedColour ? ` · ${item.selectedColour}` : ''}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-3 shrink-0">
                   <GhostButton
                     compact
                     onClick={() => {
@@ -1070,14 +1133,15 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                   <button
                     type="button"
                     onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-[12px] text-red-600 font-semibold cursor-pointer"
+                    className="text-[13px] text-red-600 font-medium cursor-pointer"
                   >
                     Remove
                   </button>
                 </div>
               </div>
             ))}
-            <div className="pt-2 border-t flex justify-between font-bold text-[15px]" style={{ borderColor: subtleBorder }}>
+            </div>
+            <div className="pt-2 flex justify-between font-bold text-[17px] px-1">
               <span>Subtotal</span>
               <span className="font-mono-num" style={{ color: c.primary }}>
                 {money(cartSubtotal)}
@@ -1126,7 +1190,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       {cartToastVisible && (
         <div
           className="fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-full shadow-lg flex items-center gap-3 text-[13px] font-semibold"
-          style={{ backgroundColor: '#111827', color: '#FFFFFF', zIndex: 100 }}
+          style={{ backgroundColor: '#1C1917', color: '#FFFFFF', zIndex: 100 }}
         >
           <span>Added to cart</span>
           <button
@@ -1136,7 +1200,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
               setCartOpen(true);
             }}
             className="underline cursor-pointer"
-            style={{ color: '#A8C61A' }}
+            style={{ color: '#F6F1E9' }}
           >
             View Cart
           </button>

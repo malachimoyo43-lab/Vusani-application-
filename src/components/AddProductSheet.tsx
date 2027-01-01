@@ -7,6 +7,7 @@ import { apiFetch } from '../lib/api.ts';
 import { MOTION, usePrefersReducedMotion } from '../lib/motion.ts';
 import { FullScreenSheet } from './FullScreenSheet.tsx';
 import { GhostButton, Input, PrimaryButton, Select, Textarea } from './DesignSystem.tsx';
+import { ToggleSwitch } from './ToggleSwitch.tsx';
 import type { MarketplaceProduct, ProductVariant } from './ProductDetailSheet.tsx';
 
 const STEPS = ['Photo', 'Name', 'Price', 'Category', 'Publish'] as const;
@@ -709,14 +710,18 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
 
                 {category === 'Fashion' && (
                   <div className="p-4 rounded-2xl border space-y-3" style={{ borderColor: subtleBorder }}>
-                    <label className="flex items-center justify-between cursor-pointer text-[13.5px] font-medium" style={{ color: c.text }}>
+                    <div
+                      onClick={() => setSizesEnabled(!sizesEnabled)}
+                      className="flex items-center justify-between gap-3 cursor-pointer select-none text-[13.5px] font-medium"
+                      style={{ color: c.text }}
+                    >
                       <span>Track stock by size (S–XL)</span>
-                      <input
-                        type="checkbox"
+                      <ToggleSwitch
                         checked={sizesEnabled}
-                        onChange={(e) => setSizesEnabled(e.target.checked)}
+                        onChange={(next) => setSizesEnabled(next)}
+                        label="Track stock by size (S–XL)"
                       />
-                    </label>
+                    </div>
                     {sizesEnabled && (
                       <div className="grid grid-cols-4 gap-2">
                         {variants.map((v, idx) => (
@@ -739,14 +744,18 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                         ))}
                       </div>
                     )}
-                    <label className="flex items-center gap-2 text-[12.5px] cursor-pointer" style={{ color: c.grey }}>
-                      <input
-                        type="checkbox"
+                    <div
+                      onClick={() => setBackgroundClean(!backgroundClean)}
+                      className="flex items-center gap-2.5 text-[12.5px] cursor-pointer select-none"
+                      style={{ color: c.grey }}
+                    >
+                      <ToggleSwitch
                         checked={backgroundClean}
-                        onChange={(e) => setBackgroundClean(e.target.checked)}
+                        onChange={(next) => setBackgroundClean(next)}
+                        label="Clean background (Rail display)"
                       />
-                      Clean background (Rail display)
-                    </label>
+                      <span>Clean background (Rail display)</span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -764,13 +773,13 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-[20px] border overflow-hidden" style={{ borderColor: subtleBorder, backgroundColor: c.card }}>
+                <div className="space-y-3">
                   {photoUrl && (
-                    <div className="aspect-[16/10] w-full bg-black/5 overflow-hidden">
+                    <div className="aspect-[16/10] w-full rounded-[12px] bg-black/5 overflow-hidden">
                       <img src={photoUrl} alt={name} className="w-full h-full object-cover" />
                     </div>
                   )}
-                  <div className="p-4 space-y-1.5">
+                  <div className="space-y-1.5">
                     <div className="flex items-baseline justify-between gap-3">
                       <p className="text-[18px] font-semibold truncate" style={{ color: c.text }}>
                         {name || 'Untitled'}
@@ -791,15 +800,23 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="flex items-start gap-2.5 text-[13px] cursor-pointer" style={{ color: c.text }}>
-                    <input
-                      type="checkbox"
+                  <div
+                    onClick={() => {
+                      const next = !rightsChecked;
+                      setRightsChecked(next);
+                      if (errors.rights) setErrors((p) => ({ ...p, rights: '' }));
+                    }}
+                    className="flex items-start gap-2.5 text-[13px] cursor-pointer select-none"
+                    style={{ color: c.text }}
+                  >
+                    <ToggleSwitch
                       checked={rightsChecked}
-                      onChange={(e) => {
-                        setRightsChecked(e.target.checked);
+                      onChange={(next) => {
+                        setRightsChecked(next);
                         if (errors.rights) setErrors((p) => ({ ...p, rights: '' }));
                       }}
-                      className="mt-1"
+                      label="Confirm listing ownership and marketplace rules"
+                      className="mt-0.5"
                     />
                     <span>
                       This photo is real, I have the right to sell this listing, and it follows{' '}
@@ -807,6 +824,7 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           setRulesOpen(true);
                         }}
                         className="underline font-medium cursor-pointer"
@@ -816,7 +834,7 @@ export const AddProductSheet: React.FC<AddProductSheetProps> = ({
                       </button>
                       .
                     </span>
-                  </label>
+                  </div>
                   {errors.rights && <p className="text-[13px] text-red-600">{errors.rights}</p>}
                 </div>
               </div>

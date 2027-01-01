@@ -150,8 +150,8 @@ export const SellerHome: React.FC = () => {
           type="button"
           onClick={() => navigate('/me')}
           aria-label="Open Me page"
-          className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-[14px] cursor-pointer border shrink-0"
-          style={{ backgroundColor: c.card, borderColor: subtleBorder, color: c.text }}
+          className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-[14px] cursor-pointer shrink-0"
+          style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
         >
           {firstName.slice(0, 1).toUpperCase()}
         </button>
@@ -160,11 +160,11 @@ export const SellerHome: React.FC = () => {
       {/* 2. Greeting + AI Partner orb */}
       <div className="flex items-center justify-between gap-4 pt-1">
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-medium" style={{ color: c.grey }}>
+          <p className="text-[15px]" style={{ color: c.grey }}>
             {greeting}, {firstName}
           </p>
           <h1
-            className="mt-1 text-[28px] leading-[34px] sm:text-[34px] sm:leading-[40px] font-semibold tracking-[-0.025em]"
+            className="mt-0.5 text-[28px] leading-[1.12] font-bold tracking-[-0.03em]"
             style={{ color: c.text }}
           >
             <MaskRise>Business dashboard</MaskRise>
@@ -184,30 +184,26 @@ export const SellerHome: React.FC = () => {
         )}
       </div>
 
-      {/* 3. Open typographic KPI band (hairline dividers, no boxed card wrapper) */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-4 py-4 border-y"
-        style={{ borderColor: subtleBorder }}
-      >
-        <div className="flex items-center gap-6 sm:gap-8 min-w-0">
+      {/* 3. Plain KPI readout (no card, no borders) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 py-1">
+        <div className="flex items-center gap-8 min-w-0">
           <div>
-            <p className="text-[12px] font-medium" style={{ color: c.grey }}>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               Sales today
             </p>
-            <p className="text-[22px] sm:text-[24px] font-semibold tracking-[-0.02em] mt-0.5" style={{ color: c.text }}>
+            <p className="text-[28px] font-bold tracking-[-0.03em] mt-0.5" style={{ color: c.text }}>
               <NumberCountUp value={todaySalesUsd} prefix="$" decimals={0} />
             </p>
           </div>
-          <div className="h-9 w-px" style={{ backgroundColor: subtleBorder }} />
           <button
             type="button"
             onClick={() => navigate('/market?tab=orders')}
             className="text-left cursor-pointer group"
           >
-            <p className="text-[12px] font-medium" style={{ color: c.grey }}>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               New orders
             </p>
-            <p className="text-[22px] sm:text-[24px] font-semibold tracking-[-0.02em] mt-0.5 group-hover:opacity-80 transition-opacity" style={{ color: c.primary }}>
+            <p className="text-[28px] font-bold tracking-[-0.03em] mt-0.5 group-hover:opacity-80 transition-opacity" style={{ color: c.primary }}>
               <NumberCountUp value={newOrdersCount} />
             </p>
           </button>
@@ -220,7 +216,7 @@ export const SellerHome: React.FC = () => {
             setAddOrigin(getTapOrigin(e.currentTarget));
             setAddOpen(true);
           }}
-          className="h-11 px-5 rounded-full text-[13.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 active:scale-[0.98] transition-transform"
+          className="h-11 px-5 rounded-[12px] text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 active:scale-[0.98] transition-transform"
           style={{ backgroundColor: c.primary, color: c.onPrimary }}
         >
           <Plus className="w-4 h-4" />
@@ -228,10 +224,10 @@ export const SellerHome: React.FC = () => {
         </button>
       </div>
 
-      {/* 4. Tonal Spotlight-style search bar */}
+      {/* 4. Fill-only search bar (no border) */}
       <div
-        className="flex items-center gap-2.5 rounded-2xl px-4 h-[48px] border"
-        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
+        className="flex items-center gap-2.5 rounded-[10px] px-3.5 h-[44px]"
+        style={{ backgroundColor: 'var(--vusani-stone)' }}
       >
         <SearchIcon className="w-4 h-4 shrink-0 opacity-55" style={{ color: c.text }} />
         <input
@@ -240,7 +236,7 @@ export const SellerHome: React.FC = () => {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search tools or products"
           aria-label="Search seller tools and products"
-          className="flex-1 min-w-0 bg-transparent text-[14.5px] outline-none placeholder:opacity-55"
+          className="flex-1 min-w-0 bg-transparent text-[15px] outline-none placeholder:opacity-55"
           style={{ color: c.text }}
         />
       </div>
@@ -254,7 +250,7 @@ export const SellerHome: React.FC = () => {
               triggerHaptic('light');
               navigate('/ai');
             }}
-            className="w-full sm:w-auto min-w-[210px] h-[50px] px-6 rounded-full text-[15px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-transform"
+            className="w-full sm:w-auto min-w-[210px] h-[48px] px-6 rounded-[12px] text-[16px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-transform"
             style={{ backgroundColor: c.primary, color: c.onPrimary }}
           >
             <span>Open AI Partner</span>
@@ -263,8 +259,11 @@ export const SellerHome: React.FC = () => {
         </div>
       )}
 
-      {/* 6. Categories All | Business | Earn | Community — ONLY here on Seller side */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+      {/* 6. Segmented filter: All | Business | Earn | Community */}
+      <div
+        className="grid grid-cols-4 gap-1 p-1 rounded-[10px]"
+        style={{ backgroundColor: 'var(--vusani-stone)' }}
+      >
         {CHIPS.map((item) => {
           const active = filter === item.id;
           return (
@@ -276,11 +275,11 @@ export const SellerHome: React.FC = () => {
                 setFilter(item.id);
               }}
               aria-pressed={active}
-              className="min-h-[38px] px-4 rounded-full border text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="h-8 rounded-[8px] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
               style={
                 active
-                  ? { backgroundColor: c.primary, color: c.onPrimary, borderColor: c.primary }
-                  : { backgroundColor: c.card, color: c.text, borderColor: subtleBorder }
+                  ? { backgroundColor: c.card, color: c.text }
+                  : { backgroundColor: 'transparent', color: c.grey }
               }
             >
               {item.label}
@@ -289,14 +288,14 @@ export const SellerHome: React.FC = () => {
         })}
       </div>
 
-      {/* 7. Business Tools — clean tonal list rows separated by hairlines */}
+      {/* 7. Business Tools — Apple inset grouped list */}
       {businessDoors.length > 0 && (
         <ScrollReveal>
-          <section className="space-y-3">
-            <h2 className="text-[15px] font-semibold tracking-[-0.015em]" style={{ color: c.text }}>
+          <section className="space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               Business Tools
-            </h2>
-            <div className="grid sm:grid-cols-2 gap-x-6 border-t" style={{ borderColor: subtleBorder }}>
+            </p>
+            <div className="space-y-1">
               {businessDoors.map((door) => {
                 const Icon = door.icon;
                 return (
@@ -307,22 +306,18 @@ export const SellerHome: React.FC = () => {
                       triggerHaptic('light');
                       navigate(door.path);
                     }}
-                    className="py-4 border-b text-left flex items-center justify-between gap-3 cursor-pointer hover:opacity-75 transition-opacity min-w-0"
-                    style={{ borderColor: subtleBorder }}
+                    className="w-full py-3 text-left flex items-center justify-between gap-3 cursor-pointer hover:opacity-75 transition-opacity min-w-0"
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <span
-                        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
-                        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: c.primary }}
-                      >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="shrink-0" style={{ color: c.primary }}>
                         <Icon className="w-[18px] h-[18px]" />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[15px] font-semibold truncate" style={{ color: c.text }}>
+                        <p className="text-[17px] leading-[22px] font-medium truncate" style={{ color: c.text }}>
                           {door.label}
                         </p>
                         {door.subtitle && (
-                          <p className="text-[13px] truncate" style={{ color: c.grey }}>
+                          <p className="text-[14px] truncate" style={{ color: c.grey }}>
                             {door.subtitle}
                           </p>
                         )}
@@ -337,14 +332,14 @@ export const SellerHome: React.FC = () => {
         </ScrollReveal>
       )}
 
-      {/* 8. More Tools */}
+      {/* 8. More Tools — Apple inset grouped list */}
       {growDoors.length > 0 && (
         <ScrollReveal delayMs={60}>
-          <section className="space-y-3">
-            <h2 className="text-[15px] font-semibold tracking-[-0.015em]" style={{ color: c.text }}>
+          <section className="space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               More Tools
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            </p>
+            <div className="space-y-1">
               {growDoors.map((door) => {
                 const Icon = door.icon;
                 return (
@@ -355,25 +350,24 @@ export const SellerHome: React.FC = () => {
                       triggerHaptic('light');
                       navigate(door.path);
                     }}
-                    className="p-4 rounded-2xl border text-left flex flex-col gap-3 cursor-pointer active:scale-[0.98] transition-all min-w-0 hover:opacity-85"
-                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
+                    className="w-full py-3 text-left flex items-center justify-between gap-3 cursor-pointer hover:opacity-75 transition-opacity min-w-0"
                   >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: `${c.primary}14`, color: c.primary }}
-                    >
-                      <Icon className="w-[18px] h-[18px]" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[14px] font-semibold truncate" style={{ color: c.text }}>
-                        {door.label}
-                      </p>
-                      {door.subtitle && (
-                        <p className="text-[12.5px] truncate" style={{ color: c.grey }}>
-                          {door.subtitle}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="shrink-0" style={{ color: c.primary }}>
+                        <Icon className="w-[18px] h-[18px]" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[17px] leading-[22px] font-medium truncate" style={{ color: c.text }}>
+                          {door.label}
                         </p>
-                      )}
+                        {door.subtitle && (
+                          <p className="text-[14px] truncate" style={{ color: c.grey }}>
+                            {door.subtitle}
+                          </p>
+                        )}
+                      </div>
                     </div>
+                    <ArrowRight className="w-4 h-4 shrink-0 opacity-35" style={{ color: c.text }} />
                   </button>
                 );
               })}
@@ -383,9 +377,9 @@ export const SellerHome: React.FC = () => {
       )}
 
       {visibleDoors.length === 0 && (
-        <Card className="text-center py-8 space-y-2">
-          <p className="text-[14px] font-semibold" style={{ color: c.text }}>
-            No matching tools
+        <div className="py-4 px-1 flex items-center gap-3">
+          <p className="text-[15px]" style={{ color: c.grey }}>
+            No matching tools.
           </p>
           <button
             type="button"
@@ -393,12 +387,12 @@ export const SellerHome: React.FC = () => {
               setQuery('');
               setFilter('all');
             }}
-            className="text-[13px] font-semibold cursor-pointer hover:underline"
+            className="text-[15px] font-medium cursor-pointer"
             style={{ color: c.primary }}
           >
             Reset search
           </button>
-        </Card>
+        </div>
       )}
 
       {/* Quick Sell Product sheet directly from Seller Home */}

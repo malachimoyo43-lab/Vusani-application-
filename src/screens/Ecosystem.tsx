@@ -20,6 +20,7 @@ import { useTheme } from '../context/ThemeContext.tsx';
 import { getAiCreditsState } from '../lib/aiCredits.ts';
 import { apiCall, apiFetch } from '../lib/api.ts';
 import { type RoomId, useRoleRooms } from '../lib/rooms.ts';
+import { isRemoved } from '../lib/v01-scope.ts';
 import { RoomGate } from '../components/RoomGate.tsx';
 import { Withdraw } from '../components/Withdraw.tsx';
 import { HoldToConfirmButton } from '../components/HoldToConfirmButton.tsx';
@@ -33,29 +34,31 @@ import {
 import { APP_CONFIG } from '../lib/config.ts';
 import { openWhatsApp } from '../lib/whatsapp.ts';
 import {
-  Card,
   EmptyState,
   GhostButton,
   Input,
   PrimaryButton,
-  ScreenHeader,
   Select,
-  ToolChipItem,
-  ToolChips,
   ToolPanel,
 } from '../components/DesignSystem.tsx';
+import {
+  CategoryHeader,
+  CategoryList,
+  CategorySheet,
+  type CategoryNavItem,
+} from '../components/CategoryNav.tsx';
 import { NumberCountUp, ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 type EcoTab = 'mukando' | 'wallet' | 'credits' | 'emergency' | 'prices' | 'loan' | 'mentors';
 
-const ECO_CHIPS: Array<ToolChipItem<EcoTab>> = [
-  { id: 'mukando', label: 'Mukando Group', icon: Users },
-  { id: 'wallet', label: 'Wallet', icon: Wallet },
-  { id: 'credits', label: 'Credits', icon: Coins },
-  { id: 'emergency', label: 'Savings', icon: PiggyBank },
-  { id: 'prices', label: 'Price Checker', icon: Tag },
-  { id: 'loan', label: 'Loan Helper', icon: Calculator },
-  { id: 'mentors', label: 'Mentors', icon: Compass },
+const ECO_CHIPS: Array<CategoryNavItem<EcoTab>> = [
+  { id: 'mukando', label: 'Mukando Group', subtitle: 'Group savings & payout rounds', icon: Users, primary: true },
+  { id: 'wallet', label: 'Wallet', subtitle: 'Balance, withdrawals & ledger', icon: Wallet, primary: true },
+  { id: 'credits', label: 'Credits', subtitle: 'Business AI credits', icon: Coins, primary: true },
+  { id: 'emergency', label: 'Savings', subtitle: 'Emergency fund tracker', icon: PiggyBank },
+  { id: 'prices', label: 'Price Checker', subtitle: 'Local benchmark prices', icon: Tag },
+  { id: 'loan', label: 'Loan Helper', subtitle: 'Check repayments & affordability', icon: Calculator },
+  { id: 'mentors', label: 'Mentors', subtitle: 'Connect with local guides', icon: Compass },
 ];
 
 const ECO_TAB_ROOM: Partial<Record<EcoTab, RoomId>> = {
@@ -66,32 +69,53 @@ const ECO_TAB_ROOM: Partial<Record<EcoTab, RoomId>> = {
   mentors: 'mentors',
 };
 
+const ECO_TAB_REMOVED_FLAG: Partial<Record<EcoTab, string>> = {
+  credits: 'creditsRoom',
+  emergency: 'emergencyFund',
+  prices: 'priceChecker',
+  loan: 'loanHelper',
+  mentors: 'mentors',
+};
+
+const isEcoTabEnabled = (tabId: EcoTab): boolean => {
+  const flag = ECO_TAB_REMOVED_FLAG[tabId];
+  return !flag || !isRemoved(flag);
+};
+
 export const EcosystemScreen: React.FC = () => {
   const { profile, notify } = useAuth();
   const { theme: c, isDark } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const { isActive: isRoomActive } = useRoleRooms();
-  const [tab, setTab] = useState<EcoTab>(() => {
+  const resolveEcoTabFromUrl = (): EcoTab | null => {
     const search = location.search || (typeof window !== 'undefined' ? window.location.search : '');
     const t = new URLSearchParams(search).get('tab');
     const valid: EcoTab[] = ['mukando', 'wallet', 'credits', 'emergency', 'prices', 'loan', 'mentors'];
-    return t && valid.includes(t as EcoTab) ? (t as EcoTab) : 'mukando';
-  });
+    if (!t) return null;
+    if (valid.includes(t as EcoTab) && isEcoTabEnabled(t as EcoTab)) return t as EcoTab;
+    return null;
+  };
+  const [tab, setTab] = useState<EcoTab | null>(() => resolveEcoTabFromUrl());
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
-    const t = new URLSearchParams(location.search).get('tab');
-    const valid: EcoTab[] = ['mukando', 'wallet', 'credits', 'emergency', 'prices', 'loan', 'mentors'];
-    if (t && valid.includes(t as EcoTab)) {
-      setTab(t as EcoTab);
-    }
+    setTab(resolveEcoTabFromUrl());
   }, [location.search]);
 
   const visibleChips = ECO_CHIPS.filter((chip) => {
+    if (!isEcoTabEnabled(chip.id)) return false;
     const room = ECO_TAB_ROOM[chip.id];
     return !room || isRoomActive(room);
   });
-  const activeTabRoom = ECO_TAB_ROOM[tab];
+  const landingChips = visibleChips.filter((chip) => chip.primary).slice(0, 3);
+  const fallbackLandingChips = landingChips.length > 0 ? landingChips : visibleChips.slice(0, 3);
+  const activeTabRoom = tab ? ECO_TAB_ROOM[tab] : undefined;
+  const activeEcoItem = tab ? visibleChips.find((chip) => chip.id === tab) : undefined;
+  const handleSelectEcoTab = (id: EcoTab) => {
+    setTab(id);
+    navigate(`/mukando?tab=${id}`, { replace: true });
+  };
   const creditsState = getAiCreditsState();
 
   interface ApiMukandoGroup {
@@ -331,10 +355,11 @@ export const EcosystemScreen: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <ScreenHeader
-        title="Mukando & Money"
-        subtitle="Group savings, wallet activity, and optional financial tools."
+      <CategoryHeader
         subdivision="pay"
+        title={activeEcoItem ? activeEcoItem.label : 'Mukando & Money'}
+        onOpenSwitcher={() => setSheetOpen(true)}
+        switcherAriaLabel="Switch money feature"
         action={
           isRoomActive('business_studios') ? (
             <GhostButton compact onClick={() => navigate('/studios')}>
@@ -345,7 +370,7 @@ export const EcosystemScreen: React.FC = () => {
         }
       />
 
-      <ToolChips items={visibleChips} value={tab} onChange={setTab} ariaLabel="Mukando and money tools" />
+      {!tab && <CategoryList items={fallbackLandingChips} onSelect={handleSelectEcoTab} />}
 
       {activeTabRoom && !isRoomActive(activeTabRoom) && (
         <RoomGate room={activeTabRoom}>
@@ -353,288 +378,279 @@ export const EcosystemScreen: React.FC = () => {
         </RoomGate>
       )}
 
+      <CategorySheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="Mukando & Money"
+        items={visibleChips}
+        activeId={tab}
+        onSelect={handleSelectEcoTab}
+      />
+
       {/* 1. MUKANDO */}
       {tab === 'mukando' && (
-        <ToolPanel panelKey="mukando" className="grid lg:grid-cols-12 gap-3">
-          <Card className="lg:col-span-5 h-fit">
-            <form onSubmit={handleCreateMukando} className="space-y-3">
-              <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
-                <Users className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
-                Start a Mukando Group
-              </h2>
-              <p className="text-[12px] leading-relaxed" style={{ color: c.grey }}>
-                Track rounds and payout order clearly. 0.02% Vusani fee ($100 pool = $0.02 fee, $99.98 net payout).
+        <ToolPanel panelKey="mukando" className="space-y-8">
+          {mukAuthBlocked === 'signin' ? (
+            <div className="space-y-3 py-2 max-w-md">
+              <p className="text-[15px]" style={{ color: c.grey }}>
+                Sign in to view your Mukando groups and verified contributions.
               </p>
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
-                  Group name
-                </label>
-                <Input
-                  required
-                  value={mukName}
-                  onChange={(e) => setMukName(e.target.value)}
-                  placeholder="e.g. Warren Park Poultry Mukando"
-                />
-              </div>
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
-                  Members in payout order (comma separated)
-                </label>
-                <Input value={mukMembers} onChange={(e) => setMukMembers(e.target.value)} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
-                    Contribution ($)
-                  </label>
-                  <Input
-                    type="number"
-                    min={5}
-                    value={mukAmt}
-                    onChange={(e) => setMukAmt(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
-                    Cycle
-                  </label>
-                  <Select
-                    value={mukCycle}
-                    onChange={(e) => setMukCycle(e.target.value as 'weekly' | 'monthly')}
-                  >
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                  </Select>
-                </div>
-              </div>
-              <PrimaryButton type="submit" fullWidth disabled={creating || Boolean(mukAuthBlocked)}>
-                {creating ? 'Creating...' : 'Create Mukando Group'}
-              </PrimaryButton>
-            </form>
-          </Card>
-
-          <div className="lg:col-span-7 space-y-3">
-            {mukLoading ? (
-              <Card className="space-y-3">
-                <div className="h-5 w-40 rounded animate-pulse" style={{ backgroundColor: subtleBorder }} />
-                <div className="h-14 rounded-xl animate-pulse" style={{ backgroundColor: subtleBorder }} />
-              </Card>
-            ) : mukAuthBlocked === 'signin' ? (
-              <EmptyState
-                icon={Users}
-                title="Sign in to view your Mukando groups"
-                description="Group savings and real-money contributions require your signed-in Vusani account."
-                action={<PrimaryButton onClick={() => navigate('/me')}>Sign in</PrimaryButton>}
-              />
-            ) : mukAuthBlocked === 'verify' ? (
-              <EmptyState
-                icon={ShieldCheck}
-                title="Verify your account first"
-                description="Real-money Mukando groups require a verified email or phone account before creating groups or paying contributions."
-                action={<GhostButton onClick={() => void loadMukandoGroups()}>Check again</GhostButton>}
-              />
-            ) : mukError ? (
-              <EmptyState
-                icon={RefreshCw}
-                title="Connection issue"
-                description={mukError}
-                action={
-                  <PrimaryButton onClick={() => void loadMukandoGroups()}>
-                    <RefreshCw className="w-4 h-4" /> Retry
-                  </PrimaryButton>
-                }
-              />
-            ) : groups.length === 0 ? (
-              <EmptyState
-                icon={Users}
-                title="No Mukando groups yet"
-                description="Create your first group on the left to track verified rounds and payout order."
-              />
-            ) : (
-              groups.map((g) => {
-                const fullPool = g.contribution * Math.max(1, g.expectedMembers);
-                const feePreview = fullPool > 0.02 ? 0.02 : Number(Math.max(0.01, fullPool * MUKANDO_SAFETY_FEE_RATE).toFixed(2));
-                const netPayout = Math.max(0, fullPool - feePreview);
-                const paidYou = g.myStatus === 'PAID';
-                const pendingYou = g.myStatus === 'PENDING';
-                const showPayForm = payGroupId === g.id;
-
-                return (
-                  <Card key={g.id} className="space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <span
-                          className="inline-flex items-center gap-1 text-[12px] font-medium"
-                          style={{ color: c.primary }}
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          Round {g.currentRound} · {g.cycle === 'weekly' ? 'Weekly' : 'Monthly'}
-                        </span>
-                        <h3 className="text-[16px] font-semibold mt-0.5" style={{ color: c.text }}>
-                          {g.name}
-                        </h3>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-[12px]" style={{ color: c.grey }}>
-                          Verified pool ledger
-                        </p>
-                        <p className="font-mono-num text-[20px] font-semibold tracking-[-0.02em]" style={{ color: c.primary }}>
-                          $<NumberCountUp value={g.poolHeldUsd} decimals={2} /> / ${fullPool.toFixed(2)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div
-                      className="p-3 rounded-[14px] text-[13px] space-y-1 border"
-                      style={{ borderColor: subtleBorder }}
-                    >
-                      <p style={{ color: c.text }}>
-                        Next payout: <strong>{g.nextRecipient}</strong> gets{' '}
-                        <strong>${netPayout.toFixed(2)}</strong> (fee: ${feePreview.toFixed(2)})
-                      </p>
-                      <p className="text-[12px]" style={{ color: c.grey }}>
-                        Paid this round: {g.paidCount}/{g.expectedMembers} members · Your status:{' '}
-                        <strong>{g.myStatus}</strong>
-                      </p>
-                      {lastPayNote[g.id] && (
-                        <p className="text-[12px] pt-1" style={{ color: c.primary }}>
-                          {lastPayNote[g.id]}
-                        </p>
-                      )}
-                    </div>
-
-                    {paidYou ? (
-                      <PrimaryButton fullWidth disabled>
-                        Paid & Verified (Round {g.currentRound})
-                      </PrimaryButton>
-                    ) : pendingYou && g.myReference ? (
-                      <div className="flex flex-wrap gap-2">
-                        <PrimaryButton
-                          fullWidth
-                          disabled={pollingRef === g.myReference}
-                          onClick={() => void handleCheckPayment(g)}
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                          {pollingRef === g.myReference
-                            ? 'Checking Paynow...'
-                            : `Check Payment Status (${g.myReference})`}
-                        </PrimaryButton>
-                        <GhostButton
-                          compact
-                          onClick={() => setPayGroupId(showPayForm ? null : g.id)}
-                        >
-                          Send new EcoCash prompt
-                        </GhostButton>
-                      </div>
-                    ) : !showPayForm ? (
-                      <PrimaryButton fullWidth onClick={() => setPayGroupId(g.id)}>
-                        Pay ${g.contribution.toFixed(2)} via EcoCash / Paynow
-                      </PrimaryButton>
-                    ) : null}
-
-                    {showPayForm && !paidYou && (
-                      <div
-                        className="p-3 rounded-[14px] border space-y-3"
-                        style={{ borderColor: subtleBorder }}
-                      >
-                        <div className="grid sm:grid-cols-2 gap-2">
-                          <Select
-                            value={payMethod}
-                            onChange={(e) =>
-                              setPayMethod(
-                                e.target.value as 'ecocash' | 'onemoney' | 'innbucks' | 'paynow'
-                              )
-                            }
-                          >
-                            <option value="ecocash">EcoCash prompt</option>
-                            <option value="onemoney">OneMoney prompt</option>
-                            <option value="innbucks">InnBucks prompt</option>
-                            <option value="paynow">Card / Paynow Web</option>
-                          </Select>
-                          {payMethod !== 'paynow' && (
-                            <Input
-                              type="tel"
-                              value={payPhone}
-                              onChange={(e) => setPayPhone(e.target.value)}
-                              placeholder="0771234567"
-                            />
-                          )}
-                        </div>
-                        <div className="flex gap-2">
-                          <PrimaryButton
-                            disabled={paying}
-                            onClick={() => void handlePayContribution(g)}
-                          >
-                            {paying ? 'Sending prompt...' : `Confirm Pay $${g.contribution.toFixed(2)}`}
-                          </PrimaryButton>
-                          <GhostButton onClick={() => setPayGroupId(null)}>Cancel</GhostButton>
-                        </div>
-                      </div>
-                    )}
-
-                    {g.payouts.length > 0 && (
-                      <div
-                        className="pt-3 border-t space-y-2.5"
-                        style={{ borderColor: subtleBorder }}
-                      >
-                        <p className="text-[12px] font-semibold uppercase tracking-[0.08em]" style={{ color: c.grey }}>
-                          Payout receipts
-                        </p>
-                        {g.payouts.slice(0, 3).map((ph) => (
-                          <div
-                            key={ph.id}
-                            className="p-3.5 rounded-2xl border space-y-1.5 text-[13px]"
-                            style={{ borderColor: subtleBorder, backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8F9F7' }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold" style={{ color: c.text }}>
-                                Round {ph.cycleNumber} Payout
-                              </span>
-                              <span className="text-[11.5px] font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor: `${c.primary}15`, color: c.primary }}>
-                                {ph.status}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between" style={{ color: c.grey }}>
-                              <span>Gross pool</span>
-                              <span className="font-mono-num">${Number(ph.grossAmountUsd).toFixed(2)}</span>
-                            </div>
-                            <div className="flex items-center justify-between" style={{ color: c.grey }}>
-                              <span>Fee</span>
-                              <span className="font-mono-num">-${Number(ph.feeUsd).toFixed(2)}</span>
-                            </div>
-                            <div className="flex items-center justify-between pt-1.5 border-t font-semibold" style={{ borderColor: subtleBorder, color: c.text }}>
-                              <span>Net payout</span>
-                              <span className="font-mono-num" style={{ color: c.primary }}>
-                                ${Number(ph.amountUsd).toFixed(2)}
-                              </span>
-                            </div>
-                            {ph.providerReference && (
-                              <p className="text-[11px] font-mono-num pt-0.5" style={{ color: c.grey }}>
-                                Ref: {ph.providerReference}
-                              </p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Hold-to-confirm leave group */}
-                    <div className="pt-3 border-t" style={{ borderColor: subtleBorder }}>
-                      <HoldToConfirmButton
-                        fullWidth
-                        disabled={leavingGroupId === g.id}
-                        label={leavingGroupId === g.id ? 'Leaving...' : 'Hold to Leave Group'}
-                        holdingLabel="Keep holding to leave..."
-                        hintLabel="Hold down to leave group"
-                        icon={<LogOut className="w-4 h-4" />}
-                        onConfirm={() => handleLeaveGroup(g)}
+              <PrimaryButton onClick={() => navigate('/me')}>Sign in</PrimaryButton>
+            </div>
+          ) : (
+            <div className="grid lg:grid-cols-12 gap-8">
+              <div className="lg:col-span-5 h-fit">
+                <form onSubmit={handleCreateMukando} className="space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] flex items-center gap-2" style={{ color: c.grey }}>
+                      <Users className="w-4 h-4 shrink-0" style={{ color: c.primary }} />
+                      Start a Mukando Group
+                    </h2>
+                    <p className="text-[13px] leading-relaxed" style={{ color: c.grey }}>
+                      Track rounds and payout order clearly. 0.02% Vusani fee ($100 pool = $0.02 fee, $99.98 net payout).
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                      Group name
+                    </label>
+                    <Input
+                      required
+                      value={mukName}
+                      onChange={(e) => setMukName(e.target.value)}
+                      placeholder="e.g. Warren Park Poultry Mukando"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                      Members in payout order (comma separated)
+                    </label>
+                    <Input value={mukMembers} onChange={(e) => setMukMembers(e.target.value)} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                        Contribution ($)
+                      </label>
+                      <Input
+                        type="number"
+                        min={5}
+                        value={mukAmt}
+                        onChange={(e) => setMukAmt(e.target.value)}
                       />
                     </div>
-                  </Card>
-                );
-              })
-            )}
-          </div>
+                    <div className="space-y-1">
+                      <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                        Cycle
+                      </label>
+                      <Select
+                        value={mukCycle}
+                        onChange={(e) => setMukCycle(e.target.value as 'weekly' | 'monthly')}
+                      >
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                      </Select>
+                    </div>
+                  </div>
+                  <PrimaryButton type="submit" fullWidth disabled={creating || Boolean(mukAuthBlocked)}>
+                    {creating ? 'Creating...' : 'Create Mukando Group'}
+                  </PrimaryButton>
+                </form>
+              </div>
+
+              <div className="lg:col-span-7 space-y-8">
+                {mukLoading ? (
+                  <div className="space-y-3 py-2">
+                    <div className="h-5 w-40 rounded animate-pulse" style={{ backgroundColor: subtleBorder }} />
+                    <div className="h-14 rounded-xl animate-pulse" style={{ backgroundColor: subtleBorder }} />
+                  </div>
+                ) : mukAuthBlocked === 'verify' ? (
+                  <div className="space-y-3 py-2">
+                    <p className="text-[15px]" style={{ color: c.grey }}>
+                      Verify your email or phone account before creating groups or paying contributions.
+                    </p>
+                    <GhostButton onClick={() => void loadMukandoGroups()}>Check again</GhostButton>
+                  </div>
+                ) : mukError ? (
+                  <div className="space-y-3 py-2">
+                    <p className="text-[15px]" style={{ color: c.grey }}>
+                      {mukError}
+                    </p>
+                    <PrimaryButton onClick={() => void loadMukandoGroups()}>
+                      <RefreshCw className="w-4 h-4" /> Retry
+                    </PrimaryButton>
+                  </div>
+                ) : groups.length === 0 ? (
+                  <p className="text-[15px] py-2" style={{ color: c.grey }}>
+                    No Mukando groups yet. Create one to start tracking rounds.
+                  </p>
+                ) : (
+                  groups.map((g) => {
+                    const fullPool = g.contribution * Math.max(1, g.expectedMembers);
+                    const feePreview = fullPool > 0.02 ? 0.02 : Number(Math.max(0.01, fullPool * MUKANDO_SAFETY_FEE_RATE).toFixed(2));
+                    const netPayout = Math.max(0, fullPool - feePreview);
+                    const paidYou = g.myStatus === 'PAID';
+                    const pendingYou = g.myStatus === 'PENDING';
+                    const showPayForm = payGroupId === g.id;
+
+                    return (
+                      <section key={g.id} className="space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                              Round {g.currentRound} · {g.cycle === 'weekly' ? 'Weekly' : 'Monthly'}
+                            </p>
+                            <h3 className="text-[17px] leading-[22px] font-semibold mt-0.5" style={{ color: c.text }}>
+                              {g.name}
+                            </h3>
+                          </div>
+                          <div className="text-left">
+                            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                              Pool Ledger
+                            </p>
+                            <p className="font-mono-num text-[22px] font-bold tracking-[-0.02em]" style={{ color: c.text }}>
+                              $<NumberCountUp value={g.poolHeldUsd} decimals={2} />
+                              <span className="text-[15px] font-normal" style={{ color: c.grey }}> / ${fullPool.toFixed(2)}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-[15px] space-y-1">
+                          <p style={{ color: c.text }}>
+                            Next payout: <strong>{g.nextRecipient}</strong> gets{' '}
+                            <strong>${netPayout.toFixed(2)}</strong> (fee ${feePreview.toFixed(2)})
+                          </p>
+                          <p className="text-[13px]" style={{ color: c.grey }}>
+                            Paid this round: {g.paidCount}/{g.expectedMembers} members · Status: {g.myStatus}
+                          </p>
+                          {lastPayNote[g.id] && (
+                            <p className="text-[13px] pt-0.5" style={{ color: c.primary }}>
+                              {lastPayNote[g.id]}
+                            </p>
+                          )}
+                        </div>
+
+                        {paidYou ? (
+                          <PrimaryButton fullWidth disabled>
+                            Paid & Verified (Round {g.currentRound})
+                          </PrimaryButton>
+                        ) : pendingYou && g.myReference ? (
+                          <div className="flex flex-wrap gap-2">
+                            <PrimaryButton
+                              fullWidth
+                              disabled={pollingRef === g.myReference}
+                              onClick={() => void handleCheckPayment(g)}
+                            >
+                              <RefreshCw className="w-4 h-4" />
+                              {pollingRef === g.myReference
+                                ? 'Checking Paynow...'
+                                : `Check Payment Status (${g.myReference})`}
+                            </PrimaryButton>
+                            <GhostButton
+                              compact
+                              onClick={() => setPayGroupId(showPayForm ? null : g.id)}
+                            >
+                              Send new EcoCash prompt
+                            </GhostButton>
+                          </div>
+                        ) : !showPayForm ? (
+                          <PrimaryButton fullWidth onClick={() => setPayGroupId(g.id)}>
+                            Pay ${g.contribution.toFixed(2)} via EcoCash / Paynow
+                          </PrimaryButton>
+                        ) : null}
+
+                        {showPayForm && !paidYou && (
+                          <div className="pt-2 space-y-3">
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                                  Payment method
+                                </label>
+                                <Select
+                                  value={payMethod}
+                                  onChange={(e) =>
+                                    setPayMethod(
+                                      e.target.value as 'ecocash' | 'onemoney' | 'innbucks' | 'paynow'
+                                    )
+                                  }
+                                >
+                                  <option value="ecocash">EcoCash prompt</option>
+                                  <option value="onemoney">OneMoney prompt</option>
+                                  <option value="innbucks">InnBucks prompt</option>
+                                  <option value="paynow">Card / Paynow Web</option>
+                                </Select>
+                              </div>
+                              {payMethod !== 'paynow' && (
+                                <div className="space-y-1">
+                                  <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                                    Phone number
+                                  </label>
+                                  <Input
+                                    type="tel"
+                                    value={payPhone}
+                                    onChange={(e) => setPayPhone(e.target.value)}
+                                    placeholder="0771234567"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <PrimaryButton
+                                disabled={paying}
+                                onClick={() => void handlePayContribution(g)}
+                              >
+                                {paying ? 'Sending prompt...' : `Confirm Pay $${g.contribution.toFixed(2)}`}
+                              </PrimaryButton>
+                              <GhostButton onClick={() => setPayGroupId(null)}>Cancel</GhostButton>
+                            </div>
+                          </div>
+                        )}
+
+                        {g.payouts.length > 0 && (
+                          <div className="space-y-2 pt-2">
+                            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                              Payout receipts
+                            </p>
+                            <div className="space-y-3">
+                              {g.payouts.slice(0, 3).map((ph) => (
+                                <div key={ph.id} className="space-y-1 text-[15px]">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-medium" style={{ color: c.text }}>
+                                      Round {ph.cycleNumber} Payout
+                                    </span>
+                                    <span className="font-mono-num font-semibold" style={{ color: c.primary }}>
+                                      ${Number(ph.amountUsd).toFixed(2)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[13px] font-mono-num" style={{ color: c.grey }}>
+                                    Gross ${Number(ph.grossAmountUsd).toFixed(2)} · Fee ${Number(ph.feeUsd).toFixed(2)} · {ph.status}
+                                    {ph.providerReference ? ` · ${ph.providerReference}` : ''}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Hold-to-confirm leave group */}
+                        <div className="pt-2">
+                          <HoldToConfirmButton
+                            fullWidth
+                            disabled={leavingGroupId === g.id}
+                            label={leavingGroupId === g.id ? 'Leaving...' : 'Hold to Leave Group'}
+                            holdingLabel="Keep holding to leave..."
+                            hintLabel="Hold down to leave group"
+                            icon={<LogOut className="w-4 h-4" />}
+                            onConfirm={() => handleLeaveGroup(g)}
+                          />
+                        </div>
+                      </section>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </ToolPanel>
       )}
 
@@ -648,7 +664,7 @@ export const EcosystemScreen: React.FC = () => {
       {/* 1C. CREDITS */}
       {tab === 'credits' && isRoomActive('credits') && (
         <ToolPanel panelKey="credits">
-          <Card className="max-w-2xl space-y-4">
+          <div className="max-w-2xl space-y-4">
             <div className="space-y-1">
               <p className="text-[12px] font-medium" style={{ color: c.primary }}>
                 Vusani Credits
@@ -664,14 +680,14 @@ export const EcosystemScreen: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <PrimaryButton onClick={() => navigate('/tutorials')}>
-                Earn via Tutorials
+              <PrimaryButton onClick={() => navigate('/studios?tool=academy')}>
+                Open Academy
               </PrimaryButton>
               <GhostButton onClick={() => navigate('/ai')}>
                 Use in AI Partner
               </GhostButton>
             </div>
-          </Card>
+          </div>
         </ToolPanel>
       )}
 
@@ -679,9 +695,9 @@ export const EcosystemScreen: React.FC = () => {
       {tab === 'emergency' && isRoomActive('emergency_fund') && (
         <ToolPanel panelKey="emergency">
           <ScrollReveal>
-          <Card className="max-w-2xl space-y-4">
+          <div className="max-w-2xl space-y-5">
             <div className="space-y-1">
-              <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] flex items-center gap-2" style={{ color: c.grey }}>
                 <PiggyBank className="w-4 h-4" style={{ color: c.primary }} />
                 Business Emergency Fund
               </h2>
@@ -690,14 +706,11 @@ export const EcosystemScreen: React.FC = () => {
               </p>
             </div>
 
-            <div
-              className="p-4 rounded-[16px] border space-y-2.5"
-              style={{ borderColor: subtleBorder, backgroundColor: `${c.primary}0A` }}
-            >
-              <p className="text-[12px] font-medium" style={{ color: c.primary }}>
+            <div className="space-y-2">
+              <p className="text-[12px] font-medium" style={{ color: c.grey }}>
                 Saved balance
               </p>
-              <p className="font-mono-num text-[24px] font-semibold tracking-[-0.02em]" style={{ color: c.text }}>
+              <p className="font-mono-num text-[28px] font-semibold tracking-[-0.02em]" style={{ color: c.text }}>
                 $<NumberCountUp value={fund.savedUsd} decimals={2} />{' '}
                 <span className="text-[14px] font-normal" style={{ color: c.grey }}>
                   / ${fund.goalUsd} goal
@@ -714,24 +727,34 @@ export const EcosystemScreen: React.FC = () => {
               </div>
             </div>
 
-            <form onSubmit={handleDepositEmergency} className="grid sm:grid-cols-3 gap-3">
-              <Input
-                type="number"
-                min={1}
-                value={depAmt}
-                onChange={(e) => setDepAmt(e.target.value)}
-                placeholder="Amount ($)"
-              />
-              <Input
-                value={depNote}
-                onChange={(e) => setDepNote(e.target.value)}
-                placeholder="Note"
-              />
+            <form onSubmit={handleDepositEmergency} className="grid sm:grid-cols-3 gap-3 items-end">
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                  Amount ($)
+                </label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={depAmt}
+                  onChange={(e) => setDepAmt(e.target.value)}
+                  placeholder="Amount ($)"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
+                  Note
+                </label>
+                <Input
+                  value={depNote}
+                  onChange={(e) => setDepNote(e.target.value)}
+                  placeholder="Note"
+                />
+              </div>
               <PrimaryButton type="submit" fullWidth>
                 Save Deposit
               </PrimaryButton>
             </form>
-          </Card>
+          </div>
           </ScrollReveal>
         </ToolPanel>
       )}
@@ -739,10 +762,10 @@ export const EcosystemScreen: React.FC = () => {
       {/* 3. ZIM PRICE CHECKER */}
       {tab === 'prices' && isRoomActive('price_checker') && (
         <ToolPanel panelKey="prices">
-          <Card className="space-y-4">
+          <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+                <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] flex items-center gap-2" style={{ color: c.grey }}>
                   <Tag className="w-4 h-4" style={{ color: c.primary }} />
                   Zimbabwe Price Checker
                 </h2>
@@ -767,14 +790,10 @@ export const EcosystemScreen: React.FC = () => {
                 action={<GhostButton compact onClick={() => setPriceQuery('')}>Clear filter</GhostButton>}
               />
             ) : (
-              <div className="grid md:grid-cols-2 gap-3">
+              <div className="grid md:grid-cols-2 gap-6">
                 {filteredPrices.map((row) => (
-                  <div
-                    key={row.item}
-                    className="p-4 rounded-[16px] border space-y-1"
-                    style={{ borderColor: subtleBorder }}
-                  >
-                    <p className="text-[14px] font-semibold" style={{ color: c.text }}>
+                  <div key={row.item} className="space-y-1">
+                    <p className="text-[15px] font-semibold" style={{ color: c.text }}>
                       {row.item}
                     </p>
                     <p className="text-[13px] font-mono-num" style={{ color: c.text }}>
@@ -788,21 +807,21 @@ export const EcosystemScreen: React.FC = () => {
                 ))}
               </div>
             )}
-          </Card>
+          </div>
         </ToolPanel>
       )}
 
       {/* 4. LOAN HELPER */}
       {tab === 'loan' && isRoomActive('loan_helper') && (
         <ToolPanel panelKey="loan">
-          <Card className="max-w-2xl space-y-4">
-            <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+          <div className="max-w-2xl space-y-5">
+            <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] flex items-center gap-2" style={{ color: c.grey }}>
               <Calculator className="w-4 h-4" style={{ color: c.primary }} />
               Loan Affordability Checker
             </h2>
             <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
                   Loan amount ($ USD)
                 </label>
                 <Input
@@ -811,8 +830,8 @@ export const EcosystemScreen: React.FC = () => {
                   onChange={(e) => setLoanPrincipal(e.target.value)}
                 />
               </div>
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
                   Interest % per month
                 </label>
                 <Input
@@ -821,8 +840,8 @@ export const EcosystemScreen: React.FC = () => {
                   onChange={(e) => setLoanRatePct(e.target.value)}
                 />
               </div>
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
                   Months to repay
                 </label>
                 <Input
@@ -831,8 +850,8 @@ export const EcosystemScreen: React.FC = () => {
                   onChange={(e) => setLoanMonths(e.target.value)}
                 />
               </div>
-              <div>
-                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: c.grey }}>
                   Monthly business profit ($)
                 </label>
                 <Input
@@ -843,17 +862,7 @@ export const EcosystemScreen: React.FC = () => {
               </div>
             </div>
 
-            <div
-              className="p-4 rounded-[16px] border space-y-1"
-              style={{
-                borderColor: loanHealthy ? `${c.primary}55` : loanBorderline ? '#D9770655' : '#DC262655',
-                backgroundColor: loanHealthy
-                  ? `${c.primary}12`
-                  : loanBorderline
-                    ? 'rgba(217,119,6,0.08)'
-                    : 'rgba(220,38,38,0.08)',
-              }}
-            >
+            <div className="space-y-1 pt-1">
               <p
                 className="text-[14px] font-semibold"
                 style={{
@@ -871,15 +880,15 @@ export const EcosystemScreen: React.FC = () => {
                 <strong>${monthlyPayment.toFixed(2)}/mo</strong>
               </p>
             </div>
-          </Card>
+          </div>
         </ToolPanel>
       )}
 
       {/* 5. MENTOR MATCH */}
       {tab === 'mentors' && isRoomActive('mentors') && (
-        <ToolPanel panelKey="mentors" className="grid md:grid-cols-3 gap-3">
+        <ToolPanel panelKey="mentors" className="grid md:grid-cols-3 gap-6">
           {ZIM_MENTORS.map((m) => (
-            <Card key={m.name} className="flex flex-col justify-between gap-4">
+            <div key={m.name} className="flex flex-col justify-between gap-4">
               <div className="space-y-1.5">
                 <span
                   className="inline-flex items-center gap-1 text-[12px] font-medium"
@@ -908,7 +917,7 @@ export const EcosystemScreen: React.FC = () => {
               >
                 <MessageCircle className="w-4 h-4" /> Chat on WhatsApp
               </PrimaryButton>
-            </Card>
+            </div>
           ))}
         </ToolPanel>
       )}

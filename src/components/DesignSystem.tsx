@@ -24,7 +24,7 @@ function surfaceColors(_isDark: boolean, _cardColor: string, _lineColor: string)
   };
 }
 
-/** 1. Refined ScreenHeader with MaskRise heading entrance and generous breathing room. */
+/** 1. Apple iOS Large Title ScreenHeader (top left, 28px bold, 15px grey subtitle). */
 export const ScreenHeader: React.FC<{
   title: string;
   subtitle?: string;
@@ -33,31 +33,31 @@ export const ScreenHeader: React.FC<{
 }> = ({ title, subtitle, action, subdivision }) => {
   const { theme: c } = useTheme();
   return (
-    <header className="flex items-start justify-between gap-4 pt-1 pb-3">
+    <header className="flex items-start justify-between gap-4 pt-1 pb-2">
       <div className="flex items-start gap-3 min-w-0 flex-1">
         {subdivision && (
-          <div className="mt-0.5 shrink-0">
-            <VusaniLogo size={26} subdivision={subdivision} />
+          <div className="mt-1.5 shrink-0">
+            <VusaniLogo size={24} subdivision={subdivision} />
           </div>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 text-left">
           <h1
-            className="font-semibold tracking-[-0.025em] leading-[30px]"
-            style={{ fontSize: 24, color: c.text }}
+            className="font-bold tracking-[-0.03em] leading-[34px]"
+            style={{ fontSize: 28, color: c.text }}
           >
             <MaskRise>{title}</MaskRise>
           </h1>
           {subtitle && (
             <p
-              className="leading-[20px] mt-1 line-clamp-2 max-w-2xl"
-              style={{ fontSize: 14, color: c.grey }}
+              className="leading-[21px] mt-0.5 max-w-2xl"
+              style={{ fontSize: 15, color: c.grey }}
             >
               {subtitle}
             </p>
           )}
         </div>
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="shrink-0 mt-1">{action}</div>}
     </header>
   );
 };
@@ -68,7 +68,7 @@ export interface ToolChipItem<T extends string = string> {
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }
 
-/** 2. Single horizontal scrollable chip row — line icons only, zero emojis, height 38px. */
+/** 2. Apple segmented control (<=3 items) or inset grouped list rows (>3 items). Zero scrolling pill chips. */
 export function ToolChips<T extends string>({
   items,
   value,
@@ -82,61 +82,91 @@ export function ToolChips<T extends string>({
   ariaLabel?: string;
   layoutId?: string;
 }) {
-  const { theme: c, isDark } = useTheme();
+  const { theme: c } = useTheme();
   const reduced = usePrefersReducedMotion();
-  const s = surfaceColors(isDark, c.card, c.line);
+
+  if (items.length <= 3) {
+    return (
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className="flex items-center p-[3px] rounded-[10px]"
+        style={{ backgroundColor: 'var(--vusani-stone)' }}
+      >
+        {items.map((item) => {
+          const active = value === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                triggerHaptic('light');
+                onChange(item.id);
+              }}
+              className="relative flex-1 min-h-[34px] px-3 rounded-[8px] text-[14px] whitespace-nowrap cursor-pointer transition-colors"
+              style={{
+                color: active ? c.text : c.grey,
+                fontWeight: active ? 600 : 500,
+              }}
+            >
+              {active && (
+                <motion.span
+                  layoutId={layoutId}
+                  transition={reduced ? { duration: 0.08 } : marketSpring}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-[8px]"
+                  style={{
+                    backgroundColor: 'var(--card)',
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                  }}
+                />
+              )}
+              <span className="relative z-10">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar py-0.5 -mx-1 px-1"
+      className="rounded-[12px] overflow-hidden"
+      style={{ backgroundColor: 'var(--card)' }}
     >
-      {items.map((item) => {
+      {items.map((item, idx) => {
         const Icon = item.icon;
         const active = value === item.id;
         return (
-          <motion.button
+          <button
             key={item.id}
             type="button"
             role="tab"
             aria-selected={active}
-            whileTap={reduced ? undefined : { scale: layoutId ? 0.94 : MOTION.pressedScale }}
-            transition={layoutId && !reduced ? marketSpring : { duration: reduced ? MOTION.reduced : MOTION.press, ease: MOTION.easing }}
             onClick={() => {
               triggerHaptic('light');
               onChange(item.id);
             }}
-            className="relative inline-flex items-center gap-1.5 px-3.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2"
+            className="w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
             style={{
-              height: 38,
-              fontSize: 13,
-              fontWeight: active ? 600 : 500,
-              backgroundColor: layoutId ? (active ? 'transparent' : s.cardBg) : active ? `${c.primary}1F` : s.cardBg,
+              borderBottomWidth: idx < items.length - 1 ? 1 : 0,
+              borderBottomStyle: 'solid',
+              borderBottomColor: 'var(--border)',
               color: active ? c.primary : c.text,
-              borderWidth: 1,
-              borderStyle: 'solid',
-              borderColor: layoutId ? (active ? 'transparent' : s.cardBorder) : active ? `${c.primary}55` : s.cardBorder,
-              ['--tw-ring-color' as any]: c.primary,
             }}
           >
-            {layoutId && active && (
-              <motion.span
-                layoutId={layoutId}
-                transition={reduced ? { duration: 0.1 } : marketSpring}
-                aria-hidden="true"
-                className="absolute inset-0 rounded-full"
-                style={{
-                  backgroundColor: `${c.primary}1F`,
-                  borderWidth: 1,
-                  borderStyle: 'solid',
-                  borderColor: `${c.primary}55`,
-                }}
-              />
-            )}
-            <Icon className="relative z-10 w-4 h-4 shrink-0" strokeWidth={active ? 2.2 : 1.8} />
-            <span className="relative z-10">{item.label}</span>
-          </motion.button>
+            <span className="flex items-center gap-3 min-w-0">
+              <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={active ? 2.2 : 1.7} />
+              <span className="text-[17px] truncate" style={{ fontWeight: active ? 600 : 400 }}>
+                {item.label}
+              </span>
+            </span>
+            {active && <Check className="w-4 h-4 shrink-0" strokeWidth={2.5} />}
+          </button>
         );
       })}
     </div>
@@ -163,7 +193,7 @@ export const ToolPanel: React.FC<{
   );
 };
 
-/** 3. Card: clean surface, subtle hairline border, generous padding, zero heavy shadow. */
+/** 3. Apple iOS inset grouped surface — clean background, zero outer border. */
 export const Card: React.FC<
   React.HTMLAttributes<HTMLDivElement> & { padded?: boolean }
 > = ({ className = '', style, padded = true, children, ...rest }) => {
@@ -174,11 +204,9 @@ export const Card: React.FC<
       className={className}
       style={{
         backgroundColor: s.cardBg,
-        borderColor: s.cardBorder,
-        borderWidth: 1,
-        borderStyle: 'solid',
-        borderRadius: 18,
-        padding: padded ? 18 : 0,
+        borderWidth: 0,
+        borderRadius: 12,
+        padding: padded ? 16 : 0,
         color: c.text,
         ...style,
       }}
@@ -189,24 +217,21 @@ export const Card: React.FC<
   );
 };
 
-/** 4. Input: white background, radius 14, border #DDE5DF, height 52 (no beige). */
+/** 4. Input: light fill only, no border. */
 export const Input = React.forwardRef<
   HTMLInputElement,
   React.InputHTMLAttributes<HTMLInputElement>
 >(({ className = '', style, ...rest }, ref) => {
-  const { theme: c, isDark } = useTheme();
-  const s = surfaceColors(isDark, c.card, c.line);
+  const { theme: c } = useTheme();
   return (
     <input
       ref={ref}
-      className={`w-full px-3.5 text-[14px] outline-none transition-colors duration-200 ease-out placeholder:opacity-55 focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
+      className={`w-full px-3.5 text-[16px] outline-none transition-opacity placeholder:opacity-50 focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
       style={{
-        height: 52,
-        borderRadius: 14,
-        backgroundColor: s.inputBg,
-        borderWidth: 1,
-        borderStyle: 'solid',
-        borderColor: s.inputBorder,
+        height: 46,
+        borderRadius: 10,
+        backgroundColor: 'var(--vusani-stone)',
+        borderWidth: 0,
         color: c.text,
         ['--tw-ring-color' as any]: c.primary,
         ...style,
@@ -217,25 +242,22 @@ export const Input = React.forwardRef<
 });
 Input.displayName = 'Input';
 
-/** Select styled identically to Input. */
+/** Select styled identically to Input (fill only, no border). */
 export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = ({
   className = '',
   style,
   children,
   ...rest
 }) => {
-  const { theme: c, isDark } = useTheme();
-  const s = surfaceColors(isDark, c.card, c.line);
+  const { theme: c } = useTheme();
   return (
     <select
-      className={`w-full px-3.5 text-[14px] outline-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
+      className={`w-full px-3.5 text-[16px] outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
       style={{
-        height: 52,
-        borderRadius: 14,
-        backgroundColor: s.inputBg,
-        borderWidth: 1,
-        borderStyle: 'solid',
-        borderColor: s.inputBorder,
+        height: 46,
+        borderRadius: 10,
+        backgroundColor: 'var(--vusani-stone)',
+        borderWidth: 0,
         color: c.text,
         ['--tw-ring-color' as any]: c.primary,
         ...style,
@@ -247,23 +269,20 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = (
   );
 };
 
-/** Textarea styled identically to Input. */
+/** Textarea styled identically to Input (fill only, no border). */
 export const Textarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement>> = ({
   className = '',
   style,
   ...rest
 }) => {
-  const { theme: c, isDark } = useTheme();
-  const s = surfaceColors(isDark, c.card, c.line);
+  const { theme: c } = useTheme();
   return (
     <textarea
-      className={`w-full px-3.5 py-3 text-[14px] outline-none transition-colors duration-200 ease-out placeholder:opacity-55 focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
+      className={`w-full px-3.5 py-2.5 text-[16px] outline-none transition-opacity placeholder:opacity-50 focus-visible:ring-2 focus-visible:ring-offset-1 ${className}`}
       style={{
-        borderRadius: 14,
-        backgroundColor: s.inputBg,
-        borderWidth: 1,
-        borderStyle: 'solid',
-        borderColor: s.inputBorder,
+        borderRadius: 10,
+        backgroundColor: 'var(--vusani-stone)',
+        borderWidth: 0,
         color: c.text,
         ['--tw-ring-color' as any]: c.primary,
         ...style,
@@ -452,18 +471,16 @@ export const GhostButton: React.FC<
           triggerHaptic('light');
           onClick?.(e);
         }}
-        className={`inline-flex items-center justify-center gap-2 px-4 font-semibold text-[14px] cursor-pointer transition-colors duration-200 ease-out hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${
+        className={`inline-flex items-center justify-center gap-1.5 px-2 font-medium text-[15px] cursor-pointer transition-opacity duration-150 hover:opacity-75 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-offset-2 ${
           fullWidth ? 'w-full' : ''
         } ${className}`}
         style={{
-          height: compact ? 40 : 52,
-          minHeight: compact ? 40 : 48,
-          borderRadius: compact ? 12 : 16,
+          height: compact ? 36 : 44,
+          minHeight: compact ? 36 : 44,
+          borderRadius: 10,
           backgroundColor: 'transparent',
           color: success ? '#15803D' : c.primary,
-          borderWidth: 1,
-          borderStyle: 'solid',
-          borderColor: success ? '#15803D55' : s.inputBorder,
+          borderWidth: 0,
           ['--tw-ring-color' as any]: c.primary,
           ...style,
         }}
@@ -559,13 +576,13 @@ export const IconButton: React.FC<
         triggerHaptic('light');
         onClick?.(e);
       }}
-      className={`inline-flex items-center justify-center rounded-xl border hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer shrink-0 transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-offset-2 ${className}`}
+      className={`inline-flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-offset-2 ${className}`}
       style={{
         width: size,
         height: size,
         minWidth: 44,
         minHeight: 44,
-        borderColor: s.cardBorder,
+        borderWidth: 0,
         color: c.text,
         ['--tw-ring-color' as any]: c.primary,
         ...style,
@@ -701,43 +718,25 @@ export const BottomSheet: React.FC<{
   );
 };
 
-/** 8. EmptyState: crisp white card with line icon, 16px semibold title, 14px grey body. */
+/** 8. EmptyState: plain text line, zero card or icon box. */
 export const EmptyState: React.FC<{
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   title: string;
   description: string;
   action?: React.ReactNode;
-}> = ({ icon: Icon, title, description, action }) => {
-  const { theme: c, isDark } = useTheme();
-  const s = surfaceColors(isDark, c.card, c.line);
+}> = ({ title, description, action }) => {
+  const { theme: c } = useTheme();
   return (
-    <Card className="py-10 px-6 flex flex-col items-center text-center gap-3">
-      <span
-        className="w-12 h-12 rounded-2xl flex items-center justify-center"
-        style={{
-          backgroundColor: `${c.primary}14`,
-          borderWidth: 1,
-          borderStyle: 'solid',
-          borderColor: s.cardBorder,
-          color: c.primary,
-        }}
-      >
-        <Icon className="w-6 h-6" strokeWidth={1.8} />
-      </span>
-      <div className="space-y-1 max-w-sm">
-        <p className="text-[16px] font-semibold leading-snug" style={{ color: c.text }}>
-          {title}
-        </p>
-        <p className="text-[14px] leading-snug" style={{ color: c.grey }}>
-          {description}
-        </p>
-      </div>
-      {action && <div className="pt-1">{action}</div>}
-    </Card>
+    <div className="py-6 px-1 text-left space-y-2">
+      <p className="text-[15px] leading-snug" style={{ color: c.grey }}>
+        {title}. {description}
+      </p>
+      {action && <div>{action}</div>}
+    </div>
   );
 };
 
-/** 9. ErrorState: explains what went wrong, why, and how to recover with Retry + small code. */
+/** 9. ErrorState: plain surface text with recovery action, no bordered card. */
 export const ErrorState: React.FC<{
   title?: string;
   message: string;
@@ -753,30 +752,27 @@ export const ErrorState: React.FC<{
 }) => {
   const { theme: c } = useTheme();
   return (
-    <Card className="py-8 px-5 flex flex-col items-center text-center gap-3">
-      <span className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center">
-        <AlertCircle className="w-6 h-6" strokeWidth={1.9} />
-      </span>
-      <div className="space-y-1 max-w-sm">
-        <p className="text-[16px] font-semibold" style={{ color: c.text }}>
-          {title}
+    <div className="py-6 px-1 text-left space-y-2">
+      <p className="text-[17px] font-semibold" style={{ color: c.text }}>
+        {title}
+      </p>
+      <p className="text-[15px] leading-snug" style={{ color: c.grey }}>
+        {message}
+      </p>
+      {code && (
+        <p className="text-[12px] font-mono-num" style={{ color: c.grey }}>
+          Ref: {code}
         </p>
-        <p className="text-[13px] leading-relaxed" style={{ color: c.grey }}>
-          {message}
-        </p>
-        {code && (
-          <p className="text-[11px] font-mono-num opacity-60 pt-0.5" style={{ color: c.grey }}>
-            Ref: {code}
-          </p>
-        )}
-      </div>
-      {onRetry && (
-        <PrimaryButton onClick={onRetry} height={44}>
-          <RefreshCw className="w-4 h-4" />
-          {retryLabel}
-        </PrimaryButton>
       )}
-    </Card>
+      {onRetry && (
+        <div className="pt-1">
+          <PrimaryButton onClick={onRetry} height={44}>
+            <RefreshCw className="w-4 h-4" />
+            {retryLabel}
+          </PrimaryButton>
+        </div>
+      )}
+    </div>
   );
 };
 

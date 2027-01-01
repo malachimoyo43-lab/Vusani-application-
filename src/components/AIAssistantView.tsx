@@ -897,9 +897,11 @@ export const AIAssistantView: React.FC = () => {
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Inline Business Memory Editor */}
           {editingBiz && (
-            <Card className="mb-3 space-y-3">
+            <div className="mb-5 space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-[14px] font-semibold">Edit Business Context</p>
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Edit Business Context
+                </p>
                 <button
                   type="button"
                   onClick={() => setEditingBiz(false)}
@@ -909,27 +911,47 @@ export const AIAssistantView: React.FC = () => {
                   Close
                 </button>
               </div>
-              <div className="grid sm:grid-cols-2 gap-2.5">
-                <Input
-                  value={mem.businessName}
-                  onChange={(e) => setMem({ ...mem, businessName: e.target.value })}
-                  placeholder="Business Name"
-                />
-                <Input
-                  value={mem.whatTheySell}
-                  onChange={(e) => setMem({ ...mem, whatTheySell: e.target.value })}
-                  placeholder="What you sell"
-                />
-                <Input
-                  value={mem.location}
-                  onChange={(e) => setMem({ ...mem, location: e.target.value })}
-                  placeholder="Town / Location"
-                />
-                <Input
-                  value={mem.biggestChallenge}
-                  onChange={(e) => setMem({ ...mem, biggestChallenge: e.target.value })}
-                  placeholder="Biggest struggle"
-                />
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                    Business Name
+                  </label>
+                  <Input
+                    value={mem.businessName}
+                    onChange={(e) => setMem({ ...mem, businessName: e.target.value })}
+                    placeholder="Business Name"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                    What you sell
+                  </label>
+                  <Input
+                    value={mem.whatTheySell}
+                    onChange={(e) => setMem({ ...mem, whatTheySell: e.target.value })}
+                    placeholder="What you sell"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                    Town / Location
+                  </label>
+                  <Input
+                    value={mem.location}
+                    onChange={(e) => setMem({ ...mem, location: e.target.value })}
+                    placeholder="Town / Location"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                    Biggest struggle
+                  </label>
+                  <Input
+                    value={mem.biggestChallenge}
+                    onChange={(e) => setMem({ ...mem, biggestChallenge: e.target.value })}
+                    placeholder="Biggest struggle"
+                  />
+                </div>
               </div>
               <PrimaryButton
                 height={44}
@@ -943,7 +965,7 @@ export const AIAssistantView: React.FC = () => {
                 <CheckCircle2 className="w-4 h-4" />
                 Save Memory
               </PrimaryButton>
-            </Card>
+            </div>
           )}
 
           {/* Non-Chat Tools */}
@@ -967,31 +989,44 @@ export const AIAssistantView: React.FC = () => {
               </div>
 
               {panelTab === 'decision' && (
-                <Card className="space-y-4">
+                <div className="space-y-4">
                   <div className="flex items-center gap-2">
                     <Scale className="w-5 h-5" style={{ color: c.primary }} />
                     <h2 className="text-[16px] font-semibold">Should I Do This?</h2>
                   </div>
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
+                      <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                        Scenario
+                      </label>
                       <Input
                         value={decScenario}
                         onChange={(e) => setDecScenario(e.target.value)}
                         placeholder="What are you thinking of doing?"
                       />
                     </div>
-                    <Input
-                      type="number"
-                      value={decCost}
-                      onChange={(e) => setDecCost(e.target.value)}
-                      placeholder="Cost ($ USD)"
-                    />
-                    <Input
-                      type="number"
-                      value={decExpected}
-                      onChange={(e) => setDecExpected(e.target.value)}
-                      placeholder="Expected Sales ($ USD)"
-                    />
+                    <div>
+                      <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                        Cost ($ USD)
+                      </label>
+                      <Input
+                        type="number"
+                        value={decCost}
+                        onChange={(e) => setDecCost(e.target.value)}
+                        placeholder="Cost ($ USD)"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                        Expected Sales ($ USD)
+                      </label>
+                      <Input
+                        type="number"
+                        value={decExpected}
+                        onChange={(e) => setDecExpected(e.target.value)}
+                        placeholder="Expected Sales ($ USD)"
+                      />
+                    </div>
                   </div>
                   <PrimaryButton
                     fullWidth
@@ -1009,7 +1044,7 @@ export const AIAssistantView: React.FC = () => {
                     Check Risk &amp; Math
                   </PrimaryButton>
                   {decResult && (
-                    <div className="pt-2 space-y-2 border-t" style={{ borderColor: cardBorder }}>
+                    <div className="pt-3 space-y-2">
                       <p className="text-[14px] font-semibold">{decResult.riskLabel}</p>
                       <p className="text-[13px]" style={{ color: c.grey }}>
                         {decResult.advice}
@@ -1019,21 +1054,26 @@ export const AIAssistantView: React.FC = () => {
                       </p>
                     </div>
                   )}
-                </Card>
+                </div>
               )}
 
               {panelTab === 'scam' && (
-                <Card className="space-y-4">
+                <div className="space-y-4">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="w-5 h-5 text-amber-600" />
                     <h2 className="text-[16px] font-semibold">Check Before You Pay</h2>
                   </div>
-                  <Textarea
-                    rows={4}
-                    value={scamText}
-                    onChange={(e) => setScamText(e.target.value)}
-                    placeholder="Paste a suspicious WhatsApp offer, job advert, or payment request..."
-                  />
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1" style={{ color: c.grey }}>
+                      Message or offer to check
+                    </label>
+                    <Textarea
+                      rows={4}
+                      value={scamText}
+                      onChange={(e) => setScamText(e.target.value)}
+                      placeholder="Paste a suspicious WhatsApp offer, job advert, or payment request..."
+                    />
+                  </div>
                   <PrimaryButton
                     fullWidth
                     onClick={() => {
@@ -1044,7 +1084,7 @@ export const AIAssistantView: React.FC = () => {
                     Scan for Scams
                   </PrimaryButton>
                   {scamResult && (
-                    <div className="pt-2 space-y-2 border-t text-[13px]" style={{ borderColor: cardBorder }}>
+                    <div className="pt-3 space-y-2 text-[13px]">
                       <p className="font-semibold">{scamResult.verdictLabel}</p>
                       {scamResult.redFlags.map((r, i) => (
                         <p key={i} style={{ color: c.grey }}>• {r}</p>
@@ -1056,11 +1096,11 @@ export const AIAssistantView: React.FC = () => {
                       </GhostButton>
                     </div>
                   )}
-                </Card>
+                </div>
               )}
 
               {panelTab === 'history' && (
-                <Card className="space-y-3 text-[13px]">
+                <div className="space-y-3 text-[13px]">
                   <div className="flex items-center gap-2">
                     <History className="w-5 h-5" style={{ color: c.primary }} />
                     <h2 className="text-[16px] font-semibold">Business Memory</h2>
@@ -1077,7 +1117,7 @@ export const AIAssistantView: React.FC = () => {
                       <p>Entries: {snap.txCount}</p>
                     </div>
                   </div>
-                </Card>
+                </div>
               )}
             </div>
           ) : (

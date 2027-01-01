@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Calculator, Camera, Download, Image as ImageIcon, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
+import { Calculator, Camera, ChevronDown, Download, Image as ImageIcon, LayoutGrid, MessageCircle, Plus, Receipt, RefreshCw, Trash2, WifiOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useTheme } from '../../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../../lib/api.ts';
@@ -18,6 +18,7 @@ import { pickOrTakePhoto } from '../../lib/settings.ts';
 import { touchStreak } from '../../lib/streaks.ts';
 import { earnAiCredits } from '../../lib/aiCredits.ts';
 import { NumberCountUp, ScrollReveal } from '../MotionPrimitives.tsx';
+import { CategorySheet, type CategoryNavItem } from '../CategoryNav.tsx';
 
 interface TxRecord {
   id: number;
@@ -74,6 +75,7 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialFin.invoices);
   const [offlineQueueCount, setOfflineQueueCount] = useState(() => getSyncQueue().length);
   const location = useLocation();
+  const [subTabSheetOpen, setSubTabSheetOpen] = useState(false);
   const [subTab, setSubTab] = useState<'ledger' | 'budgets' | 'invoices' | 'calculator'>(() => {
     if (calculatorOnly) return 'calculator';
     const search = location.search || (typeof window !== 'undefined' ? window.location.search : '');
@@ -478,65 +480,52 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
 
   return (
     <div className="space-y-6">
-      {/* Offline Mode Status Banner */}
+      {/* Offline Mode Status */}
       {(!isOnline || offlineQueueCount > 0) && (
-        <div
-          className="rounded-[16px] border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]"
-          style={{
-            backgroundColor: isDark ? c.card : '#FFFFFF',
-            borderColor: subtleBorder,
-            color: c.text,
-          }}
-        >
-          <span className="inline-flex items-center gap-2 font-medium">
+        <div className="px-1 flex flex-wrap items-center justify-between gap-3 text-[15px]" style={{ color: c.grey }}>
+          <span className="inline-flex items-center gap-2">
             <WifiOff className="w-4 h-4" style={{ color: c.primary }} />
-            {offlineQueueCount} entry(s) cached locally {isOnline ? '— ready to sync' : '— offline mode active'}
+            {offlineQueueCount} entry(s) cached locally {isOnline ? '· ready to sync' : '· offline'}
           </span>
           {isOnline && offlineQueueCount > 0 && (
             <button
               type="button"
               onClick={syncOfflineQueue}
-              className="px-3.5 h-[36px] rounded-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              style={{ backgroundColor: c.primary, color: c.onPrimary }}
+              className="text-[15px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              style={{ color: c.primary }}
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              Sync Now
+              Sync now
             </button>
           )}
         </div>
       )}
 
-      {/* Unified Open Typographic KPI Band */}
+      {/* Plain Typographic KPIs (no card/borders) */}
       {!calculatorOnly && (
         <ScrollReveal>
-          <div
-            className="grid grid-cols-2 lg:grid-cols-4 border-y divide-y lg:divide-y-0 lg:divide-x"
-            style={{
-              borderColor: subtleBorder,
-              ['--tw-divide-opacity' as any]: 1,
-            }}
-          >
-            <div className="py-4 pr-4 lg:px-5 first:lg:pl-0">
-              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Actual Revenue</p>
-              <p className="text-[24px] font-semibold tracking-[-0.02em] mt-1" style={{ color: c.primary }}>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4 px-1">
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Actual Revenue</p>
+              <p className="text-[28px] leading-[34px] font-bold tracking-[-0.03em] font-mono-num mt-0.5" style={{ color: c.text }}>
                 <NumberCountUp value={actualRevenue} prefix="$" decimals={2} />
               </p>
             </div>
-            <div className="py-4 pl-4 lg:px-5 border-l lg:border-l-0" style={{ borderColor: subtleBorder }}>
-              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Actual Expenses</p>
-              <p className="text-[24px] font-semibold tracking-[-0.02em] mt-1" style={{ color: c.text }}>
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Expenses</p>
+              <p className="text-[28px] leading-[34px] font-bold tracking-[-0.03em] font-mono-num mt-0.5" style={{ color: c.text }}>
                 <NumberCountUp value={actualExpenses} prefix="$" decimals={2} />
               </p>
             </div>
-            <div className="py-4 pr-4 lg:px-5" style={{ borderColor: subtleBorder }}>
-              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Net Profit</p>
-              <p className={`text-[24px] font-semibold tracking-[-0.02em] mt-1 ${netProfit < 0 ? 'text-red-600' : ''}`} style={netProfit >= 0 ? { color: c.primary } : undefined}>
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Net Profit</p>
+              <p className={`text-[28px] leading-[34px] font-bold tracking-[-0.03em] font-mono-num mt-0.5 ${netProfit < 0 ? 'text-red-600' : ''}`} style={netProfit >= 0 ? { color: c.primary } : undefined}>
                 <NumberCountUp value={netProfit} prefix="$" decimals={2} />
               </p>
             </div>
-            <div className="py-4 pl-4 lg:px-5 border-l lg:border-l-0" style={{ borderColor: subtleBorder }}>
-              <p className="text-[12px] font-medium" style={{ color: c.grey }}>Forecast Revenue</p>
-              <p className="text-[24px] font-semibold tracking-[-0.02em] mt-1" style={{ color: c.text }}>
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Forecast</p>
+              <p className="text-[28px] leading-[34px] font-bold tracking-[-0.03em] font-mono-num mt-0.5" style={{ color: c.text }}>
                 <NumberCountUp value={estimatedRevenue} prefix="$" decimals={2} />
               </p>
             </div>
@@ -544,216 +533,240 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
         </ScrollReveal>
       )}
 
-      {/* Sub-navigation + Export */}
+      {/* Sub-navigation moved behind compact switcher button + bottom sheet */}
       {!calculatorOnly && (
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap p-1 rounded-xl bg-[var(--card)] text-[var(--text)] border border-[var(--border)] text-xs font-semibold">
-          {[
-            { id: 'ledger', label: 'Income, Sales & Expenses' },
-            { id: 'budgets', label: 'Budgets' },
-            { id: 'invoices', label: 'ZIMRA Invoices & Receipts' },
-            { id: 'calculator', label: 'Smart Price Calculator' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setSubTab(t.id as any)}
-              className={`px-3.5 py-2 rounded-lg transition-colors ${
-                subTab === t.id ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--muted)]'
-              }`}
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setSubTabSheetOpen(true)}
+            aria-label="Switch finance view"
+            className="inline-flex items-center gap-2 py-1 text-[16px] font-semibold cursor-pointer hover:opacity-80"
+            style={{ color: c.text }}
+          >
+            <span
+              className="h-8 px-2 rounded-[9px] inline-flex items-center gap-1"
+              style={{ backgroundColor: 'var(--vusani-stone)' }}
             >
-              {t.label}
-            </button>
-          ))}
+              <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.9} />
+              <ChevronDown className="w-3 h-3 opacity-70" strokeWidth={2} />
+            </span>
+            <span>
+              {subTab === 'ledger'
+                ? 'Income, Sales & Expenses'
+                : subTab === 'budgets'
+                  ? 'Budgets'
+                  : subTab === 'invoices'
+                    ? 'Invoices & Receipts'
+                    : 'Price Calculator'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportReport}
+            className="inline-flex items-center gap-1.5 text-[14px] font-semibold cursor-pointer shrink-0"
+            style={{ color: c.primary }}
+          >
+            <Download className="w-4 h-4" />
+            PDF
+          </button>
+          <CategorySheet
+            open={subTabSheetOpen}
+            onClose={() => setSubTabSheetOpen(false)}
+            title="Finance"
+            activeId={subTab}
+            onSelect={(id) => setSubTab(id)}
+            items={[
+              { id: 'ledger', label: 'Income, Sales & Expenses', icon: Receipt },
+              { id: 'budgets', label: 'Budgets', icon: Plus },
+              { id: 'invoices', label: 'Invoices & Receipts', icon: Download },
+              { id: 'calculator', label: 'Price Calculator', icon: Calculator },
+            ] as Array<CategoryNavItem<'ledger' | 'budgets' | 'invoices' | 'calculator'>>}
+          />
         </div>
-
-        <button
-          onClick={handleExportReport}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] text-xs font-semibold hover:bg-black/5"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Download Financial Report PDF
-        </button>
-      </div>
       )}
 
       {subTab === 'ledger' && (
         <div className="grid lg:grid-cols-12 gap-6">
-          <form onSubmit={handleAddTx} className="lg:col-span-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-3">
-            <h3 className="font-display text-base font-semibold">Record Entry</h3>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={txForm.type}
-                onChange={(e) => setTxForm({ ...txForm, type: e.target.value as any })}
-                className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              >
-                <option value="sale">Sale</option>
-                <option value="income">Income</option>
-                <option value="expense">Expense</option>
-              </select>
-              <select
-                value={txForm.recordSource}
-                onChange={(e) => setTxForm({ ...txForm, recordSource: e.target.value as any })}
-                className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              >
-                <option value="actual">Verified Actual</option>
-                <option value="ai_estimate">AI Forecast / Estimate</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
+          <form onSubmit={handleAddTx} className="lg:col-span-4 space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Record Entry
+            </p>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={txForm.type}
+                  onChange={(e) => setTxForm({ ...txForm, type: e.target.value as any })}
+                  className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                >
+                  <option value="sale">Sale</option>
+                  <option value="income">Income</option>
+                  <option value="expense">Expense</option>
+                </select>
+                <select
+                  value={txForm.recordSource}
+                  onChange={(e) => setTxForm({ ...txForm, recordSource: e.target.value as any })}
+                  className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                >
+                  <option value="actual">Actual</option>
+                  <option value="ai_estimate">Estimate</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  placeholder="Amount"
+                  value={txForm.amount}
+                  onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
+                  className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                />
+                <select
+                  value={txForm.currency}
+                  onChange={(e) => setTxForm({ ...txForm, currency: e.target.value })}
+                  className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                >
+                  <option value="USD">USD</option>
+                  <option value="ZiG">ZiG</option>
+                  <option value="ZAR">ZAR</option>
+                </select>
+              </div>
               <input
-                type="number"
-                step="0.01"
+                type="text"
                 required
-                placeholder="Amount"
-                value={txForm.amount}
-                onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
-                className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              />
-              <select
-                value={txForm.currency}
-                onChange={(e) => setTxForm({ ...txForm, currency: e.target.value })}
-                className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              >
-                <option value="USD">USD</option>
-                <option value="ZiG">ZiG</option>
-                <option value="ZAR">ZAR</option>
-              </select>
-            </div>
-            <input
-              type="text"
-              required
-              placeholder="Category (e.g. Inventory, Rent, Retail Sales)"
-              value={txForm.category}
-              onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
-              className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Description"
-              value={txForm.description}
-              onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
-              className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                required
-                value={txForm.txDate}
-                onChange={(e) => setTxForm({ ...txForm, txDate: e.target.value })}
-                className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
+                placeholder="Category (e.g. Inventory, Rent)"
+                value={txForm.category}
+                onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
+                className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
               />
               <input
                 type="text"
-                placeholder="Receipt Ref #"
-                value={txForm.receiptRef}
-                onChange={(e) => setTxForm({ ...txForm, receiptRef: e.target.value })}
-                className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
+                required
+                placeholder="Description"
+                value={txForm.description}
+                onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
+                className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
               />
-            </div>
-            <input
-              ref={receiptFileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => {
-                  setReceiptPhoto(String(reader.result || ''));
-                  if (!txForm.receiptRef) {
-                    setTxForm((p) => ({ ...p, receiptRef: `PHOTO-${Date.now().toString().slice(-5)}` }));
-                  }
-                  notify('Receipt photo attached.', 'success');
-                };
-                reader.readAsDataURL(file);
-              }}
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleAttachReceipt('camera')}
-                className="flex-1 py-2 px-2.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5"
-              >
-                <Camera className="w-3.5 h-3.5 text-[#0F5F2F]" />
-                Take Photo
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAttachReceipt('gallery')}
-                className="flex-1 py-2 px-2.5 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5"
-              >
-                <ImageIcon className="w-3.5 h-3.5 text-[#0F5F2F]" />
-                Gallery
-              </button>
-            </div>
-            {receiptPhoto && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#0F5F2F]/30 bg-[#0F5F2F]/5 p-2">
-                <img src={receiptPhoto} alt="Receipt preview" className="w-10 h-10 rounded-lg object-cover" />
-                <span className="text-[11px] font-semibold text-[var(--primary)] dark:text-[var(--accent)] flex-1">Receipt attached</span>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  required
+                  value={txForm.txDate}
+                  onChange={(e) => setTxForm({ ...txForm, txDate: e.target.value })}
+                  className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[15px] outline-none border-0"
+                />
+                <input
+                  type="text"
+                  placeholder="Receipt ref"
+                  value={txForm.receiptRef}
+                  onChange={(e) => setTxForm({ ...txForm, receiptRef: e.target.value })}
+                  className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                />
+              </div>
+              <input
+                ref={receiptFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setReceiptPhoto(String(reader.result || ''));
+                    if (!txForm.receiptRef) {
+                      setTxForm((p) => ({ ...p, receiptRef: `PHOTO-${Date.now().toString().slice(-5)}` }));
+                    }
+                    notify('Receipt photo attached.', 'success');
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+              <div className="flex items-center gap-4">
                 <button
                   type="button"
-                  onClick={() => setReceiptPhoto(null)}
-                  className="text-[11px] text-red-600 font-semibold px-2"
+                  onClick={() => handleAttachReceipt('camera')}
+                  className="text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{ color: c.primary }}
                 >
-                  Remove
+                  <Camera className="w-4 h-4" />
+                  Take Photo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAttachReceipt('gallery')}
+                  className="text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{ color: c.primary }}
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  Gallery
                 </button>
               </div>
-            )}
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-semibold inline-flex items-center justify-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              Save Transaction
-            </button>
+              {receiptPhoto && (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <img src={receiptPhoto} alt="Receipt preview" className="w-10 h-10 rounded-[8px] object-cover" />
+                  <span className="text-[14px] flex-1" style={{ color: c.grey }}>Receipt attached</span>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptPhoto(null)}
+                    className="text-[14px] text-red-600 font-semibold cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+              <button
+                type="submit"
+                className="w-full h-[48px] rounded-[12px] text-[16px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                style={{ backgroundColor: c.primary, color: c.onPrimary }}
+              >
+                <Plus className="w-4 h-4" />
+                Save Transaction
+              </button>
+            </div>
           </form>
 
-          <div className="lg:col-span-8 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6">
-            <h3 className="font-display text-base font-semibold">Ledger &amp; Receipts</h3>
+          <div className="lg:col-span-8 space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Ledger &amp; Receipts
+            </p>
             {safeTransactions.length === 0 ? (
-              <p className="mt-4 text-sm text-[var(--muted)]">No financial records yet.</p>
+              <p className="text-[15px]" style={{ color: c.grey }}>No financial records yet.</p>
             ) : (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[var(--border)] text-[var(--muted)]">
-                    <tr>
-                      <th className="py-2.5 pr-3">Date</th>
-                      <th className="py-2.5 pr-3">Description</th>
-                      <th className="py-2.5 pr-3">Source</th>
-                      <th className="py-2.5 pr-3 text-right">Amount</th>
-                      <th className="py-2.5" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/5 dark:divide-white/5">
-                    {safeTransactions.map((t) => (
-                      <tr key={t.id}>
-                        <td className="py-3 pr-3 font-mono-num">{t.txDate}</td>
-                        <td className="py-3 pr-3">
-                          <p className="font-medium text-sm">{t.description}</p>
-                          <p className="text-[11px] text-[var(--muted)]">
-                            {t.category} {t.receiptRef ? `· Ref: ${t.receiptRef}` : ''}
-                            {t.offlinePending ? ' · Pending Offline Sync' : ''}
-                          </p>
-                        </td>
-                        <td className="py-3 pr-3">
-                          {t.recordSource === 'ai_estimate' ? 'Forecast Estimate' : 'Actual Record'}
-                        </td>
-                        <td className={`py-3 pr-3 text-right font-mono-num font-semibold ${t.type === 'expense' ? 'text-amber-700 dark:text-amber-400' : 'text-[var(--primary)] dark:text-[var(--accent)]'}`}>
-                          {t.type === 'expense' ? '-' : '+'}{t.currency} {Number(t.amount).toFixed(2)}
-                        </td>
-                        <td className="py-3 text-right">
-                          {!t.offlinePending && (
-                            <button onClick={() => handleDeleteTx(t.id)} aria-label="Delete record" className="text-[var(--muted)] hover:text-red-600">
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="space-y-4">
+                {safeTransactions.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[17px] leading-[22px] truncate" style={{ color: c.text }}>
+                        {t.description}
+                      </p>
+                      <p className="text-[14px] truncate" style={{ color: c.grey }}>
+                        {t.txDate} · {t.category}
+                        {t.receiptRef ? ` · ${t.receiptRef}` : ''}
+                        {t.offlinePending ? ' · Pending sync' : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span
+                        className="font-mono-num text-[16px] font-semibold"
+                        style={{ color: t.type === 'expense' ? '#B45309' : c.primary }}
+                      >
+                        {t.type === 'expense' ? '-' : '+'}{t.currency} {Number(t.amount).toFixed(2)}
+                      </span>
+                      {!t.offlinePending && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTx(t.id)}
+                          aria-label="Delete record"
+                          className="cursor-pointer opacity-60 hover:opacity-100 hover:text-red-600"
+                          style={{ color: c.grey }}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -762,61 +775,68 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
 
       {subTab === 'budgets' && (
         <div className="grid lg:grid-cols-12 gap-6">
-          <form onSubmit={handleAddBudget} className="lg:col-span-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-3">
-            <h3 className="font-display text-base font-semibold">Create Category Budget</h3>
-            <input
-              type="text"
-              required
-              placeholder="Category (e.g. Marketing, Rent)"
-              value={budgetForm.category}
-              onChange={(e) => setBudgetForm({ ...budgetForm, category: e.target.value })}
-              className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-            />
-            <input
-              type="number"
-              required
-              placeholder="Limit Amount"
-              value={budgetForm.limitAmount}
-              onChange={(e) => setBudgetForm({ ...budgetForm, limitAmount: e.target.value })}
-              className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-            />
-            <button
-              type="submit"
-              className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
-              style={{ backgroundColor: c.primary, color: c.onPrimary }}
-            >
-              Add Budget Target
-            </button>
+          <form onSubmit={handleAddBudget} className="lg:col-span-4 space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Create Budget
+            </p>
+            <div className="space-y-3">
+              <input
+                type="text"
+                required
+                placeholder="Category (e.g. Marketing, Rent)"
+                value={budgetForm.category}
+                onChange={(e) => setBudgetForm({ ...budgetForm, category: e.target.value })}
+                className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+              />
+              <input
+                type="number"
+                required
+                placeholder="Limit amount"
+                value={budgetForm.limitAmount}
+                onChange={(e) => setBudgetForm({ ...budgetForm, limitAmount: e.target.value })}
+                className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+              />
+              <button
+                type="submit"
+                className="w-full h-[48px] rounded-[12px] text-[16px] font-semibold cursor-pointer"
+                style={{ backgroundColor: c.primary, color: c.onPrimary }}
+              >
+                Add Budget Target
+              </button>
+            </div>
           </form>
 
-          <div className="lg:col-span-8 rounded-[20px] border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-4 space-y-4">
-            <h3 className="font-display text-[16px] font-semibold">Active Budgets vs Actual Spend</h3>
+          <div className="lg:col-span-8 space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Active Budgets
+            </p>
             {(budgets ?? []).length === 0 ? (
-              <p className="text-[14px]" style={{ color: c.grey }}>No budgets set yet.</p>
+              <p className="text-[15px]" style={{ color: c.grey }}>No budgets set yet.</p>
             ) : (
-              (budgets ?? []).map((b) => {
-                const spent = actuals
-                  .filter((t) => t?.type === 'expense' && (t?.category || '').toLowerCase() === (b?.category || '').toLowerCase())
-                  .reduce((s, t) => s + Number(t.amount), 0);
-                const pct = Math.min(100, Math.round((spent / Math.max(1, b.limitAmount)) * 100));
-                return (
-                  <div key={b.id} className="space-y-1.5">
-                    <div className="flex justify-between text-xs font-medium">
-                      <span>{b.category} ({b.period})</span>
-                      <span className="font-mono-num">{b.currency} {spent.toFixed(2)} / {b.limitAmount.toFixed(2)} ({pct}%)</span>
+              <div className="space-y-4">
+                {(budgets ?? []).map((b) => {
+                  const spent = actuals
+                    .filter((t) => t?.type === 'expense' && (t?.category || '').toLowerCase() === (b?.category || '').toLowerCase())
+                    .reduce((s, t) => s + Number(t.amount), 0);
+                  const pct = Math.min(100, Math.round((spent / Math.max(1, b.limitAmount)) * 100));
+                  return (
+                    <div key={b.id} className="space-y-2">
+                      <div className="flex justify-between text-[15px]">
+                        <span style={{ color: c.text }}>{b.category} ({b.period})</span>
+                        <span className="font-mono-num" style={{ color: c.grey }}>
+                          {b.currency} {spent.toFixed(2)} / {b.limitAmount.toFixed(2)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--border)' }}>
+                        <div
+                          style={{ width: `${pct}%`, backgroundColor: pct > 90 ? '#DC2626' : c.primary }}
+                          className="h-full rounded-full"
+                        />
+                      </div>
                     </div>
-                    <div
-                      className="h-2.5 rounded-full overflow-hidden"
-                      style={{ backgroundColor: 'var(--border)' }}
-                    >
-                      <div
-                        style={{ width: `${pct}%`, backgroundColor: pct > 90 ? '#DC2626' : c.primary }}
-                        className="h-full rounded-full"
-                      />
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
@@ -824,154 +844,157 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
 
       {subTab === 'invoices' && (
         <div className="space-y-6">
-          {/* Quick Invoice + Receipt PDF Maker */}
-          <form
-            onSubmit={handleQuickInvoicePDF}
-            className="rounded-[20px] border p-4 flex flex-col lg:flex-row lg:items-end gap-3"
-            style={{
-              backgroundColor: isDark ? c.card : '#FFFFFF',
-              borderColor: subtleBorder,
-              color: c.text,
-            }}
-          >
-            <div className="flex-1 space-y-1">
-              <p className="text-[13px] font-semibold flex items-center gap-1.5" style={{ color: c.primary }}>
-                <Receipt className="w-4 h-4" />
-                Quick Invoice & Receipt Maker
-              </p>
+          <form onSubmit={handleQuickInvoicePDF} className="space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Quick Invoice & Receipt
+            </p>
+            <div className="flex flex-col lg:flex-row lg:items-end gap-3">
               <input
                 type="text"
                 required
                 placeholder='Type e.g. "Sold 5 Baobab - $50"'
                 value={quickSaleText}
                 onChange={(e) => setQuickSaleText(e.target.value)}
-                className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
+                className="flex-1 h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 text-[16px] outline-none border-0"
               />
-            </div>
-            <div className="sm:w-56 space-y-1">
-              <label className="text-[12px]" style={{ color: c.grey }}>Customer name</label>
               <input
                 type="text"
                 value={quickClient}
                 onChange={(e) => setQuickClient(e.target.value)}
-                className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3.5 text-[14px] outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={quickBusy}
-              className="px-5 h-[52px] rounded-[16px] text-[14px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
-              style={{ backgroundColor: c.primary, color: c.onPrimary }}
-            >
-              {quickBusy ? 'Creating...' : 'Make PDF Invoice'}
-            </button>
-          </form>
-
-          <div className="grid lg:grid-cols-12 gap-3">
-            <form onSubmit={handleCreateInvoice} className="lg:col-span-4 rounded-[20px] border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-4 space-y-3">
-              <h3 className="font-display text-[16px] font-semibold">Detailed Client Invoice</h3>
-              <input
-                type="text"
-                required
-                placeholder="Client Name"
-                value={invForm.clientName}
-                onChange={(e) => setInvForm({ ...invForm, clientName: e.target.value })}
-                className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              />
-              <input
-                type="email"
-                placeholder="Client Email"
-                value={invForm.clientEmail}
-                onChange={(e) => setInvForm({ ...invForm, clientEmail: e.target.value })}
-                className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              />
-              <input
-                type="text"
-                required
-                placeholder="Line Item Description"
-                value={invForm.itemDesc}
-                onChange={(e) => setInvForm({ ...invForm, itemDesc: e.target.value })}
-                className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={invForm.quantity}
-                  onChange={(e) => setInvForm({ ...invForm, quantity: Number(e.target.value) })}
-                  className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  required
-                  value={invForm.unitPrice}
-                  onChange={(e) => setInvForm({ ...invForm, unitPrice: Number(e.target.value) })}
-                  className="h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
-                />
-              </div>
-              <input
-                type="date"
-                required
-                value={invForm.dueDate}
-                onChange={(e) => setInvForm({ ...invForm, dueDate: e.target.value })}
-                className="w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] outline-none"
+                placeholder="Customer name"
+                className="sm:w-56 h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 text-[16px] outline-none border-0"
               />
               <button
                 type="submit"
-                className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+                disabled={quickBusy}
+                className="px-5 h-[46px] rounded-[12px] text-[16px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
                 style={{ backgroundColor: c.primary, color: c.onPrimary }}
               >
-                Create Invoice
+                {quickBusy ? 'Creating...' : 'Make PDF Invoice'}
               </button>
+            </div>
+          </form>
+
+          <div className="grid lg:grid-cols-12 gap-6">
+            <form onSubmit={handleCreateInvoice} className="lg:col-span-4 space-y-3">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                Client Invoice
+              </p>
+              <div className="space-y-3">
+                <input
+                  type="text"
+                  required
+                  placeholder="Client name"
+                  value={invForm.clientName}
+                  onChange={(e) => setInvForm({ ...invForm, clientName: e.target.value })}
+                  className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                />
+                <input
+                  type="email"
+                  placeholder="Client email"
+                  value={invForm.clientEmail}
+                  onChange={(e) => setInvForm({ ...invForm, clientEmail: e.target.value })}
+                  className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Item description"
+                  value={invForm.itemDesc}
+                  onChange={(e) => setInvForm({ ...invForm, itemDesc: e.target.value })}
+                  className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={invForm.quantity}
+                    onChange={(e) => setInvForm({ ...invForm, quantity: Number(e.target.value) })}
+                    className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={invForm.unitPrice}
+                    onChange={(e) => setInvForm({ ...invForm, unitPrice: Number(e.target.value) })}
+                    className="h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[16px] outline-none border-0"
+                  />
+                </div>
+                <input
+                  type="date"
+                  required
+                  value={invForm.dueDate}
+                  onChange={(e) => setInvForm({ ...invForm, dueDate: e.target.value })}
+                  className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3 text-[15px] outline-none border-0"
+                />
+                <button
+                  type="submit"
+                  className="w-full h-[48px] rounded-[12px] text-[16px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: c.primary, color: c.onPrimary }}
+                >
+                  Create Invoice
+                </button>
+              </div>
             </form>
 
-            <div className="lg:col-span-8 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-3">
-              <h3 className="font-display text-base font-semibold">Invoices &amp; Receipts ({(invoices ?? []).length})</h3>
+            <div className="lg:col-span-8 space-y-3">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                Invoices &amp; Receipts ({(invoices ?? []).length})
+              </p>
               {(invoices ?? []).length === 0 ? (
-                <p className="text-sm text-[var(--muted)]">No invoices generated yet.</p>
+                <p className="text-[15px]" style={{ color: c.grey }}>No invoices generated yet.</p>
               ) : (
-                (invoices ?? []).map((inv) => {
-                  const waShareMsg = encodeURIComponent(
-                    `Invoice ${inv.invoiceNumber} from ${activeBusiness?.name || 'Vusani Business'}\nBilled To: ${inv.clientName}\nTotal Due: ${inv.currency} ${inv.totalAmount.toFixed(2)}\nDue Date: ${inv.dueDate}\nStatus: ${inv.status.toUpperCase()}`
-                  );
-                  return (
-                    <div key={inv.id} className="p-4 rounded-xl border border-[var(--border)] flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <p className="font-semibold text-sm">{inv.invoiceNumber} · {inv.clientName}</p>
-                        <p className="text-xs text-[var(--muted)]">
-                          Due {inv.dueDate} · Status: {inv.status.toUpperCase()}
-                        </p>
+                <div className="space-y-4">
+                  {(invoices ?? []).map((inv) => {
+                    const waShareMsg = encodeURIComponent(
+                      `Invoice ${inv.invoiceNumber} from ${activeBusiness?.name || 'Vusani Business'}\nBilled To: ${inv.clientName}\nTotal Due: ${inv.currency} ${inv.totalAmount.toFixed(2)}\nDue Date: ${inv.dueDate}\nStatus: ${inv.status.toUpperCase()}`
+                    );
+                    return (
+                      <div key={inv.id} className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-[17px] leading-[22px]" style={{ color: c.text }}>
+                            {inv.invoiceNumber} · {inv.clientName}
+                          </p>
+                          <p className="text-[14px]" style={{ color: c.grey }}>
+                            Due {inv.dueDate} · {inv.status.toUpperCase()}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="font-mono-num font-semibold text-[16px]" style={{ color: c.text }}>
+                            {inv.currency} {inv.totalAmount.toFixed(2)}
+                          </span>
+                          <a
+                            href={`https://wa.me/?text=${waShareMsg}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[15px] font-semibold"
+                            style={{ color: c.primary }}
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            WhatsApp
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportInvoicePDF({
+                                ...inv,
+                                businessName: `${activeBusiness?.name || 'Vusani Business'} · ZIMRA Ready`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[15px] font-semibold cursor-pointer"
+                            style={{ color: c.primary }}
+                          >
+                            <Download className="w-4 h-4" />
+                            PDF
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono-num font-bold text-sm mr-1">{inv.currency} {inv.totalAmount.toFixed(2)}</span>
-                        <a
-                          href={`https://wa.me/?text=${waShareMsg}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#0F5F2F] text-[var(--primary)] dark:text-[var(--accent)] text-xs font-semibold"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          WhatsApp
-                        </a>
-                        <button
-                          onClick={() =>
-                            exportInvoicePDF({
-                              ...inv,
-                              businessName: `${activeBusiness?.name || 'Vusani Business'} · ZIMRA Ready`,
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          PDF
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
@@ -980,100 +1003,61 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
 
       {subTab === 'calculator' && (
         <div className="grid lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-6 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--text)] p-6 space-y-4">
-            <h3 className="font-display text-base font-semibold flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-[#0F5F2F]" />
+          <div className="lg:col-span-6 space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               Price Calculator (USD &amp; ZiG)
-            </h3>
-            <p className="text-xs text-[var(--muted)]">
-              Include stock cost, transport, and payment fees to calculate a sustainable selling price.
             </p>
-            <div className="grid sm:grid-cols-2 gap-3 text-xs">
-              <label>
-                Product / Stock Cost ($ USD)
-                <input
-                  type="number"
-                  step="0.01"
-                  value={calcForm.itemCost}
-                  onChange={(e) => setCalcForm({ ...calcForm, itemCost: e.target.value })}
-                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] font-mono-num outline-none"
-                />
-              </label>
-              <label>
-                Transport / Packaging ($ USD)
-                <input
-                  type="number"
-                  step="0.01"
-                  value={calcForm.transportCost}
-                  onChange={(e) => setCalcForm({ ...calcForm, transportCost: e.target.value })}
-                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] font-mono-num outline-none"
-                />
-              </label>
-              <label>
-                EcoCash / Payment Fee (%)
-                <input
-                  type="number"
-                  step="0.1"
-                  value={calcForm.ecoCashFeePct}
-                  onChange={(e) => setCalcForm({ ...calcForm, ecoCashFeePct: e.target.value })}
-                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] font-mono-num outline-none"
-                />
-              </label>
-              <label>
-                Target Profit ($ USD)
-                <input
-                  type="number"
-                  step="0.01"
-                  value={calcForm.desiredProfit}
-                  onChange={(e) => setCalcForm({ ...calcForm, desiredProfit: e.target.value })}
-                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] font-mono-num outline-none"
-                />
-              </label>
-              <label className="sm:col-span-2">
-                Current ZiG per $1 USD Rate
-                <input
-                  type="number"
-                  step="0.1"
-                  value={calcForm.zigRate}
-                  onChange={(e) => setCalcForm({ ...calcForm, zigRate: e.target.value })}
-                  className="mt-1 w-full h-[52px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 text-[14px] font-mono-num outline-none"
-                />
-              </label>
+            <div className="space-y-3">
+              {[
+                { label: 'Stock cost ($)', key: 'itemCost', step: '0.01' },
+                { label: 'Transport ($)', key: 'transportCost', step: '0.01' },
+                { label: 'Payment fee (%)', key: 'ecoCashFeePct', step: '0.1' },
+                { label: 'Target profit ($)', key: 'desiredProfit', step: '0.01' },
+                { label: 'ZiG per $1 rate', key: 'zigRate', step: '0.1' },
+              ].map((field) => (
+                <div key={field.key} className="space-y-1">
+                  <label className="block text-[12px] font-medium" style={{ color: c.grey }}>{field.label}</label>
+                  <input
+                    type="number"
+                    step={field.step}
+                    value={(calcForm as any)[field.key]}
+                    onChange={(e) => setCalcForm({ ...calcForm, [field.key]: e.target.value })}
+                    className="w-full h-[46px] rounded-[10px] bg-[var(--vusani-stone)] text-[var(--text)] px-3.5 text-[16px] font-mono-num outline-none border-0"
+                  />
+                </div>
+              ))}
             </div>
           </div>
 
-          <div
-            className="lg:col-span-6 rounded-[20px] border p-5 flex flex-col justify-between space-y-5"
-            style={{
-              backgroundColor: isDark ? c.card : '#FFFFFF',
-              borderColor: subtleBorder,
-              color: c.text,
-            }}
-          >
-            <div className="space-y-3">
-              <p className="text-[12px] font-semibold" style={{ color: c.primary }}>Recommended Selling Price</p>
-              <p className="font-display text-[28px] font-semibold">
-                <span style={{ color: c.primary }}>${recommendedUsd.toFixed(2)} USD</span>
-              </p>
-              <p className="font-mono-num text-[18px] font-semibold" style={{ color: c.grey }}>
-                ZiG {recommendedZig.toFixed(2)}
-              </p>
-              <div className="pt-3 border-t grid grid-cols-2 gap-3 text-[13px]" style={{ borderColor: subtleBorder }}>
+          <div className="lg:col-span-6 flex flex-col justify-between gap-6 px-1">
+            <div className="space-y-4">
+              <div>
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Recommended Price
+                </p>
+                <p className="text-[34px] leading-[40px] font-bold tracking-[-0.03em] font-mono-num mt-0.5" style={{ color: c.text }}>
+                  ${recommendedUsd.toFixed(2)} USD
+                </p>
+                <p className="font-mono-num text-[17px]" style={{ color: c.grey }}>
+                  ZiG {recommendedZig.toFixed(2)}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-3">
                 <div>
-                  <p style={{ color: c.grey }}>Stock + Transport</p>
-                  <p className="font-mono-num font-semibold">${(costVal + transportVal).toFixed(2)}</p>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Cost + Transport</p>
+                  <p className="font-mono-num text-[20px] font-semibold" style={{ color: c.text }}>${(costVal + transportVal).toFixed(2)}</p>
                 </div>
                 <div>
-                  <p style={{ color: c.grey }}>EcoCash Fee Buffer</p>
-                  <p className="font-mono-num font-semibold">${ecoCashFeeUsd.toFixed(2)}</p>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Fee Buffer</p>
+                  <p className="font-mono-num text-[20px] font-semibold" style={{ color: c.text }}>${ecoCashFeeUsd.toFixed(2)}</p>
                 </div>
                 <div>
-                  <p style={{ color: c.grey }}>Net Profit</p>
-                  <p className="font-mono-num font-semibold" style={{ color: c.primary }}>+${profitVal.toFixed(2)}</p>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Net Profit</p>
+                  <p className="font-mono-num text-[20px] font-semibold" style={{ color: c.primary }}>+${profitVal.toFixed(2)}</p>
                 </div>
                 <div>
-                  <p style={{ color: c.grey }}>Markup %</p>
-                  <p className="font-mono-num font-semibold">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>Markup</p>
+                  <p className="font-mono-num text-[20px] font-semibold" style={{ color: c.text }}>
                     {costVal + transportVal > 0 ? Math.round((profitVal / (costVal + transportVal)) * 100) : 0}%
                   </p>
                 </div>
@@ -1092,7 +1076,7 @@ export const FinanceTool: React.FC<{ calculatorOnly?: boolean }> = ({ calculator
                 setSubTab('ledger');
                 notify('Selling price added to the sale form.', 'info');
               }}
-              className="w-full h-[52px] rounded-[16px] text-[14px] font-semibold cursor-pointer"
+              className="w-full h-[48px] rounded-[12px] text-[16px] font-semibold cursor-pointer"
               style={{ backgroundColor: c.primary, color: c.onPrimary }}
             >
               Use Price in Sale Form

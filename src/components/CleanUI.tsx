@@ -31,13 +31,13 @@ export function Screen({
           {subdivision && <VusaniLogo size={32} subdivision={subdivision} />}
           <div className="min-w-0">
             <h1
-              className="text-[24px] leading-[30px] sm:text-[28px] sm:leading-[34px] font-semibold tracking-[-0.025em] whitespace-pre-line break-words"
+              className="text-[28px] leading-[34px] font-bold tracking-[-0.03em] whitespace-pre-line break-words"
               style={{ color: c.text }}
             >
               <MaskRise>{title}</MaskRise>
             </h1>
             {!!sub && (
-              <p className="text-[14px] leading-[20px] mt-1" style={{ color: c.grey }}>
+              <p className="text-[15px] leading-[21px] mt-1" style={{ color: c.grey }}>
                 {sub}
               </p>
             )}
@@ -75,12 +75,10 @@ export function Btn({
       disabled={disabled}
       style={
         isSubtle
-          ? { backgroundColor: c.card, color: c.text, borderColor: c.line }
+          ? { backgroundColor: 'transparent', color: c.primary }
           : { backgroundColor: c.primary, color: c.onPrimary }
       }
-      className={`w-full min-h-[52px] sm:h-[54px] px-6 rounded-[27px] text-[15px] sm:text-[16px] font-semibold inline-flex items-center justify-center gap-2 motion-press hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap ${
-        isSubtle ? 'border' : ''
-      } ${className}`}
+      className={`w-full min-h-[52px] px-5 rounded-[12px] text-[16px] font-semibold inline-flex items-center justify-center gap-2 motion-press hover:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap ${className}`}
     >
       {label}
     </button>

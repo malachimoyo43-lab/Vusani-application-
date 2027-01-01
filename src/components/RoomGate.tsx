@@ -25,29 +25,24 @@ export const RoomGate: React.FC<RoomGateProps> = ({ room, children }) => {
 
   const meta = ROOM_DEFINITIONS[room];
   return (
-    <div className="max-w-md mx-auto py-10 px-2">
-      <Card className="text-center space-y-3 py-8">
-        <span
-          className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
-          style={{ backgroundColor: `${c.primary}16`, color: c.primary }}
-        >
-          <Lock className="w-5 h-5" />
-        </span>
-        <h1 className="text-[18px] font-semibold" style={{ color: c.text }}>
+    <div className="max-w-md mx-auto py-12 px-2 space-y-4">
+      <div className="space-y-1.5">
+        <Lock className="w-6 h-6" style={{ color: c.grey }} />
+        <h1 className="text-[28px] leading-[34px] font-bold tracking-[-0.03em]" style={{ color: c.text }}>
           {meta.label} is hidden
         </h1>
-        <p className="text-[13.5px]" style={{ color: c.grey }}>
-          Activate it below or anytime in Me &gt; Rooms.
+        <p className="text-[15px] leading-[21px]" style={{ color: c.grey }}>
+          Add it below or anytime in Me &gt; Rooms.
         </p>
-        <div className="flex flex-col gap-2 pt-2">
-          <PrimaryButton fullWidth onClick={() => setActive(room, true)}>
-            Activate {meta.label}
-          </PrimaryButton>
-          <GhostButton fullWidth compact onClick={() => navigate('/me')}>
-            Open Rooms
-          </GhostButton>
-        </div>
-      </Card>
+      </div>
+      <div className="flex flex-col gap-2 pt-2">
+        <PrimaryButton fullWidth onClick={() => setActive(room, true)}>
+          Add {meta.label}
+        </PrimaryButton>
+        <GhostButton fullWidth compact onClick={() => navigate('/me')}>
+          Open Rooms
+        </GhostButton>
+      </div>
     </div>
   );
 };

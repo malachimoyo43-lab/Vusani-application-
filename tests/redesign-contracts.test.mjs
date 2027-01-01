@@ -153,17 +153,17 @@ test('Auth gate and full-screen overlays use solid full-screen pages with zero b
 test('Dark mode uses canonical CSS variables, sets data-theme on html, defaults to light, and never traps background on cream', () => {
   const css = read('src/index.css');
   assert.match(css, /\[data-theme="dark"\]/);
-  assert.match(css, /--bg:\s*#F7F5EE/);
-  assert.match(css, /--card:\s*#FFFFFF/);
-  assert.match(css, /--text:\s*#141A12/);
-  assert.match(css, /--muted:\s*#6B7267/);
-  assert.match(css, /--border:\s*#E3E0D5/);
-  assert.match(css, /--bg:\s*#0E120E/);
-  assert.match(css, /--card:\s*#1A201A/);
-  assert.match(css, /--text:\s*#F2F4EE/);
-  assert.match(css, /--muted:\s*#9AA398/);
-  assert.match(css, /--border:\s*#2A322A/);
-  assert.match(css, /--accent:\s*#A8D81A/);
+  assert.match(css, /--bg:\s*#F6F1E9/);
+  assert.match(css, /--card:\s*#FFFCF7/);
+  assert.match(css, /--text:\s*#1C1917/);
+  assert.match(css, /--muted:\s*#78716C/);
+  assert.match(css, /--border:\s*#E7DDD0/);
+  assert.match(css, /--bg:\s*#141210/);
+  assert.match(css, /--card:\s*#1E1B18/);
+  assert.match(css, /--text:\s*#F6F1E9/);
+  assert.match(css, /--muted:\s*#A8A095/);
+  assert.match(css, /--border:\s*#2E2924/);
+  assert.match(css, /--accent:\s*#C2512C/);
   // Specificity trap that forced light cream bg in dark mode must stay removed
   assert.doesNotMatch(css, /:root\s+\.bg-\\\[\\\#F7F7F0\\\]/);
   assert.doesNotMatch(css, /html\[data-vusani-theme="forest"\]\s+\.bg-\\\[\\\#F7F7F0\\\]/);
@@ -196,7 +196,7 @@ test('Dark mode uses canonical CSS variables, sets data-theme on html, defaults 
   assert.match(css, /html\[data-vusani-theme="ocean"\]\s*\{[\s\S]*?--primary:\s*#0369A1/);
   assert.match(css, /html\[data-vusani-theme="amber"\]\s*\{[\s\S]*?--primary:\s*#B45309/);
   assert.match(css, /html\[data-vusani-theme="purple"\]\s*\{[\s\S]*?--primary:\s*#6D28D9/);
-  assert.match(settings, /root\.setProperty\('--primary',\s*resolved\.primaryColor\)/);
+  assert.match(settings, /root\.setProperty\('--primary',\s*primary\)/);
   assert.match(settings, /root\.setProperty\('--accent',\s*resolved\.accentColor\)/);
 
   const lp = read('src/components/LandingPage.tsx');

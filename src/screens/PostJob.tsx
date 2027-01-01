@@ -77,172 +77,225 @@ export const PostJobScreen: React.FC = () => {
       <button
         type="button"
         onClick={() => navigate('/jobs')}
-        className="inline-flex items-center gap-1.5 text-xs font-bold"
+        className="inline-flex items-center gap-1.5 text-[15px] font-medium cursor-pointer"
         style={{ color: 'var(--primary)' }}
       >
         <ArrowLeft className="w-4 h-4" /> Back to Jobs
       </button>
 
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-3xl border p-6 space-y-4"
-        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--text)' }}
-      >
-        <div>
-          <p className="text-xs font-bold text-[#0F5F2F] dark:text-[#B7F36B]">HIRE HONEST TALENT · ANTI-SCAM CHECKED</p>
-          <h1 className="font-display text-2xl font-bold mt-1">Post a Job on Vusani</h1>
-        </div>
+      <div className="space-y-1">
+        <h1
+          className="text-[28px] leading-[1.12] font-bold tracking-[-0.03em]"
+          style={{ color: 'var(--text)' }}
+        >
+          Post a Job
+        </h1>
+        <p className="text-[15px]" style={{ color: 'var(--grey)' }}>
+          Every listing is screened automatically against fee scams.
+        </p>
+      </div>
 
-        {blockError && (
-          <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-500/40 text-xs text-red-700 dark:text-red-300 font-semibold">
-            🚨 {blockError}
-          </div>
-        )}
+      {blockError && (
+        <p className="text-[14px] font-medium text-red-600 dark:text-red-400">
+          {blockError}
+        </p>
+      )}
 
-        <div className="grid sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold opacity-75">Job Title</label>
-            <input
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Shop Till Operator"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">Company / Shop Name</label>
-            <input
-              required
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              placeholder="e.g. Tariro Fresh Tuckshop"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-sm"
-            />
-          </div>
-        </div>
-
-        <div className="grid sm:grid-cols-3 gap-3">
-          <div>
-            <label className="text-xs font-semibold opacity-75">Town</label>
-            <select
-              value={city}
-              onChange={(e) => setCity(e.target.value as JobCity)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
-            >
-              {ZIM_CITIES.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">Job Type</label>
-            <select
-              value={jobType}
-              onChange={(e) => setJobType(e.target.value as JobType)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
-            >
-              {JOB_TYPES.map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </select>
-          </div>
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <label className="text-xs font-semibold opacity-75">Pay ($)</label>
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="space-y-4">
+          <p
+            className="text-[12px] font-semibold uppercase tracking-[0.06em]"
+            style={{ color: 'var(--grey)' }}
+          >
+            Role details
+          </p>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                Job Title
+              </label>
               <input
-                type="number"
                 required
-                value={salaryUsd}
-                onChange={(e) => setSalaryUsd(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Shop Till Operator"
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
               />
             </div>
-            <div>
-              <label className="text-xs font-semibold opacity-75">Per</label>
-              <select
-                value={salaryPeriod}
-                onChange={(e) => setSalaryPeriod(e.target.value as any)}
-                className="mt-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-2 py-2 text-xs"
-              >
-                <option value="month">mo</option>
-                <option value="week">wk</option>
-                <option value="day">day</option>
-                <option value="task">task</option>
-              </select>
+
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                Company / Shop Name
+              </label>
+              <input
+                required
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                placeholder="e.g. Tariro Fresh Tuckshop"
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                  Town
+                </label>
+                <select
+                  value={city}
+                  onChange={(e) => setCity(e.target.value as JobCity)}
+                  className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                  style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+                >
+                  {ZIM_CITIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                  Job Type
+                </label>
+                <select
+                  value={jobType}
+                  onChange={(e) => setJobType(e.target.value as JobType)}
+                  className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                  style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+                >
+                  {JOB_TYPES.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <div className="flex-1 space-y-1">
+                  <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                    Pay ($)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    value={salaryUsd}
+                    onChange={(e) => setSalaryUsd(e.target.value)}
+                    className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                    style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                    Per
+                  </label>
+                  <select
+                    value={salaryPeriod}
+                    onChange={(e) => setSalaryPeriod(e.target.value as any)}
+                    className="rounded-[10px] px-2.5 py-2.5 text-[15px] focus:outline-none"
+                    style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+                  >
+                    <option value="month">mo</option>
+                    <option value="week">wk</option>
+                    <option value="day">day</option>
+                    <option value="task">task</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                Workplace Address
+              </label>
+              <input
+                required
+                value={areaAddress}
+                onChange={(e) => setAreaAddress(e.target.value)}
+                placeholder="e.g. Shop 4, Joina City or Mbare Musika Stand 12"
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                Job Description
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Clear daily duties, working hours..."
+                className="w-full rounded-[10px] p-3 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                Requirements
+              </label>
+              <input
+                required
+                value={requirements}
+                onChange={(e) => setRequirements(e.target.value)}
+                placeholder="e.g. Honest, WhatsApp friendly, lives near CBD"
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+              />
             </div>
           </div>
         </div>
 
-        <div>
-          <label className="text-xs font-semibold opacity-75">Real Workplace Address (Required for Verified Badge)</label>
-          <input
-            required
-            value={areaAddress}
-            onChange={(e) => setAreaAddress(e.target.value)}
-            placeholder="e.g. Shop 4, Joina City or Mbare Musika Stand 12"
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
-          />
-        </div>
-
-        <div>
-          <label className="text-xs font-semibold opacity-75">Job Description</label>
-          <textarea
-            required
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Clear daily duties, working hours..."
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] p-3 text-xs"
-          />
-        </div>
-
-        <div>
-          <label className="text-xs font-semibold opacity-75">Requirements</label>
-          <input
-            required
-            value={requirements}
-            onChange={(e) => setRequirements(e.target.value)}
-            placeholder="e.g. Honest, WhatsApp friendly, lives near CBD"
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
-          />
-        </div>
-
-        <div className="grid sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold opacity-75">WhatsApp Contact</label>
-            <input
-              required
-              value={whatsappPhone}
-              onChange={(e) => setWhatsappPhone(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-75">Company Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="jobs@company.co.zw"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-3 py-2 text-xs"
-            />
+        <div className="space-y-4 pt-2">
+          <p
+            className="text-[12px] font-semibold uppercase tracking-[0.06em]"
+            style={{ color: 'var(--grey)' }}
+          >
+            Contact
+          </p>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                WhatsApp Contact
+              </label>
+              <input
+                required
+                value={whatsappPhone}
+                onChange={(e) => setWhatsappPhone(e.target.value)}
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium block" style={{ color: 'var(--grey)' }}>
+                Company Email
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="jobs@company.co.zw"
+                className="w-full rounded-[10px] px-3 py-2.5 text-[15px] focus:outline-none"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: 'var(--text)' }}
+              />
+            </div>
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] text-xs opacity-80">
-          Every listing is screened automatically against fee scams. The Verified Company badge is granted only after admin review.
-        </div>
+        <p className="text-[13px]" style={{ color: 'var(--grey)' }}>
+          The Verified Company badge is granted after admin review.
+        </p>
 
         <button
           type="submit"
           disabled={submitting}
-          className="w-full py-3 rounded-2xl text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+          className="w-full h-12 rounded-[12px] text-[16px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
           style={{ backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
         >
           <ShieldCheck className="w-4 h-4" />
-          {submitting ? 'Publishing...' : 'Check Anti-Scam Shield & Publish Job'}
+          {submitting ? 'Publishing...' : 'Publish Job'}
         </button>
       </form>
     </div>

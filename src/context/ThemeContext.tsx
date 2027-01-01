@@ -31,14 +31,14 @@ export type Theme = {
 };
 
 export const themes: Record<string, Theme> = {
-  'Forest Green': {
+  'Ink & Clay': {
     bg: 'var(--bg)',
     card: 'var(--card)',
     text: 'var(--text)',
     grey: 'var(--muted)',
     line: 'var(--border)',
-    primary: '#0A3D2C',
-    onPrimary: '#FFFFFF',
+    primary: '#1C1917',
+    onPrimary: '#FFFCF7',
   },
   'Ocean Blue': {
     bg: 'var(--bg)',
@@ -73,8 +73,8 @@ export const themes: Record<string, Theme> = {
     text: 'var(--text)',
     grey: 'var(--muted)',
     line: 'var(--border)',
-    primary: '#A8D81A',
-    onPrimary: '#062E20',
+    primary: '#C2512C',
+    onPrimary: '#FFFFFF',
   },
 };
 
@@ -141,7 +141,7 @@ interface ThemeContextValue {
 const initialTokens = resolveLogoTokens('forest', false);
 
 const ThemeCtx = createContext<ThemeContextValue>({
-  theme: themes['Forest Green'],
+  theme: themes['Ink & Clay'],
   name: DEFAULT_THEME.presetName,
   slug: 'forest',
   isDark: false,
@@ -213,11 +213,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [slug, isDark, materialYouEnabled, materialYouSeedColor, materialYouKeepBrandTrust]
   );
 
-  // Sync <html> data-theme + .dark class + status bar meta color immediately on every change
+  // Sync <html> data-theme + .dark class + CSS tokens + status bar meta color immediately on every change
   useEffect(() => {
     applyAppearanceToDocument(isDark);
+    applyThemeToDocument(preset);
     syncStatusBarMeta(logoTokens.statusBarBg, isDark);
-  }, [isDark, logoTokens.statusBarBg]);
+  }, [isDark, preset, logoTokens.statusBarBg]);
 
   const setName = useCallback((nextName: string) => {
     const lower = nextName.trim().toLowerCase();

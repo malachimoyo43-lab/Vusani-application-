@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
@@ -9,6 +9,7 @@ import {
   Calculator,
   Calendar,
   Check,
+  ChevronDown,
   ChevronRight,
   Clapperboard,
   Coins,
@@ -23,18 +24,20 @@ import {
   Palette,
   Phone,
   PiggyBank,
+  Search,
   Settings,
   Store,
   Tag,
   Users,
   Video,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch, isBackendUnavailableError } from '../lib/api.ts';
 import { useAppMode } from '../lib/appMode.ts';
-import { getRoleRooms, type RoomId, useRoleRooms } from '../lib/rooms.ts';
+import { getRoleRooms, type RoomDefinition, type RoomId, useRoleRooms } from '../lib/rooms.ts';
 import { getAiCreditsState } from '../lib/aiCredits.ts';
 import { triggerHaptic } from '../hooks/useIOSExperience.tsx';
 import { Card } from '../components/DesignSystem.tsx';
@@ -42,12 +45,52 @@ import { GuestGateSheet } from '../components/GuestGateSheet.tsx';
 import { MaskRise, ScrollReveal } from '../components/MotionPrimitives.tsx';
 
 const THEME_SWATCHES = [
-  { id: 'green', label: 'Green', hex: '#0A3D2C', preset: 'Forest Green', dark: false },
+  { id: 'ink', label: 'Ink & Clay', hex: '#1C1917', preset: 'Ink & Clay', dark: false },
   { id: 'purple', label: 'Purple', hex: '#6D28D9', preset: 'Royal Purple', dark: false },
   { id: 'blue', label: 'Blue', hex: '#0369A1', preset: 'Ocean Blue', dark: false },
   { id: 'amber', label: 'Amber', hex: '#B45309', preset: 'Sunset Amber', dark: false },
-  { id: 'black', label: 'Black', hex: '#111613', preset: 'Dark', dark: true },
+  { id: 'black', label: 'Black', hex: '#141210', preset: 'Dark', dark: true },
 ] as const;
+
+type RoomGroupKey = 'create' | 'money' | 'plan_learn';
+
+const ROOM_GROUPS: { key: RoomGroupKey; label: string; ids: RoomId[] }[] = [
+  {
+    key: 'create',
+    label: 'Create',
+    ids: ['business_studios', 'documents', 'idea_lab', 'reels', 'ai_partner'],
+  },
+  {
+    key: 'money',
+    label: 'Money',
+    ids: ['finance', 'pricing'],
+  },
+  {
+    key: 'plan_learn',
+    label: 'Plan & Learn',
+    ids: ['business_plan', 'academy', 'planner', 'call_vusani'],
+  },
+];
+
+const ROOM_DESCRIPTIONS: Record<RoomId, string> = {
+  business_studios: 'All your business creation and planning tools in one place.',
+  reel_factory: 'Turn photos and scripts into short product videos.',
+  documents: 'Create clean invoices, quotes, and business letters.',
+  idea_lab: 'Test and shape new business ideas quickly.',
+  reels: 'Watch and share short community and seller videos.',
+  ai_partner: 'Chat through business questions and next steps.',
+  finance: 'Track sales, costs, and daily business profit.',
+  pricing: 'Calculate fair selling prices and profit margins.',
+  price_checker: 'Compare everyday market prices before buying or selling.',
+  credits: 'View your balance and credit activity.',
+  loan_helper: 'Estimate loan repayments and plan safely.',
+  emergency_fund: 'Set aside backup cash for unexpected costs.',
+  business_plan: 'Build a clear step-by-step plan for your business.',
+  academy: 'Short practical lessons to grow your skills.',
+  mentors: 'Connect with experienced guides and founder support.',
+  planner: 'Organize daily tasks, goals, and reminders.',
+  call_vusani: 'Talk hands-free with your voice business assistant.',
+};
 
 interface RoomRowProps {
   icon: React.ComponentType<{ className?: string }>;
@@ -58,7 +101,7 @@ interface RoomRowProps {
 }
 
 const RoomRow: React.FC<RoomRowProps> = ({ icon: Icon, title, right, onPress, danger }) => {
-  const { theme: c, isDark } = useTheme();
+  const { theme: c } = useTheme();
   return (
     <button
       type="button"
@@ -66,21 +109,15 @@ const RoomRow: React.FC<RoomRowProps> = ({ icon: Icon, title, right, onPress, da
         triggerHaptic('light');
         onPress();
       }}
-      className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors border-b last:border-b-0"
+      className="w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:opacity-80 transition-opacity border-b last:border-b-0"
       style={{ borderColor: 'var(--border)' }}
     >
       <div className="flex items-center gap-3 min-w-0">
-        <span
-          className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-          style={{
-            backgroundColor: danger ? 'rgba(220,38,38,0.1)' : `${c.primary}16`,
-            color: danger ? '#DC2626' : c.primary,
-          }}
-        >
-          <Icon className="w-4 h-4" />
+        <span className="shrink-0" style={{ color: danger ? '#DC2626' : c.primary }}>
+          <Icon className="w-[19px] h-[19px]" />
         </span>
         <span
-          className="text-[14.5px] font-semibold truncate"
+          className="text-[17px] leading-[22px] font-normal truncate"
           style={{ color: danger ? '#DC2626' : c.text }}
         >
           {title}
@@ -88,11 +125,11 @@ const RoomRow: React.FC<RoomRowProps> = ({ icon: Icon, title, right, onPress, da
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {right && (
-          <span className="text-[13px] font-medium tabular-nums" style={{ color: c.grey }}>
+          <span className="text-[15px] font-normal tabular-nums" style={{ color: c.grey }}>
             {right}
           </span>
         )}
-        {!danger && <ChevronRight className="w-4 h-4" style={{ color: c.grey }} />}
+        {!danger && <ChevronRight className="w-4 h-4 opacity-50" style={{ color: c.grey }} />}
       </div>
     </button>
   );
@@ -106,8 +143,52 @@ export const MeScreen: React.FC = () => {
   const { role, isActive: isRoomActive, setActive: setRoomActive } = useRoleRooms();
   const [balance, setBalance] = useState(0);
   const [guestGateOpen, setGuestGateOpen] = useState(false);
+  const [roomQuery, setRoomQuery] = useState('');
+  const [openGroup, setOpenGroup] = useState<RoomGroupKey | null>(null);
 
-  const roleRooms = getRoleRooms(role);
+  const roleRooms = useMemo(() => getRoleRooms(role), [role]);
+  const normalizedQuery = roomQuery.trim().toLowerCase();
+
+  const matchesQuery = (room: RoomDefinition) =>
+    !normalizedQuery || room.label.toLowerCase().includes(normalizedQuery);
+
+  const activatedRooms = useMemo(
+    () => roleRooms.filter((room) => isRoomActive(room.id) && matchesQuery(room)),
+    [roleRooms, isRoomActive, normalizedQuery]
+  );
+
+  const totalActivatedCount = useMemo(
+    () => roleRooms.filter((room) => isRoomActive(room.id)).length,
+    [roleRooms, isRoomActive]
+  );
+
+  const groupedAvailableRooms = useMemo(() => {
+    const inactive = roleRooms.filter((room) => !isRoomActive(room.id) && matchesQuery(room));
+    const byId = new Map<RoomId, RoomDefinition>(inactive.map((room) => [room.id, room]));
+    const placed = new Set<RoomId>();
+
+    const groups = ROOM_GROUPS.map((group) => {
+      const items: RoomDefinition[] = [];
+      for (const id of group.ids) {
+        const room = byId.get(id);
+        if (room) {
+          items.push(room);
+          placed.add(id);
+        }
+      }
+      return { key: group.key, label: group.label, items };
+    });
+
+    // Safety net: any unexpected room ID falls into Plan & Learn
+    for (const room of inactive) {
+      if (!placed.has(room.id)) {
+        groups[2].items.push(room);
+      }
+    }
+
+    return groups;
+  }, [roleRooms, isRoomActive, normalizedQuery]);
+
   const roomIcon = (id: RoomId) => {
     switch (id) {
       case 'reels':
@@ -181,6 +262,74 @@ export const MeScreen: React.FC = () => {
     notify(next === 'selling' ? 'Switched to Selling mode' : 'Switched to Buying mode', 'info');
     navigate('/');
   };
+
+  const renderRoomItem = (room: RoomDefinition, active: boolean) => (
+    <div
+      key={`${role}-${room.id}`}
+      className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 border-b last:border-b-0"
+      style={{ borderColor: 'var(--border)' }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          triggerHaptic('light');
+          navigate(room.path);
+        }}
+        className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer"
+      >
+        <div className="min-w-0 flex-1">
+          <p className="text-[17px] leading-[22px] font-normal truncate" style={{ color: c.text }}>
+            {room.label}
+          </p>
+          <p className="text-[15px] leading-[20px] mt-0.5" style={{ color: c.grey }}>
+            {ROOM_DESCRIPTIONS[room.id]}
+          </p>
+        </div>
+      </button>
+
+      {active ? (
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              navigate(room.path);
+            }}
+            className="text-[15px] font-semibold cursor-pointer inline-flex items-center gap-0.5 min-h-[36px] px-1 hover:opacity-75"
+            style={{ color: c.primary }}
+          >
+            <span>Open</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Remove ${room.label}`}
+            title={`Remove ${room.label}`}
+            onClick={() => {
+              triggerHaptic('light');
+              setRoomActive(room.id, false);
+            }}
+            className="w-8 h-8 flex items-center justify-center cursor-pointer transition-opacity hover:opacity-70"
+            style={{ color: c.grey }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('light');
+            setRoomActive(room.id, true);
+          }}
+          className="text-[15px] font-semibold cursor-pointer shrink-0 min-h-[36px] px-2 hover:opacity-75"
+          style={{ color: c.primary }}
+        >
+          Add
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="max-w-2xl mx-auto px-0.5 sm:px-2 pt-1 pb-10 space-y-5">
@@ -285,11 +434,11 @@ export const MeScreen: React.FC = () => {
 
       {/* 4. Business / Explore */}
       <ScrollReveal>
-        <section className="space-y-2">
-          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+        <section className="space-y-1.5">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
             {isGuest ? 'Explore' : 'Business'}
           </p>
-          <Card padded={false} className="overflow-hidden">
+          <div>
             {!isGuest && (
               <RoomRow
                 icon={Store}
@@ -312,123 +461,167 @@ export const MeScreen: React.FC = () => {
                 }}
               />
             )}
-          </Card>
+          </div>
         </section>
       </ScrollReveal>
 
-      {/* 5. Finance */}
+      {/* 5. Money (Mukando + Wallet merged) */}
       <ScrollReveal delayMs={40}>
-        <section className="space-y-2">
-          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
-            Finance
+        <section className="space-y-1.5">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+            Money
           </p>
-          <Card padded={false} className="overflow-hidden">
+          <div>
             <RoomRow icon={Users} title="Mukando" onPress={() => navigate('/ecosystem')} />
             <RoomRow icon={Wallet} title="Wallet" right={balanceLabel} onPress={() => navigate('/ecosystem?tab=wallet')} />
-            {isRoomActive('credits') && (
-              <RoomRow icon={Coins} title="Credits" right={`${credits}`} onPress={() => navigate('/ecosystem?tab=credits')} />
-            )}
             <RoomRow icon={Package} title="Orders" onPress={() => navigate('/market?tab=orders')} />
             {isRoomActive('reels') && (
               <RoomRow icon={Bookmark} title="Saved" onPress={() => navigate('/reels?saved=1')} />
             )}
-          </Card>
+          </div>
         </section>
       </ScrollReveal>
 
       {/* 5b. Rooms */}
       <ScrollReveal delayMs={60}>
-        <section className="space-y-2">
-          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
-            Rooms
-          </p>
-          <Card padded={false} className="overflow-hidden">
-            {roleRooms.map((room) => {
-              const active = isRoomActive(room.id);
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Rooms
+            </p>
+          </div>
+
+          {/* Search input filtering rooms by name */}
+          <div className="relative">
+            <Search
+              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: c.grey }}
+            />
+            <input
+              type="search"
+              value={roomQuery}
+              onChange={(e) => setRoomQuery(e.target.value)}
+              placeholder="Search rooms..."
+              aria-label="Search rooms"
+              className="w-full h-11 pl-10 pr-9 rounded-[10px] text-[16px] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/35"
+              style={{
+                backgroundColor: 'var(--vusani-stone)',
+                borderWidth: 0,
+                color: c.text,
+              }}
+            />
+            {roomQuery && (
+              <button
+                type="button"
+                aria-label="Clear room search"
+                onClick={() => setRoomQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-pointer"
+                style={{ color: c.grey }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Your Rooms (activated only) */}
+          <div className="space-y-1.5">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+              Your Rooms
+            </p>
+            {activatedRooms.length > 0 ? (
+              <div>
+                {activatedRooms.map((room) => renderRoomItem(room, true))}
+              </div>
+            ) : (
+              <p className="py-1 text-[15px]" style={{ color: c.grey }}>
+                {totalActivatedCount === 0
+                  ? 'No rooms added yet. Open a group below to add one.'
+                  : 'No matching rooms in Your Rooms.'}
+              </p>
+            )}
+          </div>
+
+          {/* Remaining rooms grouped into collapsible accordions (only one open at a time, all closed by default) */}
+          <div className="space-y-1.5">
+            {groupedAvailableRooms.map((group) => {
+              if (group.items.length === 0) return null;
+              const isOpen = normalizedQuery ? true : openGroup === group.key;
               return (
-                <div
-                  key={`${role}-${room.id}`}
-                  className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 border-b last:border-b-0"
-                  style={{ borderColor: 'var(--border)' }}
-                >
+                <div key={group.key}>
                   <button
                     type="button"
+                    aria-expanded={isOpen}
                     onClick={() => {
                       triggerHaptic('light');
-                      if (!active) {
-                        setRoomActive(room.id, true);
-                        notify(`${room.label} activated`, 'success');
-                      }
-                      navigate(room.path);
+                      if (normalizedQuery) return;
+                      setOpenGroup((prev) => (prev === group.key ? null : group.key));
                     }}
-                    className="flex items-center gap-3 min-w-0 text-left cursor-pointer flex-1"
+                    className="w-full min-h-[50px] py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:opacity-80 transition-opacity"
                   >
-                    <span
-                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[17px] leading-[22px] font-medium truncate" style={{ color: c.text }}>
+                        {group.label}
+                      </span>
+                      <span className="text-[15px] tabular-nums" style={{ color: c.grey }}>
+                        {group.items.length}
+                      </span>
+                    </div>
+                    <ChevronDown
+                      className="w-4 h-4 shrink-0 transition-transform duration-150"
                       style={{
-                        backgroundColor: `${c.primary}14`,
-                        color: c.primary,
+                        color: c.grey,
+                        transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                       }}
-                    >
-                      {React.createElement(roomIcon(room.id), { className: 'w-4 h-4' })}
-                    </span>
-                    <span className="text-[14.5px] font-medium truncate" style={{ color: c.text }}>
-                      {room.label}
-                    </span>
+                    />
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      triggerHaptic('light');
-                      const next = !active;
-                      setRoomActive(room.id, next);
-                      notify(next ? `${room.label} activated` : `${room.label} moved to Rooms`, 'info');
-                    }}
-                    className="px-3 h-8 rounded-full text-[12px] font-semibold cursor-pointer shrink-0 border transition-colors"
-                    style={
-                      active
-                        ? { backgroundColor: c.primary, color: c.onPrimary, borderColor: c.primary }
-                        : { backgroundColor: 'transparent', color: c.primary, borderColor: subtleBorder }
-                    }
-                  >
-                    {active ? 'Active' : 'Activate'}
-                  </button>
+                  {isOpen && (
+                    <div>
+                      {group.items.map((room) => renderRoomItem(room, false))}
+                    </div>
+                  )}
                 </div>
               );
             })}
-          </Card>
+
+            {normalizedQuery &&
+              activatedRooms.length === 0 &&
+              groupedAvailableRooms.every((g) => g.items.length === 0) && (
+                <p className="py-1 text-[15px]" style={{ color: c.grey }}>
+                  No rooms match &ldquo;{roomQuery.trim()}&rdquo;.
+                </p>
+              )}
+          </div>
         </section>
       </ScrollReveal>
 
       {/* 6. Learning and tools */}
       <ScrollReveal delayMs={80}>
-        <section className="space-y-2">
-          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+        <section className="space-y-1.5">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
             Learning and tools
           </p>
-          <Card padded={false} className="overflow-hidden">
+          <div>
             {isRoomActive('ai_partner') && (
               <RoomRow icon={MessageSquare} title="AI Partner" onPress={() => navigate('/ai')} />
             )}
-            <RoomRow icon={BookOpen} title="Tutorials" onPress={() => navigate('/tutorials')} />
+            <RoomRow icon={GraduationCap} title="Academy" onPress={() => navigate('/studios?tool=academy')} />
             {isRoomActive('planner') && (
               <RoomRow icon={Calendar} title="Planner" onPress={() => navigate('/planner')} />
             )}
             {isRoomActive('reels') && (
               <RoomRow icon={Video} title="Community" onPress={() => navigate('/reels')} />
             )}
-          </Card>
+          </div>
         </section>
       </ScrollReveal>
 
       {/* 7. Account */}
       <ScrollReveal delayMs={100}>
-        <section className="space-y-2">
-          <p className="px-1 text-[13px] font-medium" style={{ color: c.grey }}>
+        <section className="space-y-1.5">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
             Account
           </p>
-          <Card padded={false} className="overflow-hidden">
+          <div>
             <RoomRow icon={Settings} title="Settings" onPress={() => navigate('/settings')} />
             <RoomRow icon={HelpCircle} title="Help" onPress={() => navigate('/settings')} />
             {profile?.isGuest ? (
@@ -436,7 +629,7 @@ export const MeScreen: React.FC = () => {
             ) : (
               <RoomRow icon={LogOut} title="Logout" danger onPress={() => void logout()} />
             )}
-          </Card>
+          </div>
         </section>
       </ScrollReveal>
 

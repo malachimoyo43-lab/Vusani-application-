@@ -3,6 +3,7 @@ import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { readJson, writeJson } from './offlineStore.ts';
 import { setTalkMode, TalkLanguage, TalkMode } from './talkMode.ts';
+import { isRemoved } from './v01-scope.ts';
 
 export const SETTINGS_KEY = 'vusani_settings';
 export const THEME_PREF_KEY = 'vusani_theme';
@@ -34,12 +35,12 @@ export interface AppFeature {
   subTool?: string;
 }
 
-export const APP_FEATURES: AppFeature[] = [
+const ALL_APP_FEATURES: AppFeature[] = [
   { id: 'ai-partner', title: 'AI Partner', subtitle: 'Chat & business ideas', path: '/ai' },
   { id: 'call-vusani', title: 'Call Vusani', subtitle: 'Voice assistant', path: '/call' },
   { id: 'marketplace', title: 'Marketplace', subtitle: 'Buy & sell products', path: '/market' },
   { id: 'reels', title: 'Reels', subtitle: 'Watch & sell videos', path: '/reels' },
-  { id: 'tutorials', title: 'Tutorials', subtitle: 'Guides & courses', path: '/tutorials' },
+  { id: 'tutorials', title: 'Academy', subtitle: 'Guides & courses', path: '/studios?tool=academy' },
   { id: 'wallet', title: 'Wallet', subtitle: 'Earnings & payouts', path: '/wallet' },
   { id: 'planner', title: 'My Day', subtitle: 'Tasks & reminders', path: '/planner' },
   { id: 'studios', title: 'Business Studios', subtitle: 'Plans, docs & tools', path: '/studios' },
@@ -48,6 +49,10 @@ export const APP_FEATURES: AppFeature[] = [
   { id: 'mukando', title: 'Safe Mukando', subtitle: 'Group savings', path: '/ecosystem' },
   { id: 'markets', title: 'Markets', subtitle: 'Charts & paper trading', path: '/markets' },
 ];
+
+export const APP_FEATURES: AppFeature[] = ALL_APP_FEATURES.filter(
+  (feature) => !(feature.id === 'markets' && isRemoved('markets'))
+);
 
 export type GreetingStyle = 'funny' | 'motivational' | 'chill';
 export type AnswerLength = 'short' | 'medium' | 'long';
@@ -131,14 +136,14 @@ export const DEFAULT_SETTINGS: VusaniSettings = {
 };
 
 export const DEFAULT_THEME: VusaniThemeConfig = {
-  primaryColor: '#0A3D2C',
-  accentColor: '#A8D81A',
-  deepColor: '#062E20',
-  creamColor: '#F7F5EE',
-  darkBgColor: '#0E120E',
-  darkCardColor: '#1A201A',
-  accentHoverColor: '#98C516',
-  presetName: 'Forest Green',
+  primaryColor: '#1C1917',
+  accentColor: '#C2512C',
+  deepColor: '#1C1917',
+  creamColor: '#F6F1E9',
+  darkBgColor: '#141210',
+  darkCardColor: '#1E1B18',
+  accentHoverColor: '#A84222',
+  presetName: 'Ink & Clay',
 };
 
 export const THEME_PRESETS: VusaniThemeConfig[] = [
@@ -302,11 +307,14 @@ export function applyThemeToDocument(theme: VusaniThemeConfig) {
   if (typeof document === 'undefined') return;
   const resolved = normalizeThemeConfig(theme);
   const slug = getThemeSlug(resolved);
+  const isDark = document.documentElement.classList.contains('dark');
   document.documentElement.dataset.vusaniTheme = slug;
   const root = document.documentElement.style;
-  root.setProperty('--primary', resolved.primaryColor);
+  const primary = isDark && slug === 'forest' ? resolved.accentColor : resolved.primaryColor;
+  const onPrimary = !isDark && slug === 'forest' ? '#FFFCF7' : '#FFFFFF';
+  root.setProperty('--primary', primary);
   root.setProperty('--accent', resolved.accentColor);
-  root.setProperty('--on-primary', '#FFFFFF');
+  root.setProperty('--on-primary', onPrimary);
   root.setProperty('--vusani-forest', resolved.primaryColor);
   root.setProperty('--vusani-deep', resolved.deepColor);
   root.setProperty('--vusani-lime', resolved.accentColor);

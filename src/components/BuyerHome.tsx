@@ -348,8 +348,8 @@ export const BuyerHome: React.FC = () => {
                 initial={cartPulse > 0 && !reduced ? { scale: 1.15 } : undefined}
                 animate={{ scale: 1 }}
                 transition={{ duration: 0.2 }}
-                className="relative w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer shrink-0"
-                style={{ backgroundColor: c.card, borderColor: subtleBorder, color: c.text }}
+                className="relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+                style={{ backgroundColor: 'var(--vusani-stone)', color: c.text }}
               >
                 <ShoppingCart className="w-[18px] h-[18px]" />
                 {cartCount > 0 && (
@@ -369,12 +369,12 @@ export const BuyerHome: React.FC = () => {
 
             <div className="min-w-0 sm:order-1 space-y-1">
               <h1
-                className="text-[28px] sm:text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] truncate max-w-full"
+                className="text-[28px] leading-[1.12] font-bold tracking-[-0.03em] truncate max-w-full"
                 style={{ color: c.text }}
               >
                 Hello, {firstName}
               </h1>
-              <p className="text-[14.5px]" style={{ color: c.grey }}>
+              <p className="text-[15px]" style={{ color: c.grey }}>
                 Let&apos;s find your Perfect Deal Today.
               </p>
             </div>
@@ -382,11 +382,8 @@ export const BuyerHome: React.FC = () => {
 
           {/* Search bar */}
           <div
-            className="flex items-center gap-2.5 rounded-full px-4 h-[48px] border"
-            style={{
-              backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F2EE',
-              borderColor: 'transparent',
-            }}
+            className="flex items-center gap-2.5 rounded-[10px] px-3.5 h-[44px]"
+            style={{ backgroundColor: 'var(--vusani-stone)' }}
           >
             <SearchIcon className="w-4 h-4 shrink-0 opacity-50" style={{ color: c.text }} />
             <input
@@ -395,13 +392,16 @@ export const BuyerHome: React.FC = () => {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search products, services, jobs"
               aria-label="Search marketplace"
-              className="flex-1 min-w-0 bg-transparent text-[14.5px] outline-none placeholder:opacity-55"
+              className="flex-1 min-w-0 bg-transparent text-[15px] outline-none placeholder:opacity-55"
               style={{ color: c.text }}
             />
           </div>
 
-          {/* Filter chips: All | Products | Services | Jobs */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {/* Filter segmented control: All | Products | Services | Jobs */}
+          <div
+            className="grid grid-cols-4 gap-1 p-1 rounded-[10px]"
+            style={{ backgroundColor: 'var(--vusani-stone)' }}
+          >
             {FILTER_CHIPS.map((chip) => {
               const active = filter === chip;
               return (
@@ -413,11 +413,11 @@ export const BuyerHome: React.FC = () => {
                     triggerHaptic('light');
                     setFilter(chip);
                   }}
-                  className="h-10 px-5 rounded-full text-[13.5px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors"
+                  className="h-8 rounded-[8px] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
                   style={
                     active
-                      ? { backgroundColor: c.primary, color: c.onPrimary, borderColor: c.primary }
-                      : { backgroundColor: 'transparent', color: c.text, borderColor: subtleBorder }
+                      ? { backgroundColor: c.card, color: c.text }
+                      : { backgroundColor: 'transparent', color: c.grey }
                   }
                 >
                   {chip}
@@ -428,40 +428,37 @@ export const BuyerHome: React.FC = () => {
 
           {/* Jobs view */}
           {filter === 'Jobs' ? (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[18px] font-semibold tracking-[-0.015em]" style={{ color: c.text }}>
+            <section className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                   Jobs
-                </h2>
+                </p>
                 <button
                   type="button"
                   onClick={() => navigate('/jobs')}
-                  className="text-[13px] font-medium cursor-pointer hover:underline"
+                  className="text-[14px] font-medium cursor-pointer"
                   style={{ color: c.primary }}
                 >
                   View all
                 </button>
               </div>
               {filteredJobs.length === 0 ? (
-                <EmptyState
-                  icon={ShoppingBag}
-                  title="No jobs found"
-                  description="Try a different search."
-                />
+                <p className="text-[15px]" style={{ color: c.grey }}>
+                  No jobs found. Try a different search.
+                </p>
               ) : (
-                <div className="grid sm:grid-cols-2 gap-3">
+                <div className="space-y-3">
                   {filteredJobs.map((job) => (
                     <button
                       key={job.id}
                       type="button"
                       onClick={() => navigate('/jobs')}
-                      className="p-4 rounded-[18px] border text-left space-y-1.5 cursor-pointer transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
-                      style={{ backgroundColor: c.card, borderColor: subtleBorder }}
+                      className="w-full py-2 text-left space-y-0.5 cursor-pointer"
                     >
-                      <p className="text-[15px] font-semibold truncate" style={{ color: c.text }}>
+                      <p className="text-[17px] font-medium truncate" style={{ color: c.text }}>
                         {job.title}
                       </p>
-                      <p className="text-[13px] truncate" style={{ color: c.grey }}>
+                      <p className="text-[15px] truncate" style={{ color: c.grey }}>
                         {job.companyName} · {job.city}
                       </p>
                     </button>
@@ -506,8 +503,8 @@ export const BuyerHome: React.FC = () => {
                       setSelectedProduct(featured);
                     }
                   }}
-                  className="group relative w-full rounded-[22px] overflow-hidden border cursor-pointer"
-                  style={{ borderColor: subtleBorder, backgroundColor: c.card }}
+                  className="group relative w-full rounded-[14px] overflow-hidden cursor-pointer"
+                  style={{ backgroundColor: c.card }}
                 >
                   <div className="relative aspect-[16/10] sm:aspect-[16/8] w-full bg-black/5 dark:bg-white/5 overflow-hidden">
                     {featured.imageUrl ? (
@@ -555,7 +552,7 @@ export const BuyerHome: React.FC = () => {
                         type="button"
                         data-keep-light="true"
                         onClick={(e) => quickAddOrBook(featured, e)}
-                        className="shrink-0 h-10 px-5 rounded-full bg-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+                        className="shrink-0 h-10 px-5 rounded-[10px] bg-white text-[14px] font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
                         style={{ color: 'var(--primary)' }}
                       >
                         {isServiceListing(featured) ? (
@@ -588,8 +585,8 @@ export const BuyerHome: React.FC = () => {
                             setSelectedProduct(p);
                           }
                         }}
-                        className="flex flex-col rounded-[18px] border overflow-hidden cursor-pointer min-w-0"
-                        style={{ backgroundColor: c.card, borderColor: subtleBorder }}
+                        className="flex flex-col rounded-[12px] overflow-hidden cursor-pointer min-w-0"
+                        style={{ backgroundColor: c.card }}
                       >
                         <div className="aspect-square w-full bg-black/5 dark:bg-white/5 overflow-hidden">
                           {p.imageUrl ? (
@@ -606,9 +603,9 @@ export const BuyerHome: React.FC = () => {
                             </div>
                           )}
                         </div>
-                        <div className="p-3 flex-1 flex flex-col justify-between gap-2.5 min-w-0">
-                          <div className="space-y-1 min-w-0">
-                            <p className="text-[14px] font-medium leading-snug line-clamp-2" style={{ color: c.text }}>
+                        <div className="p-3 flex-1 flex flex-col justify-between gap-2 min-w-0">
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="text-[15px] font-medium leading-snug line-clamp-2" style={{ color: c.text }}>
                               {p.title}
                             </p>
                             <p className="text-[15px] font-semibold font-mono-num" style={{ color: c.primary }}>
@@ -619,11 +616,10 @@ export const BuyerHome: React.FC = () => {
                           <button
                             type="button"
                             onClick={(e) => quickAddOrBook(p, e)}
-                            className="w-full h-9 rounded-full border text-[13px] font-medium flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98] transition-transform"
+                            className="w-full h-9 rounded-[10px] text-[14px] font-semibold flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98] transition-transform"
                             style={{
-                              borderColor: c.primary,
                               color: isService ? c.onPrimary : c.primary,
-                              backgroundColor: isService ? c.primary : 'transparent',
+                              backgroundColor: isService ? c.primary : 'var(--vusani-stone)',
                             }}
                           >
                             {isService ? 'Book Now' : 'Add'}
@@ -735,11 +731,11 @@ export const BuyerHome: React.FC = () => {
               </div>
             ) : cartStage === 'checkout' ? (
               <div className="space-y-6">
-                <div className="space-y-2.5">
-                  <p className="text-[13px] font-medium" style={{ color: c.grey }}>
+                <div className="space-y-2">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                     Pay with
                   </p>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
                     {PAYMENT_METHODS.map((m) => {
                       const active = cartPayMethod === m;
                       return (
@@ -747,14 +743,15 @@ export const BuyerHome: React.FC = () => {
                           key={m}
                           type="button"
                           onClick={() => setCartPayMethod(m)}
-                          className="h-12 px-4 rounded-xl border text-[14px] font-medium text-left cursor-pointer"
-                          style={{
-                            borderColor: active ? c.primary : subtleBorder,
-                            backgroundColor: active ? `${c.primary}12` : 'transparent',
-                            color: active ? c.primary : c.text,
-                          }}
+                          className="w-full h-11 text-[17px] font-medium text-left flex items-center justify-between cursor-pointer"
+                          style={{ color: c.text }}
                         >
-                          {m}
+                          <span>{m}</span>
+                          {active && (
+                            <span className="text-[15px] font-semibold" style={{ color: c.primary }}>
+                              Selected
+                            </span>
+                          )}
                         </button>
                       );
                     })}

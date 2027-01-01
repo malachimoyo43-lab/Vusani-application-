@@ -14,7 +14,7 @@ import { LegalTab, LegalView } from './LegalView.tsx';
 import { Input, PrimaryButton } from './DesignSystem.tsx';
 
 const COLOUR_OPTIONS = [
-  { id: 'green', label: 'Green', hex: '#0A3D2C', preset: 'Forest Green', dark: false },
+  { id: 'ink', label: 'Ink & Clay', hex: '#1C1917', preset: 'Ink & Clay', dark: false },
   { id: 'purple', label: 'Purple', hex: '#6D28D9', preset: 'Royal Purple', dark: false },
   { id: 'blue', label: 'Blue', hex: '#0369A1', preset: 'Ocean Blue', dark: false },
   { id: 'amber', label: 'Amber', hex: '#B45309', preset: 'Sunset Amber', dark: false },
@@ -180,7 +180,7 @@ export const LandingPage: React.FC = () => {
   const [otpSender, setOtpSender] = useState('vusanidigital@gmail.com');
   const [otpCooldown, setOtpCooldown] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedColour, setSelectedColour] = useState<string>('green');
+  const [selectedColour, setSelectedColour] = useState<string>('ink');
   const [skippedColour, setSkippedColour] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -643,9 +643,9 @@ export const LandingPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setSkippedColour(true);
-                        setSelectedColour('green');
+                        setSelectedColour('ink');
                         setDarkMode(false);
-                        setName('Forest Green');
+                        setName('Ink & Clay');
                       }}
                       className="text-[12px] font-medium cursor-pointer hover:underline"
                       style={{ color: c.primary }}

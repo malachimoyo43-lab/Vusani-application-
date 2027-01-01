@@ -512,24 +512,24 @@ export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin })
 
         {/* Live Decision Card during call */}
         {decisionCard && (
-          <Card className="mt-5 w-full text-left space-y-1.5">
-            <p className="text-[13px] font-semibold" style={{ color: c.primary }}>
+          <div className="mt-6 w-full text-left space-y-1.5">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               {decisionCard.riskLabel}
             </p>
-            <p className="text-[13px]" style={{ color: c.text }}>
+            <p className="text-[14px]" style={{ color: c.text }}>
               {decisionCard.advice}
             </p>
             <p className="text-[12px] font-mono-num" style={{ color: c.grey }}>
               Cost: ${decisionCard.math.costUsd} ({decisionCard.math.costZig} ZiG) · Expected Profit: $
               {decisionCard.math.netProfitUsd.toFixed(2)}
             </p>
-          </Card>
+          </div>
         )}
 
         {/* Collapsible Live Transcript & Type Fallback */}
         {showText && (
-          <Card className="mt-5 w-full text-left space-y-3">
-            <div className="max-h-44 overflow-y-auto space-y-2 text-[13px]">
+          <div className="mt-6 w-full text-left space-y-3">
+            <div className="max-h-44 overflow-y-auto space-y-2.5 text-[13px]">
               {transcript.length === 0 ? (
                 <p style={{ color: c.grey }} className="text-center py-2">
                   Tap an example below or start speaking.
@@ -538,12 +538,8 @@ export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin })
                 transcript.map((line, i) => (
                   <div
                     key={i}
-                    className={`p-2.5 rounded-2xl ${line.role === 'user' ? 'ml-6' : 'mr-6'}`}
-                    style={{
-                      backgroundColor:
-                        line.role === 'user' ? `${c.primary}18` : isDark ? '#1F2622' : '#F4F6F4',
-                      color: c.text,
-                    }}
+                    className={`py-1 ${line.role === 'user' ? 'pl-6' : 'pr-6'}`}
+                    style={{ color: c.text }}
                   >
                     <span className="text-[11px] font-semibold block mb-0.5" style={{ color: c.grey }}>
                       {line.role === 'user' ? 'You' : 'Vusani'}
@@ -575,13 +571,13 @@ export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin })
                 </PrimaryButton>
               </form>
             )}
-          </Card>
+          </div>
         )}
 
         {/* Post-Call Summary */}
         {callSummary && (
-          <Card className="mt-5 w-full text-left space-y-3">
-            <p className="text-[14px] font-semibold" style={{ color: c.primary }}>
+          <div className="mt-6 w-full text-left space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               Call Summary
             </p>
             <ul className="space-y-1 text-[13px]" style={{ color: c.text }}>
@@ -616,7 +612,7 @@ export const CallVusaniScreen: React.FC<CallVusaniProps> = ({ onClose, origin })
                 WhatsApp
               </GhostButton>
             </div>
-          </Card>
+          </div>
         )}
       </div>
 

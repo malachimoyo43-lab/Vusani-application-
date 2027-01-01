@@ -49,7 +49,8 @@ test('Card 7: routes.ts gates -480.mp4 and -poster.jpg variants against the cano
   assert.match(routes, /\.replace\(\/-poster\\\.jpg\$\/i,\s*'\.mp4'\)/);
 });
 
-test('Card 8: ReelFactoryTool.tsx checks numeric spend.balance', () => {
-  const tool = read('src/components/tools/ReelFactoryTool.tsx');
-  assert.match(tool, /if\s*\(\s*typeof\s+spend\?\.balance\s*!==\s*'number'\s*\)/);
+test('Card 8: ReelFactoryTool AI generation UI is removed in v0.1', () => {
+  assert.equal(fs.existsSync(path.join(root, 'src/components/tools/ReelFactoryTool.tsx')), false);
+  const tools = read('src/components/BusinessToolsView.tsx');
+  assert.doesNotMatch(tools, /ReelFactoryTool/);
 });

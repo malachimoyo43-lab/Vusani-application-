@@ -25,18 +25,20 @@ import {
 } from '../lib/offlineStore.ts';
 import { recordVentureInMemory } from '../lib/assistantMemory.ts';
 import {
-  Card,
   EmptyState,
   GhostButton,
   Input,
   PrimaryButton,
-  ScreenHeader,
   Select,
   Textarea,
-  ToolChipItem,
-  ToolChips,
   ToolPanel,
 } from './DesignSystem.tsx';
+import {
+  CategoryHeader,
+  CategoryList,
+  CategorySheet,
+  type CategoryNavItem,
+} from './CategoryNav.tsx';
 import { NumberCountUp, ScrollReveal } from './MotionPrimitives.tsx';
 
 type ProfileTab = 'profile' | 'businesses' | 'rewards' | 'admin';
@@ -59,7 +61,8 @@ export const ProfileAndAdminView: React.FC<{
   const { theme: c, isDark } = useTheme();
   const subtleBorder = 'var(--border)';
 
-  const [tab, setTab] = useState<ProfileTab>('profile');
+  const [tab, setTab] = useState<ProfileTab | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [leaderboard, setLeaderboard] = useState<any[]>(() => getLocalLeaderboard());
   const [referralSummary, setReferralSummary] = useState<{
     referralCode: string;
@@ -334,12 +337,14 @@ export const ProfileAndAdminView: React.FC<{
   const safeAchievements = Array.isArray(achievements) ? achievements : [];
   const safeLeaderboard = Array.isArray(leaderboard) ? leaderboard : [];
 
-  const profileTabs: Array<ToolChipItem<ProfileTab>> = [
-    { id: 'profile', label: 'Account', icon: UserCheck },
-    { id: 'businesses', label: `Businesses (${safeBusinesses.length})`, icon: Building2 },
-    { id: 'rewards', label: 'Rewards & XP', icon: Trophy },
-    ...(profile?.role === 'admin' ? [{ id: 'admin' as const, label: 'Admin', icon: ShieldCheck }] : []),
+  const profileTabs: Array<CategoryNavItem<ProfileTab>> = [
+    { id: 'profile', label: 'Account', subtitle: 'Profile, role & plan', icon: UserCheck, primary: true },
+    { id: 'businesses', label: `Businesses (${safeBusinesses.length})`, subtitle: 'Manage your workspaces', icon: Building2, primary: true },
+    { id: 'rewards', label: 'Rewards & XP', subtitle: 'Referrals, milestones & badges', icon: Trophy, primary: true },
+    ...(profile?.role === 'admin' ? [{ id: 'admin' as const, label: 'Admin', subtitle: 'Users, moderation & settings', icon: ShieldCheck }] : []),
   ];
+  const landingProfileTabs = profileTabs.filter((item) => item.primary).slice(0, 3);
+  const activeProfileItem = tab ? profileTabs.find((item) => item.id === tab) : undefined;
 
   const tierLabel = profile?.subscriptionTier
     ? profile.subscriptionTier.charAt(0).toUpperCase() + profile.subscriptionTier.slice(1)
@@ -347,9 +352,11 @@ export const ProfileAndAdminView: React.FC<{
 
   return (
     <div className="space-y-4">
-      <ScreenHeader
-        title="Profile"
-        subtitle={profile?.email || 'Account, businesses, and rewards'}
+      <CategoryHeader
+        subdivision="app"
+        title={activeProfileItem ? activeProfileItem.label : 'Profile'}
+        onOpenSwitcher={() => setSheetOpen(true)}
+        switcherAriaLabel="Switch profile section"
         action={
           <GhostButton compact onClick={logout}>
             <LogOut className="w-4 h-4" />
@@ -358,14 +365,23 @@ export const ProfileAndAdminView: React.FC<{
         }
       />
 
-      <ToolChips items={profileTabs} value={tab} onChange={setTab} ariaLabel="Profile sections" />
+      {!tab && <CategoryList items={landingProfileTabs} onSelect={(id) => setTab(id)} />}
+
+      <CategorySheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="Profile"
+        items={profileTabs}
+        activeId={tab}
+        onSelect={(id) => setTab(id)}
+      />
 
       {/* PROFILE & SUBSCRIPTION */}
       {tab === 'profile' && (
-        <ToolPanel panelKey="profile" className="grid lg:grid-cols-12 gap-3">
-          <Card className="lg:col-span-7">
+        <ToolPanel panelKey="profile" className="grid lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-7">
             <form onSubmit={handleSaveProfile} className="space-y-3">
-              <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                 Profile & Role
               </h2>
               <div className="grid sm:grid-cols-2 gap-3">
@@ -399,26 +415,41 @@ export const ProfileAndAdminView: React.FC<{
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
-                <Input
-                  type="text"
-                  placeholder="City"
-                  value={profForm.city}
-                  onChange={(e) => setProfForm({ ...profForm, city: e.target.value })}
-                />
-                <Input
-                  type="text"
-                  placeholder="Country"
-                  value={profForm.country}
-                  onChange={(e) => setProfForm({ ...profForm, country: e.target.value })}
-                />
+                <div>
+                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                    City
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="City"
+                    value={profForm.city}
+                    onChange={(e) => setProfForm({ ...profForm, city: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                    Country
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="Country"
+                    value={profForm.country}
+                    onChange={(e) => setProfForm({ ...profForm, country: e.target.value })}
+                  />
+                </div>
               </div>
 
-              <Textarea
-                rows={3}
-                placeholder="Short bio or business focus..."
-                value={profForm.bio}
-                onChange={(e) => setProfForm({ ...profForm, bio: e.target.value })}
-              />
+              <div>
+                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                  Bio or business focus
+                </label>
+                <Textarea
+                  rows={3}
+                  placeholder="Short bio or business focus..."
+                  value={profForm.bio}
+                  onChange={(e) => setProfForm({ ...profForm, bio: e.target.value })}
+                />
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-[12px]" style={{ color: profile?.isGuest ? '#B45309' : c.primary }}>
@@ -429,11 +460,11 @@ export const ProfileAndAdminView: React.FC<{
                 <PrimaryButton type="submit">Save Profile</PrimaryButton>
               </div>
             </form>
-          </Card>
+          </div>
 
-          <div className="lg:col-span-5 space-y-3">
+          <div className="lg:col-span-5 space-y-8">
             {profile?.isGuest && (
-              <Card style={{ borderColor: `${c.primary}55` }}>
+              <div>
                 <form onSubmit={handleUpgradeGuest} className="space-y-3">
                   <p className="text-[12px] font-medium" style={{ color: c.primary }}>
                     Preserve your work (+50 XP)
@@ -441,46 +472,66 @@ export const ProfileAndAdminView: React.FC<{
                   <h3 className="text-[16px] font-semibold" style={{ color: c.text }}>
                     Save Guest Workspace
                   </h3>
-                  <Input
-                    type="text"
-                    required
-                    placeholder="Full name"
-                    value={upgradeForm.displayName}
-                    onChange={(e) => setUpgradeForm({ ...upgradeForm, displayName: e.target.value })}
-                  />
-                  <Input
-                    type="email"
-                    required
-                    placeholder="Email address"
-                    value={upgradeForm.email}
-                    onChange={(e) => setUpgradeForm({ ...upgradeForm, email: e.target.value })}
-                  />
-                  <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                      Full name
+                    </label>
                     <Input
-                      type="password"
+                      type="text"
                       required
-                      minLength={6}
-                      placeholder="Password (6+)"
-                      value={upgradeForm.password}
-                      onChange={(e) => setUpgradeForm({ ...upgradeForm, password: e.target.value })}
+                      placeholder="Full name"
+                      value={upgradeForm.displayName}
+                      onChange={(e) => setUpgradeForm({ ...upgradeForm, displayName: e.target.value })}
                     />
-                    <Select
-                      aria-label="Account role"
-                      value={upgradeForm.role}
-                      onChange={(e) => setUpgradeForm({ ...upgradeForm, role: e.target.value })}
-                    >
-                      <option value="buyer">Buyer</option>
-                      <option value="seller">Seller</option>
-                    </Select>
+                  </div>
+                  <div>
+                    <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                      Email address
+                    </label>
+                    <Input
+                      type="email"
+                      required
+                      placeholder="Email address"
+                      value={upgradeForm.email}
+                      onChange={(e) => setUpgradeForm({ ...upgradeForm, email: e.target.value })}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                        Password
+                      </label>
+                      <Input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder="Password (6+)"
+                        value={upgradeForm.password}
+                        onChange={(e) => setUpgradeForm({ ...upgradeForm, password: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                        Account role
+                      </label>
+                      <Select
+                        aria-label="Account role"
+                        value={upgradeForm.role}
+                        onChange={(e) => setUpgradeForm({ ...upgradeForm, role: e.target.value })}
+                      >
+                        <option value="buyer">Buyer</option>
+                        <option value="seller">Seller</option>
+                      </Select>
+                    </div>
                   </div>
                   <PrimaryButton type="submit" fullWidth disabled={upgradeBusy}>
                     {upgradeBusy ? 'Saving...' : 'Create Account'}
                   </PrimaryButton>
                 </form>
-              </Card>
+              </div>
             )}
 
-            <Card className="space-y-3">
+            <div className="space-y-3">
               <div>
                 <p className="text-[12px] font-medium" style={{ color: c.primary }}>
                   Subscription & AI allowance
@@ -511,65 +562,90 @@ export const ProfileAndAdminView: React.FC<{
               <PrimaryButton fullWidth onClick={onOpenPayments}>
                 Manage Billing
               </PrimaryButton>
-            </Card>
+            </div>
           </div>
         </ToolPanel>
       )}
 
       {/* MULTI-BUSINESS MANAGER */}
       {tab === 'businesses' && (
-        <ToolPanel panelKey="businesses" className="grid lg:grid-cols-12 gap-3">
-          <Card className="lg:col-span-5 h-fit">
+        <ToolPanel panelKey="businesses" className="grid lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-5 h-fit">
             <form onSubmit={handleCreateBusiness} className="space-y-3">
-              <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] flex items-center gap-2" style={{ color: c.grey }}>
                 <Plus className="w-4 h-4" style={{ color: c.primary }} />
                 Add Business Workspace
               </h2>
-              <Input
-                type="text"
-                required
-                placeholder="Business name"
-                value={bizForm.name}
-                onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })}
-              />
-              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                  Business name
+                </label>
                 <Input
                   type="text"
                   required
-                  placeholder="Industry"
-                  value={bizForm.industry}
-                  onChange={(e) => setBizForm({ ...bizForm, industry: e.target.value })}
+                  placeholder="Business name"
+                  value={bizForm.name}
+                  onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })}
                 />
-                <Select
-                  value={bizForm.currency}
-                  onChange={(e) => setBizForm({ ...bizForm, currency: e.target.value })}
-                >
-                  <option value="USD">USD</option>
-                  <option value="ZiG">ZiG</option>
-                  <option value="ZAR">ZAR</option>
-                  <option value="GBP">GBP</option>
-                  <option value="EUR">EUR</option>
-                </Select>
               </div>
-              <Input
-                type="text"
-                placeholder="Location (e.g. Harare, Zimbabwe)"
-                value={bizForm.location}
-                onChange={(e) => setBizForm({ ...bizForm, location: e.target.value })}
-              />
-              <Textarea
-                rows={2}
-                placeholder="Core product or service description..."
-                value={bizForm.description}
-                onChange={(e) => setBizForm({ ...bizForm, description: e.target.value })}
-              />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                    Industry
+                  </label>
+                  <Input
+                    type="text"
+                    required
+                    placeholder="Industry"
+                    value={bizForm.industry}
+                    onChange={(e) => setBizForm({ ...bizForm, industry: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                    Currency
+                  </label>
+                  <Select
+                    value={bizForm.currency}
+                    onChange={(e) => setBizForm({ ...bizForm, currency: e.target.value })}
+                  >
+                    <option value="USD">USD</option>
+                    <option value="ZiG">ZiG</option>
+                    <option value="ZAR">ZAR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="EUR">EUR</option>
+                  </Select>
+                </div>
+              </div>
+              <div>
+                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                  Location
+                </label>
+                <Input
+                  type="text"
+                  placeholder="Location (e.g. Harare, Zimbabwe)"
+                  value={bizForm.location}
+                  onChange={(e) => setBizForm({ ...bizForm, location: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                  Description
+                </label>
+                <Textarea
+                  rows={2}
+                  placeholder="Core product or service description..."
+                  value={bizForm.description}
+                  onChange={(e) => setBizForm({ ...bizForm, description: e.target.value })}
+                />
+              </div>
               <PrimaryButton type="submit" fullWidth>
                 Create Business Profile
               </PrimaryButton>
             </form>
-          </Card>
+          </div>
 
-          <div className="lg:col-span-7 space-y-3">
+          <div className="lg:col-span-7 space-y-4">
             {safeBusinesses.length === 0 ? (
               <EmptyState
                 icon={Building2}
@@ -580,10 +656,9 @@ export const ProfileAndAdminView: React.FC<{
               safeBusinesses.map((b) => {
                 const isActive = activeBusiness?.id === b.id;
                 return (
-                  <Card
+                  <div
                     key={b.id}
-                    className="flex flex-wrap items-center justify-between gap-3"
-                    style={isActive ? { borderColor: c.primary } : undefined}
+                    className="py-2 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div>
                       <p className="text-[16px] font-semibold" style={{ color: c.text }}>
@@ -614,7 +689,7 @@ export const ProfileAndAdminView: React.FC<{
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  </Card>
+                  </div>
                 );
               })
             )}
@@ -624,9 +699,9 @@ export const ProfileAndAdminView: React.FC<{
 
       {/* GAMIFICATION, XP REWARDS, REFER & EARN & LEADERBOARD */}
       {tab === 'rewards' && (
-        <ToolPanel panelKey="rewards" className="space-y-3">
-          <div className="grid lg:grid-cols-12 gap-3">
-            <Card className="lg:col-span-6 space-y-3">
+        <ToolPanel panelKey="rewards" className="space-y-8">
+          <div className="grid lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-6 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p
@@ -647,8 +722,8 @@ export const ProfileAndAdminView: React.FC<{
               <p className="text-[14px] leading-relaxed" style={{ color: c.grey }}>
                 Earn 100 XP when a friend joins, and one week of Pro when they list a product.
               </p>
-              <div className="grid grid-cols-2 border-y py-3" style={{ borderColor: subtleBorder }}>
-                <div className="pr-4">
+              <div className="grid grid-cols-2 py-2 gap-4">
+                <div>
                   <p className="text-[12px] font-medium" style={{ color: c.grey }}>
                     Friends joined
                   </p>
@@ -656,7 +731,7 @@ export const ProfileAndAdminView: React.FC<{
                     <NumberCountUp value={referralSummary?.friendsJoined ?? 0} />
                   </p>
                 </div>
-                <div className="pl-4 border-l" style={{ borderColor: subtleBorder }}>
+                <div>
                   <p className="text-[12px] font-medium" style={{ color: c.grey }}>
                     Pro weeks earned
                   </p>
@@ -688,21 +763,21 @@ export const ProfileAndAdminView: React.FC<{
                   WhatsApp
                 </GhostButton>
               </div>
-            </Card>
+            </div>
 
-            <Card className="lg:col-span-6 space-y-3">
+            <div className="lg:col-span-6 space-y-3">
               <div>
-                <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
+                <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                   XP Milestones
                 </h2>
-                <p className="text-[12px]" style={{ color: c.grey }}>
+                <p className="text-[12px] mt-1" style={{ color: c.grey }}>
                   Current balance:{' '}
                   <strong className="font-mono-num" style={{ color: c.primary }}>
                     {profile?.xp ?? 0} XP
                   </strong>
                 </p>
               </div>
-              <div className="space-y-2.5 text-[13px]">
+              <div className="space-y-3 text-[13px]">
                 {[
                   {
                     target: 500,
@@ -725,11 +800,7 @@ export const ProfileAndAdminView: React.FC<{
                 ].map((tier) => (
                   <div
                     key={tier.title}
-                    className="p-3.5 rounded-[14px] border flex items-center justify-between gap-3"
-                    style={{
-                      borderColor: tier.unlocked ? `${c.primary}55` : subtleBorder,
-                      backgroundColor: tier.unlocked ? `${c.primary}10` : undefined,
-                    }}
+                    className="py-1.5 flex items-center justify-between gap-3"
                   >
                     <div>
                       <p className="font-semibold" style={{ color: c.text }}>
@@ -740,10 +811,9 @@ export const ProfileAndAdminView: React.FC<{
                       </p>
                     </div>
                     <span
-                      className="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0"
+                      className="text-[12px] font-semibold shrink-0"
                       style={{
-                        backgroundColor: tier.unlocked ? c.primary : `${c.grey}22`,
-                        color: tier.unlocked ? c.onPrimary : c.text,
+                        color: tier.unlocked ? c.primary : c.grey,
                       }}
                     >
                       {tier.unlocked ? 'Unlocked' : `${tier.target} XP`}
@@ -751,16 +821,16 @@ export const ProfileAndAdminView: React.FC<{
                   </div>
                 ))}
               </div>
-            </Card>
+            </div>
           </div>
 
-          <div className="grid lg:grid-cols-12 gap-3">
-            <Card className="lg:col-span-6 space-y-3">
-              <h2 className="text-[16px] font-semibold flex items-center gap-2" style={{ color: c.text }}>
+          <div className="grid lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-6 space-y-3">
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] flex items-center gap-2" style={{ color: c.grey }}>
                 <Award className="w-4 h-4" style={{ color: c.primary }} />
                 Achievements ({safeAchievements.length})
               </h2>
-              <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              <div className="space-y-3 max-h-80 overflow-y-auto">
                 {safeAchievements.length === 0 ? (
                   <p className="text-[14px]" style={{ color: c.grey }}>
                     Complete business milestones to earn badges and XP.
@@ -769,8 +839,7 @@ export const ProfileAndAdminView: React.FC<{
                   safeAchievements.map((a) => (
                     <div
                       key={a.id}
-                      className="p-3.5 rounded-[14px] border flex items-center justify-between gap-3"
-                      style={{ borderColor: subtleBorder }}
+                      className="py-1.5 flex items-center justify-between gap-3"
                     >
                       <div>
                         <p className="text-[14px] font-semibold" style={{ color: c.primary }}>
@@ -787,18 +856,17 @@ export const ProfileAndAdminView: React.FC<{
                   ))
                 )}
               </div>
-            </Card>
+            </div>
 
-            <Card className="lg:col-span-6 space-y-3">
-              <h2 className="text-[16px] font-semibold" style={{ color: c.text }}>
+            <div className="lg:col-span-6 space-y-3">
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
                 Top 10 Leaderboard
               </h2>
-              <div className="divide-y" style={{ borderColor: subtleBorder }}>
+              <div className="space-y-2.5">
                 {safeLeaderboard.map((u, idx) => (
                   <div
                     key={u.id}
-                    className="py-3 flex items-center justify-between gap-3"
-                    style={{ borderColor: subtleBorder }}
+                    className="py-1.5 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="font-mono-num w-6 text-[12px] font-bold" style={{ color: c.primary }}>
@@ -817,31 +885,24 @@ export const ProfileAndAdminView: React.FC<{
                   </div>
                 ))}
               </div>
-            </Card>
+            </div>
           </div>
         </ToolPanel>
       )}
 
       {/* ADMIN PANEL */}
       {tab === 'admin' && profile?.role === 'admin' && adminData && (
-        <ToolPanel panelKey="admin" className="space-y-3">
+        <ToolPanel panelKey="admin" className="space-y-8">
           <ScrollReveal>
-            <div
-              className="grid grid-cols-2 sm:grid-cols-5 border-y py-2 gap-y-4"
-              style={{ borderColor: subtleBorder }}
-            >
+            <div className="grid grid-cols-2 sm:grid-cols-5 py-1 gap-4">
               {[
                 { label: 'Users', val: (adminData?.users ?? []).length },
                 { label: 'Businesses', val: (adminData?.businesses ?? []).length },
                 { label: 'Listings', val: (adminData?.listings ?? []).length },
                 { label: 'Payments', val: (adminData?.payments ?? []).length },
                 { label: 'Open Reports', val: (adminData?.reports ?? []).filter((r: any) => r?.status === 'open').length },
-              ].map((stat, idx) => (
-                <div
-                  key={stat.label}
-                  className={`py-2 px-3 ${idx > 0 ? 'sm:border-l' : 'sm:pl-0'}`}
-                  style={{ borderColor: subtleBorder }}
-                >
+              ].map((stat) => (
+                <div key={stat.label} className="py-1">
                   <p className="text-[12px] font-medium" style={{ color: c.grey }}>
                     {stat.label}
                   </p>
@@ -853,12 +914,12 @@ export const ProfileAndAdminView: React.FC<{
             </div>
           </ScrollReveal>
 
-          <Card className="space-y-2.5">
-            <h3 className="text-[16px] font-semibold">
+          <div className="space-y-2.5">
+            <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
               Failed Video Uploads (Last 50) · {uploadLogs.length}
             </h3>
             {uploadLogs.length === 0 ? (
-              <p className="text-[12px]" style={{ color: c.grey }}>
+              <p className="text-[13px]" style={{ color: c.grey }}>
                 No failed video uploads logged yet.
               </p>
             ) : (
@@ -897,11 +958,13 @@ export const ProfileAndAdminView: React.FC<{
                 </table>
               </div>
             )}
-          </Card>
+          </div>
 
-          <div className="grid lg:grid-cols-12 gap-3">
-            <Card className="lg:col-span-7 space-y-3">
-              <h3 className="text-[16px] font-semibold">User & Role Administration</h3>
+          <div className="grid lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-7 space-y-3">
+              <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                User & Role Administration
+              </h3>
               <div className="overflow-x-auto max-h-72">
                 <table className="w-full text-left text-[12px]">
                   <thead className="border-b" style={{ borderColor: subtleBorder }}>
@@ -923,8 +986,8 @@ export const ProfileAndAdminView: React.FC<{
                           <select
                             value={u.subscriptionTier}
                             onChange={(e) => handleAdminUpdateUser(u.id, { subscriptionTier: e.target.value })}
-                            className="rounded-lg border px-2 py-1 bg-transparent"
-                            style={{ borderColor: subtleBorder }}
+                            className="rounded-lg px-2 py-1"
+                            style={{ backgroundColor: 'var(--vusani-stone)' }}
                           >
                             <option value="free">free</option>
                             <option value="professional">professional</option>
@@ -945,57 +1008,54 @@ export const ProfileAndAdminView: React.FC<{
                   </tbody>
                 </table>
               </div>
-            </Card>
+            </div>
 
-            <Card className="lg:col-span-5">
+            <div className="lg:col-span-5">
               <form onSubmit={handleAdminSavePricing} className="space-y-3">
-                <h3 className="text-[16px] font-semibold">Subscriptions & AI Limits</h3>
+                <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Subscriptions & AI Limits
+                </h3>
                 <div className="grid grid-cols-2 gap-3 text-[12px]">
                   <label>
-                    <span style={{ color: c.grey }}>Pro price ($)</span>
+                    <span className="block mb-1" style={{ color: c.grey }}>Pro price ($)</span>
                     <Input
                       type="number"
                       step="0.01"
                       value={subPricing.proPrice}
                       onChange={(e) => setSubPricing({ ...subPricing, proPrice: Number(e.target.value) })}
-                      className="mt-1"
                     />
                   </label>
                   <label>
-                    <span style={{ color: c.grey }}>Business price ($)</span>
+                    <span className="block mb-1" style={{ color: c.grey }}>Business price ($)</span>
                     <Input
                       type="number"
                       step="0.01"
                       value={subPricing.bizPrice}
                       onChange={(e) => setSubPricing({ ...subPricing, bizPrice: Number(e.target.value) })}
-                      className="mt-1"
                     />
                   </label>
                   <label>
-                    <span style={{ color: c.grey }}>Free AI limit</span>
+                    <span className="block mb-1" style={{ color: c.grey }}>Free AI limit</span>
                     <Input
                       type="number"
                       value={subPricing.freeAiLimit}
                       onChange={(e) => setSubPricing({ ...subPricing, freeAiLimit: Number(e.target.value) })}
-                      className="mt-1"
                     />
                   </label>
                   <label>
-                    <span style={{ color: c.grey }}>Pro AI limit</span>
+                    <span className="block mb-1" style={{ color: c.grey }}>Pro AI limit</span>
                     <Input
                       type="number"
                       value={subPricing.proAiLimit}
                       onChange={(e) => setSubPricing({ ...subPricing, proAiLimit: Number(e.target.value) })}
-                      className="mt-1"
                     />
                   </label>
                   <label className="col-span-2">
-                    <span style={{ color: c.grey }}>Business AI limit</span>
+                    <span className="block mb-1" style={{ color: c.grey }}>Business AI limit</span>
                     <Input
                       type="number"
                       value={subPricing.bizAiLimit}
                       onChange={(e) => setSubPricing({ ...subPricing, bizAiLimit: Number(e.target.value) })}
-                      className="mt-1"
                     />
                   </label>
                 </div>
@@ -1003,18 +1063,19 @@ export const ProfileAndAdminView: React.FC<{
                   Save Configuration
                 </PrimaryButton>
               </form>
-            </Card>
+            </div>
           </div>
 
-          <div className="grid lg:grid-cols-12 gap-3">
-            <Card className="lg:col-span-6 space-y-3">
-              <h3 className="text-[16px] font-semibold">Marketplace Moderation</h3>
-              <div className="space-y-2 max-h-60 overflow-y-auto text-[12px]">
+          <div className="grid lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-6 space-y-3">
+              <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                Marketplace Moderation
+              </h3>
+              <div className="space-y-3 max-h-60 overflow-y-auto text-[12px]">
                 {(adminData?.listings ?? []).map((l: any) => (
                   <div
                     key={l.id}
-                    className="p-3 rounded-[14px] border flex items-center justify-between gap-3"
-                    style={{ borderColor: subtleBorder }}
+                    className="py-1.5 flex items-center justify-between gap-3"
                   >
                     <div>
                       <p className="text-[14px] font-semibold">{l.title}</p>
@@ -1037,40 +1098,57 @@ export const ProfileAndAdminView: React.FC<{
                   </div>
                 ))}
               </div>
-            </Card>
+            </div>
 
-            <Card className="lg:col-span-6">
+            <div className="lg:col-span-6">
               <form onSubmit={handleAdminAddCourse} className="space-y-3">
-                <h3 className="text-[16px] font-semibold">Publish Academy Course</h3>
+                <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Publish Academy Course
+                </h3>
                 <div className="grid sm:grid-cols-2 gap-3">
-                  <Input
-                    type="text"
+                  <div>
+                    <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                      Course title
+                    </label>
+                    <Input
+                      type="text"
+                      required
+                      placeholder="Course title"
+                      value={newCourse.title}
+                      onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                      Category
+                    </label>
+                    <Input
+                      type="text"
+                      required
+                      placeholder="Category"
+                      value={newCourse.category}
+                      onChange={(e) => setNewCourse({ ...newCourse, category: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[12px] font-medium block mb-1" style={{ color: c.grey }}>
+                    Overview
+                  </label>
+                  <Textarea
+                    rows={2}
                     required
-                    placeholder="Course title"
-                    value={newCourse.title}
-                    onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
-                  />
-                  <Input
-                    type="text"
-                    required
-                    placeholder="Category"
-                    value={newCourse.category}
-                    onChange={(e) => setNewCourse({ ...newCourse, category: e.target.value })}
+                    placeholder="Course curriculum overview..."
+                    value={newCourse.description}
+                    onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
                   />
                 </div>
-                <Textarea
-                  rows={2}
-                  required
-                  placeholder="Course curriculum overview..."
-                  value={newCourse.description}
-                  onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
-                />
                 <PrimaryButton type="submit">
                   <CheckCircle2 className="w-4 h-4" />
                   Publish Course
                 </PrimaryButton>
               </form>
-            </Card>
+            </div>
           </div>
         </ToolPanel>
       )}
