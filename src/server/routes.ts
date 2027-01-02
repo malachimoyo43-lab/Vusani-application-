@@ -24,6 +24,13 @@ import { processAdminRefundDecision, reconcilePendingRefund } from './refundServ
 import { startCheckout } from './checkout.ts';
 import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
 import {
+  ORDER_RESERVATION_MINUTES,
+  applyMarketplacePaymentVerification,
+  hasForbiddenPinField,
+  restoreOrderStockTx,
+  validateMarketplacePaymentMethod,
+} from './paymentService.ts';
+import {
   academyCourses,
   academyEnrollments,
   achievements,
@@ -205,7 +212,7 @@ async function logAdminAudit(params: {
 apiRouter.get('/health', async (_req, res) => {
   const envStatus = checkEnv({ strict: false });
   try {
-    await db.execute(sql`SELECT 1`);
+    await withDbRetry(() => db.execute(sql`SELECT 1`), 2, 200);
     return res.json({
       status: 'ok',
       db: 'ok',
@@ -3004,16 +3011,31 @@ apiRouter.post('/marketplace/wishlist/toggle', requireAuth, async (req: AuthRequ
 
 apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({ error: 'Never enter or send a mobile money PIN to Vusani.' });
+    }
+    if (req.body?.currency && String(req.body.currency).trim().toUpperCase() !== 'USD') {
+      return res.status(400).json({ error: 'Marketplace launch accepts USD only.' });
+    }
     const {
       listingId,
       quantity,
       note,
       paymentMethod,
-      paymentRef,
       buyerLat,
       buyerLng,
       deliveryAddress,
+      selectedSize,
+      selectedColour,
     } = req.body ?? {};
+    let validatedMethod = 'paynow';
+    if (paymentMethod !== undefined && String(paymentMethod).trim() !== '') {
+      const methodCheck = validateMarketplacePaymentMethod(paymentMethod);
+      if (!methodCheck.ok) {
+        return res.status(400).json({ error: methodCheck.error });
+      }
+      validatedMethod = methodCheck.method;
+    }
     const parsedListingId = Number(listingId);
     if (!Number.isInteger(parsedListingId) || parsedListingId <= 0) {
       return res.status(400).json({ error: 'Valid product ID is required.' });
@@ -3022,6 +3044,8 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
     if (!Number.isInteger(qty) || qty <= 0 || qty > 100) {
       return res.status(400).json({ error: 'Quantity must be a whole number between 1 and 100.' });
     }
+    const cleanSelectedSize = normalizeUserText(selectedSize, 16);
+    const cleanSelectedColour = normalizeUserText(selectedColour, 24);
     const rawIdempKey = String(
       req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || req.body?.idempotencyKey || ''
     ).trim();
@@ -3077,8 +3101,36 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
 
     const secureRef = `VUS-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
-    // Atomic transaction ensures failed order inserts roll back stock decrement
+    // Atomic transaction ensures failed order inserts roll back listing, variant, and bundle stock decrements
     const created = await db.transaction(async (tx) => {
+      const lockedRes = await tx.execute(
+        sql`SELECT * FROM marketplace_listings WHERE id = ${listing.id} FOR UPDATE`
+      );
+      const lockedListing = lockedRes.rows?.[0] as any;
+      if (!lockedListing) return null;
+      if (lockedListing.is_paused) {
+        throw Object.assign(new Error('This listing is currently paused.'), { status: 409 });
+      }
+
+      const variants = Array.isArray(lockedListing.variants_json) ? [...lockedListing.variants_json] : [];
+      if (variants.length > 0 && (cleanSelectedSize || cleanSelectedColour)) {
+        const vIdx = variants.findIndex(
+          (v: any) =>
+            (!cleanSelectedSize || String(v.size || '') === cleanSelectedSize) &&
+            (!cleanSelectedColour || String(v.colour || '') === cleanSelectedColour)
+        );
+        if (vIdx === -1) {
+          throw Object.assign(new Error('Selected size/colour is unavailable.'), { status: 409 });
+        }
+        if (Number(variants[vIdx].stock) < qty) {
+          throw Object.assign(new Error('Just sold out for that size/colour.'), { status: 409 });
+        }
+        variants[vIdx] = { ...variants[vIdx], stock: Number(variants[vIdx].stock) - qty };
+        await tx.execute(
+          sql`UPDATE marketplace_listings SET variants_json = ${JSON.stringify(variants)}::jsonb WHERE id = ${listing.id}`
+        );
+      }
+
       const [reserved] = await tx
         .update(marketplaceListings)
         .set({ stock: sql`${marketplaceListings.stock} - ${qty}` })
@@ -3086,6 +3138,21 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
         .returning();
 
       if (!reserved) return null;
+
+      if (lockedListing.is_bundle && Array.isArray(lockedListing.bundle_items_json)) {
+        for (const item of lockedListing.bundle_items_json) {
+          const need = Number(item?.qty || 1) * qty;
+          const compDec = await tx.execute(sql`
+            UPDATE marketplace_listings
+            SET stock = stock - ${need}
+            WHERE id = ${Number(item?.listingId)} AND stock >= ${need}
+            RETURNING stock
+          `);
+          if (!compDec.rows?.length) {
+            throw Object.assign(new Error(`Just sold out: ${item?.title || 'bundle item'}.`), { status: 409 });
+          }
+        }
+      }
 
       const [ord] = await tx
         .insert(marketplaceOrders)
@@ -3105,11 +3172,20 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
           deliveryAddress: normalizeUserText(deliveryAddress, 240),
           note: normalizeUserText(note, 500),
           status: 'awaiting_payment', // Never mark 'paid' until server confirms payment gateway
-          paymentMethod: normalizeUserText(paymentMethod || 'paynow', 40),
+          paymentMethod: validatedMethod,
           paymentRef: secureRef,
           idempotencyKey: orderIdempotencyKey,
         })
         .returning();
+
+      await tx.execute(sql`
+        UPDATE marketplace_orders
+        SET currency = 'USD',
+            selected_size = ${cleanSelectedSize},
+            selected_colour = ${cleanSelectedColour},
+            expires_at = now() + make_interval(mins => ${ORDER_RESERVATION_MINUTES})
+        WHERE id = ${ord.id}
+      `);
 
       if (listing.lat !== null && listing.lng !== null) {
         await tx
@@ -3125,7 +3201,10 @@ apiRouter.post('/marketplace/orders', requireAuth, async (req: AuthRequest, res:
     }
 
     res.status(201).json({ order: created });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.status && error.status >= 400 && error.status < 500) {
+      return res.status(error.status).json({ error: error.message });
+    }
     console.error('Create marketplace order error:', error);
     res.status(500).json({ error: 'Failed to place order.' });
   }
@@ -3179,6 +3258,16 @@ apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthR
       });
     }
 
+    // Require verified handover codes before transitioning to picked_up or delivered
+    if (requested === 'picked_up' || requested === 'delivered') {
+      return res.status(400).json({
+        error:
+          requested === 'picked_up'
+            ? 'Enter the seller 6-digit pickup code via POST /api/marketplace/orders/:id/handover/pickup.'
+            : 'Enter the buyer 6-digit delivery code via POST /api/marketplace/orders/:id/handover/delivery (or have the buyer confirm receipt).',
+      });
+    }
+
     if (requested === 'cancelled') {
       const cancelled = await db.transaction(async (tx) => {
         const [updated] = await tx
@@ -3192,10 +3281,24 @@ apiRouter.patch('/marketplace/orders/:id/status', requireAuth, async (req: AuthR
           )
           .returning();
         if (!updated) return null;
-        await tx
-          .update(marketplaceListings)
-          .set({ stock: sql`${marketplaceListings.stock} + ${updated.quantity}` })
-          .where(eq(marketplaceListings.id, updated.listingId));
+        const fullOrdRes = await tx.execute(
+          sql`SELECT * FROM marketplace_orders WHERE id = ${updated.id} LIMIT 1`
+        );
+        await restoreOrderStockTx(tx, fullOrdRes.rows?.[0] || updated);
+        // Move any active escrow hold to refund_pending and invalidate unused handover codes
+        await tx.execute(sql`
+          UPDATE escrow_holds
+          SET status = CASE WHEN status IN ('held', 'frozen') THEN 'refund_pending' ELSE status END,
+              frozen_reason = 'Order cancelled after payment — refund review required.',
+              updated_at = now()
+          WHERE order_id = ${updated.id}
+        `);
+        await tx.execute(sql`
+          UPDATE order_handover_codes
+          SET invalidated_at = COALESCE(invalidated_at, now()),
+              code_ciphertext = ''
+          WHERE order_id = ${updated.id} AND consumed_at IS NULL
+        `);
         return updated;
       });
       if (!cancelled) {
@@ -3322,11 +3425,16 @@ apiRouter.post('/admin/orders/:id/tracking', requireAuth, requireAdmin, async (r
         .returning();
     }
 
-    if (status && ['picked_up', 'on_the_way', 'delivered'].includes(String(status))) {
+    if (status && ['picked_up', 'delivered'].includes(String(status))) {
+      return res.status(400).json({
+        error: 'Pickup and delivery require 6-digit handover code verification.',
+      });
+    }
+    if (status && String(status) === 'on_the_way') {
       await db
         .update(marketplaceOrders)
-        .set({ status: String(status) })
-        .where(eq(marketplaceOrders.id, orderId));
+        .set({ status: 'on_the_way' })
+        .where(and(eq(marketplaceOrders.id, orderId), eq(marketplaceOrders.status, 'picked_up')));
     }
 
     res.json({ tracking });
@@ -4281,7 +4389,28 @@ apiRouter.post(
         .where(eq(paymentOrders.reference, reference))
         .limit(1);
 
-      if (!existing) return res.status(404).json({ error: 'Order reference not found.' });
+      if (!existing) {
+        if (provider === 'paynow') {
+          const mpOutcome = await applyMarketplacePaymentVerification({
+            reference,
+            providerReference: providerPaymentId,
+            rawStatus: String(body.status || ''),
+            receivedAmountUsd: paidAmountUsd,
+            currency: providerCurrency || 'USD',
+            source: 'webhook',
+          });
+          if (!mpOutcome.matched) {
+            return res.status(404).json({ error: 'Order reference not found.', attemptStatus: 'unmatched' });
+          }
+          return res.json({
+            verified: mpOutcome.attemptStatus === 'paid' && mpOutcome.orderStatus === 'paid',
+            provider,
+            marketplace: true,
+            ...mpOutcome,
+          });
+        }
+        return res.status(404).json({ error: 'Order reference not found.' });
+      }
       if (
         existing.status === 'verified' ||
         existing.status === 'refund_requested' ||

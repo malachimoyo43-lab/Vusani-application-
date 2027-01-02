@@ -7,7 +7,18 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
-const TRANSIENT_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08006', '08003']);
+const TRANSIENT_CODES = new Set([
+  'ENOENT',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  '57P01',
+  '57P02',
+  '57P03',
+  '08006',
+  '08003',
+]);
 
 export function isTransientDbConnectionError(err: any): boolean {
   const code = err?.code || err?.cause?.code;
@@ -15,7 +26,9 @@ export function isTransientDbConnectionError(err: any): boolean {
   return (
     (typeof code === 'string' && TRANSIENT_CODES.has(code)) ||
     msg.includes('.s.PGSQL.5432') ||
-    msg.includes('Connection terminated unexpectedly')
+    msg.includes('write EPIPE') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('Connection terminated')
   );
 }
 
@@ -73,7 +86,7 @@ export async function assertRequiredSchema(): Promise<void> {
       pool.query<{ table_name: string }>(
         `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`
       ),
-    3,
+    5,
     400
   );
   const existing = new Set(res.rows.map((r) => r.table_name));

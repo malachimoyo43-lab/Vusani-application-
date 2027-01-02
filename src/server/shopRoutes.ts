@@ -4,6 +4,47 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { AuthRequest, requireAdmin, requireAuth, requireVerifiedAccount } from '../middleware/auth.ts';
 import { GoogleGenAI } from '@google/genai';
+import {
+  ORDER_RESERVATION_MINUTES,
+  decideManualPaymentClaim,
+  expireUnpaidMarketplaceOrders,
+  hasForbiddenPinField,
+  initiateMarketplacePaynowExpress,
+  pollMarketplaceOrderPayment,
+  prepareManualPaymentClaim,
+  validateMarketplacePaymentMethod,
+} from './paymentService.ts';
+import {
+  confirmOrderReceiptByBuyer,
+  getOrderEscrowSummary,
+  issueHandoverCode,
+  openMarketplaceDispute,
+  releaseDueEscrowHolds,
+  resolveMarketplaceDispute,
+  verifyDeliveryCode,
+  verifyPickupCode,
+} from './escrowService.ts';
+import {
+  verifyAuditEventChain,
+  verifyDoubleEntryIntegrity,
+} from './auditLogService.ts';
+import {
+  confirmMarketplaceRefundSent,
+  confirmSellerPayoutSent,
+  decideMarketplaceRefund,
+  decideSellerPayout,
+  prepareMarketplaceRefund,
+  prepareSellerPayout,
+  validatePayoutMethod,
+  validateRefundMethod,
+  validateRefundSource,
+} from './payoutRefundService.ts';
+import {
+  parseStatementCsv,
+  reconcileMerchantStatement,
+  resolveReconciliationException,
+  runMarketplaceReconciliation,
+} from './marketplaceReconciliationService.ts';
 
 export const shopRouter = Router();
 
@@ -501,6 +542,21 @@ shopRouter.post('/marketplace/orders/atomic', requireAuth, async (req: AuthReque
     cleanText(req.headers['x-idempotency-key'] || req.body?.idempotencyKey, 120) ||
     `ord-${userId}-${crypto.randomBytes(8).toString('hex')}`;
 
+  if (hasForbiddenPinField(req.body)) {
+    return res.status(400).json({ error: 'Never enter or send a mobile money PIN to Vusani.' });
+  }
+  if (req.body?.currency && String(req.body.currency).trim().toUpperCase() !== 'USD') {
+    return res.status(400).json({ error: 'Marketplace launch accepts USD only.' });
+  }
+  let validatedMethod = 'paynow';
+  if (req.body?.paymentMethod !== undefined && String(req.body.paymentMethod).trim() !== '') {
+    const methodCheck = validateMarketplacePaymentMethod(req.body.paymentMethod);
+    if (!methodCheck.ok) {
+      return res.status(400).json({ error: methodCheck.error });
+    }
+    validatedMethod = methodCheck.method;
+  }
+
   if (!Number.isInteger(listingId) || listingId <= 0 || !Number.isInteger(qty) || qty <= 0 || qty > 100) {
     return res.status(400).json({ error: 'Invalid product ID or quantity.' });
   }
@@ -520,6 +576,9 @@ shopRouter.post('/marketplace/orders/atomic', requireAuth, async (req: AuthReque
       );
       const listing = lr.rows?.[0] as any;
       if (!listing) throw Object.assign(new Error('Product not found.'), { status: 404 });
+      if (Number(listing.seller_user_id) === userId) {
+        throw Object.assign(new Error('Sellers cannot buy their own products.'), { status: 400 });
+      }
       if (listing.is_paused) throw Object.assign(new Error('This listing is currently paused.'), { status: 409 });
 
       // Variant atomic stock check if product has variants & buyer chose one
@@ -580,12 +639,13 @@ shopRouter.post('/marketplace/orders/atomic', requireAuth, async (req: AuthReque
           buyer_user_id, seller_user_id, listing_id, order_type, quantity,
           amount_usd, delivery_fee_usd, seller_delivery_bonus_usd, vusani_delivery_keep_usd,
           total_usd, delivery_address, status, payment_method, payment_ref,
-          idempotency_key, selected_size, selected_colour
+          idempotency_key, selected_size, selected_colour, currency, expires_at
         ) VALUES (
           ${userId}, ${Number(listing.seller_user_id)}, ${listingId}, 'order', ${qty},
           ${amountUsd}, ${deliveryFeeUsd}, ${sellerDeliveryBonusUsd}, ${vusaniDeliveryKeepUsd},
-          ${totalUsd}, ${deliveryAddress}, 'awaiting_payment', 'paynow', ${paymentRef},
-          ${idempotencyKey}, ${selectedSize}, ${selectedColour}
+          ${totalUsd}, ${deliveryAddress}, 'awaiting_payment', ${validatedMethod}, ${paymentRef},
+          ${idempotencyKey}, ${selectedSize}, ${selectedColour}, 'USD',
+          now() + make_interval(mins => ${ORDER_RESERVATION_MINUTES})
         )
         RETURNING *
       `);
@@ -955,3 +1015,857 @@ shopRouter.post('/reel-factory/projects', requireAuth, async (req: AuthRequest, 
     res.status(500).json({ error: 'Could not save Reel Factory project.' });
   }
 });
+
+/** 13. Marketplace Paynow Express Checkout, Status Polling, Attempts & Maker-Checker Manual Payments */
+shopRouter.post('/marketplace/orders/:id/pay', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({
+        error: 'Never enter or send a mobile money PIN to Vusani. Approve the prompt directly on your phone.',
+      });
+    }
+    if (req.body?.currency && String(req.body.currency).trim().toUpperCase() !== 'USD') {
+      return res.status(400).json({ error: 'Marketplace launch accepts USD only.' });
+    }
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const methodCheck = validateMarketplacePaymentMethod(req.body?.method || req.body?.paymentMethod);
+    if (!methodCheck.ok) {
+      return res.status(400).json({ error: methodCheck.error });
+    }
+    const phone = cleanText(req.body?.phone, 24);
+    const result = await initiateMarketplacePaynowExpress({
+      orderId,
+      buyerUserId: req.dbUser!.id,
+      buyerEmail: req.dbUser!.email || `buyer-${req.dbUser!.id}@vusani.local`,
+      method: methodCheck.method,
+      phone,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Marketplace Express Checkout error:', err);
+    res.status(500).json({ error: 'Could not start mobile money payment.' });
+  }
+});
+
+shopRouter.post('/marketplace/orders/:id/poll', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await pollMarketplaceOrderPayment(
+      orderId,
+      req.dbUser!.id,
+      req.dbUser!.role === 'admin'
+    );
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Poll marketplace order error:', err);
+    res.status(500).json({ error: 'Could not check payment status.' });
+  }
+});
+
+shopRouter.get('/marketplace/orders/:id/payment-attempts', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const ordRes = await db.execute(
+      sql`SELECT id, buyer_user_id, seller_user_id, status, currency, expires_at, payout_frozen, needs_staff_review, freeze_reason FROM marketplace_orders WHERE id = ${orderId} LIMIT 1`
+    );
+    const order = ordRes.rows?.[0] as any;
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
+    const isAdmin = req.dbUser!.role === 'admin';
+    if (!isAdmin && Number(order.buyer_user_id) !== req.dbUser!.id && Number(order.seller_user_id) !== req.dbUser!.id) {
+      return res.status(403).json({ error: 'Not authorized to view payment attempts.' });
+    }
+    const attRes = await db.execute(sql`
+      SELECT id, reference, provider_reference, method, phone_masked,
+             expected_amount_usd, received_amount_usd, currency, status,
+             instructions, reason, raw_status, created_at, updated_at
+      FROM marketplace_payment_attempts
+      WHERE order_id = ${orderId}
+      ORDER BY created_at DESC
+      LIMIT 30
+    `);
+    res.json({ order, attempts: attRes.rows || [] });
+  } catch (err) {
+    console.error('Load payment attempts error:', err);
+    res.status(500).json({ error: 'Could not load payment attempts.' });
+  }
+});
+
+shopRouter.post('/admin/orders/:id/manual-payment/prepare', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await prepareManualPaymentClaim({
+      orderId,
+      staffUserId: req.dbUser!.id,
+      providerReference: String(req.body?.providerReference || ''),
+      amountUsd: Number(req.body?.amountUsd),
+      evidenceNote: String(req.body?.evidenceNote || ''),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.status(201).json({ claim: result.claim });
+  } catch (err) {
+    console.error('Prepare manual payment claim error:', err);
+    res.status(500).json({ error: 'Could not prepare manual payment confirmation.' });
+  }
+});
+
+shopRouter.post('/admin/manual-payments/:claimId/decide', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const claimId = Number(req.params.claimId);
+    if (!Number.isInteger(claimId) || claimId <= 0) {
+      return res.status(400).json({ error: 'Invalid claim ID.' });
+    }
+    const decisionRaw = String(req.body?.decision || '').trim().toLowerCase();
+    if (decisionRaw !== 'approve' && decisionRaw !== 'reject') {
+      return res.status(400).json({ error: 'Decision must be approve or reject.' });
+    }
+    const result = await decideManualPaymentClaim({
+      claimId,
+      approverUserId: req.dbUser!.id,
+      decision: decisionRaw,
+      rejectionReason: cleanText(req.body?.rejectionReason, 300),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Decide manual payment claim error:', err);
+    res.status(500).json({ error: 'Could not process manual payment decision.' });
+  }
+});
+
+shopRouter.get('/admin/payments/review', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [pendingClaims, flaggedOrders, flaggedAttempts] = await Promise.all([
+      db.execute(sql`
+        SELECT id, reference, order_id, provider_reference, amount_usd, currency,
+               evidence_note, prepared_by_user_id, status, prepared_at
+        FROM manual_payment_claims
+        WHERE status = 'pending_approval'
+        ORDER BY prepared_at ASC
+        LIMIT 100
+      `),
+      db.execute(sql`
+        SELECT id, buyer_user_id, seller_user_id, total_usd, currency, status, payment_ref,
+               provider_reference, payout_frozen, needs_staff_review, freeze_reason, refund_flagged_at, created_at
+        FROM marketplace_orders
+        WHERE needs_staff_review = true OR payout_frozen = true OR status = 'refund_flagged'
+        ORDER BY created_at DESC
+        LIMIT 100
+      `),
+      db.execute(sql`
+        SELECT id, order_id, reference, provider_reference, method, phone_masked,
+               expected_amount_usd, received_amount_usd, currency, status, reason, raw_status, created_at
+        FROM marketplace_payment_attempts
+        WHERE status IN ('unmatched', 'amount_mismatch', 'reversed')
+        ORDER BY created_at DESC
+        LIMIT 100
+      `),
+    ]);
+    res.json({
+      pendingManualClaims: pendingClaims.rows || [],
+      flaggedOrders: flaggedOrders.rows || [],
+      flaggedAttempts: flaggedAttempts.rows || [],
+    });
+  } catch (err) {
+    console.error('Load payment review queue error:', err);
+    res.status(500).json({ error: 'Could not load payment review queue.' });
+  }
+});
+
+shopRouter.post('/admin/orders/expire-unpaid', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const summary = await expireUnpaidMarketplaceOrders();
+    res.json(summary);
+  } catch (err) {
+    console.error('Expire unpaid orders error:', err);
+    res.status(500).json({ error: 'Could not run unpaid order expiry sweep.' });
+  }
+});
+
+/** 14. Step 2: Escrow Holds, Role-Scoped 6-Digit Handover Codes & Disputes */
+shopRouter.get('/marketplace/orders/:id/escrow', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await getOrderEscrowSummary(
+      orderId,
+      req.dbUser!.id,
+      req.dbUser!.role === 'admin'
+    );
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Load escrow summary error:', err);
+    res.status(500).json({ error: 'Could not load escrow details.' });
+  }
+});
+
+shopRouter.post('/marketplace/orders/:id/escrow/issue-code', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const codeType = String(req.body?.codeType || '').trim().toLowerCase();
+    if (codeType !== 'pickup' && codeType !== 'delivery') {
+      return res.status(400).json({ error: 'codeType must be pickup or delivery.' });
+    }
+    const result = await issueHandoverCode({
+      orderId,
+      actorUserId: req.dbUser!.id,
+      isAdmin: req.dbUser!.role === 'admin',
+      codeType,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.status(201).json(result);
+  } catch (err) {
+    console.error('Issue handover code error:', err);
+    res.status(500).json({ error: 'Could not issue handover code.' });
+  }
+});
+
+shopRouter.post('/marketplace/orders/:id/handover/pickup', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await verifyPickupCode(orderId, req.dbUser!.id, req.body?.code);
+    if (!result.ok) {
+      return res.status(result.status).json({
+        error: result.error,
+        locked: (result as any).locked,
+        remainingAttempts: (result as any).remainingAttempts,
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Verify pickup code error:', err);
+    res.status(500).json({ error: 'Could not verify pickup code.' });
+  }
+});
+
+shopRouter.post('/marketplace/orders/:id/handover/delivery', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await verifyDeliveryCode(orderId, req.dbUser!.id, req.body?.code);
+    if (!result.ok) {
+      return res.status(result.status).json({
+        error: result.error,
+        locked: (result as any).locked,
+        remainingAttempts: (result as any).remainingAttempts,
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Verify delivery code error:', err);
+    res.status(500).json({ error: 'Could not verify delivery code.' });
+  }
+});
+
+shopRouter.post('/marketplace/orders/:id/escrow/confirm', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await confirmOrderReceiptByBuyer(orderId, req.dbUser!.id);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Confirm receipt error:', err);
+    res.status(500).json({ error: 'Could not confirm receipt.' });
+  }
+});
+
+shopRouter.post('/marketplace/orders/:id/dispute', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    const result = await openMarketplaceDispute({
+      orderId,
+      buyerUserId: req.dbUser!.id,
+      reason: String(req.body?.reason || ''),
+      evidenceNote: String(req.body?.evidenceNote || ''),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.status(201).json(result);
+  } catch (err) {
+    console.error('Open dispute error:', err);
+    res.status(500).json({ error: 'Could not open dispute.' });
+  }
+});
+
+shopRouter.get('/admin/disputes', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db.execute(sql`
+      SELECT d.id, d.reference, d.order_id, d.escrow_hold_id, d.opened_by_user_id,
+             d.reason, d.evidence_note, d.status, d.resolved_by_user_id, d.resolution_note,
+             d.created_at, d.resolved_at,
+             eh.total_usd, eh.currency, eh.status AS escrow_status
+      FROM marketplace_disputes d
+      INNER JOIN escrow_holds eh ON eh.id = d.escrow_hold_id
+      ORDER BY CASE WHEN d.status = 'open' THEN 0 ELSE 1 END, d.created_at DESC
+      LIMIT 100
+    `);
+    res.json({ disputes: rows.rows || [] });
+  } catch (err) {
+    console.error('Load disputes error:', err);
+    res.status(500).json({ error: 'Could not load disputes.' });
+  }
+});
+
+shopRouter.post('/admin/disputes/:disputeId/resolve', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const disputeId = Number(req.params.disputeId);
+    if (!Number.isInteger(disputeId) || disputeId <= 0) {
+      return res.status(400).json({ error: 'Invalid dispute ID.' });
+    }
+    const decision = String(req.body?.decision || '').trim().toLowerCase();
+    if (!['release_to_seller', 'refund_buyer', 'keep_frozen'].includes(decision)) {
+      return res.status(400).json({ error: 'Decision must be release_to_seller, refund_buyer, or keep_frozen.' });
+    }
+    const result = await resolveMarketplaceDispute({
+      disputeId,
+      adminUserId: req.dbUser!.id,
+      decision: decision as 'release_to_seller' | 'refund_buyer' | 'keep_frozen',
+      resolutionNote: String(req.body?.resolutionNote || ''),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Resolve dispute error:', err);
+    res.status(500).json({ error: 'Could not resolve dispute.' });
+  }
+});
+
+shopRouter.post('/admin/escrow/release-due', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const summary = await releaseDueEscrowHolds();
+    res.json(summary);
+  } catch (err) {
+    console.error('Release due escrows error:', err);
+    res.status(500).json({ error: 'Could not run escrow release sweep.' });
+  }
+});
+
+/** 15. Step 3: Read-Only Tamper-Evident Audit Log & Double-Entry Ledger Verification */
+shopRouter.get('/admin/audit-events', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const entityType = cleanText(req.query.entityType, 60);
+    const entityId = cleanText(req.query.entityId, 120);
+    const reference = cleanText(req.query.reference, 120);
+    const action = cleanText(req.query.action, 80);
+    const limit = Math.max(1, Math.min(200, Math.floor(Number(req.query.limit || 100))));
+
+    const rows = await db.execute(sql`
+      SELECT id, actor_user_id, actor_role, action, entity_type, entity_id,
+             reference, currency, details_json, prev_hash, event_hash, created_at
+      FROM audit_events
+      WHERE (${entityType} = '' OR entity_type = ${entityType})
+        AND (${entityId} = '' OR entity_id = ${entityId})
+        AND (${reference} = '' OR reference = ${reference})
+        AND (${action} = '' OR action = ${action})
+      ORDER BY id DESC
+      LIMIT ${limit}
+    `);
+    res.json({ readOnly: true, events: rows.rows || [] });
+  } catch (err) {
+    console.error('Load audit events error:', err);
+    res.status(500).json({ error: 'Could not load audit events.' });
+  }
+});
+
+shopRouter.get('/admin/audit-events/verify', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const maxRows = Number(req.query.limit || 5000);
+    const report = await verifyAuditEventChain(maxRows);
+    res.json(report);
+  } catch (err) {
+    console.error('Verify audit chain error:', err);
+    res.status(500).json({ error: 'Could not verify audit event chain.' });
+  }
+});
+
+shopRouter.get('/admin/ledger/summary', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [integrity, byType] = await Promise.all([
+      verifyDoubleEntryIntegrity(),
+      db.execute(sql`
+        SELECT
+          entry_type,
+          direction,
+          currency,
+          COUNT(*)::int AS entry_count,
+          COALESCE(SUM(amount_cents), 0)::bigint AS total_cents
+        FROM financial_ledger
+        GROUP BY entry_type, direction, currency
+        ORDER BY entry_type ASC, direction ASC
+      `),
+    ]);
+    res.json({
+      readOnly: true,
+      currency: 'USD',
+      integrity,
+      breakdown: ((byType.rows || []) as any[]).map((r) => ({
+        entryType: r.entry_type,
+        direction: r.direction,
+        currency: r.currency,
+        entryCount: Number(r.entry_count || 0),
+        totalCents: Number(r.total_cents || 0),
+        totalUsd: Number((Number(r.total_cents || 0) / 100).toFixed(2)),
+      })),
+    });
+  } catch (err) {
+    console.error('Load ledger summary error:', err);
+    res.status(500).json({ error: 'Could not load ledger summary.' });
+  }
+});
+
+shopRouter.get('/admin/ledger/entries', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const reference = cleanText(req.query.reference, 120);
+    const entryType = cleanText(req.query.entryType, 60);
+    const directionRaw = cleanText(req.query.direction, 16).toLowerCase();
+    const direction = directionRaw === 'credit' || directionRaw === 'debit' ? directionRaw : '';
+    const userIdRaw = Number(req.query.userId || 0);
+    const userIdFilter = Number.isInteger(userIdRaw) && userIdRaw > 0 ? userIdRaw : 0;
+    const limit = Math.max(1, Math.min(200, Math.floor(Number(req.query.limit || 100))));
+
+    const rows = await db.execute(sql`
+      SELECT id, user_id, reference, entry_type, direction, amount_cents, currency, description, metadata, created_at
+      FROM financial_ledger
+      WHERE (${reference} = '' OR reference = ${reference})
+        AND (${entryType} = '' OR entry_type = ${entryType})
+        AND (${direction} = '' OR direction = ${direction})
+        AND (${userIdFilter} = 0 OR user_id = ${userIdFilter})
+      ORDER BY id DESC
+      LIMIT ${limit}
+    `);
+    res.json({
+      readOnly: true,
+      entries: ((rows.rows || []) as any[]).map((r) => ({
+        ...r,
+        amountUsd: Number((Number(r.amount_cents || 0) / 100).toFixed(2)),
+      })),
+    });
+  } catch (err) {
+    console.error('Load ledger entries error:', err);
+    res.status(500).json({ error: 'Could not load ledger entries.' });
+  }
+});
+
+/** 16. Step 4: Maker-Checker Seller Payouts & Buyer Refunds (USD Only, No Self-Approval) */
+shopRouter.post('/admin/payouts/prepare', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({ error: 'Never enter or send a mobile money PIN.' });
+    }
+    const escrowHoldId = Number(req.body?.escrowHoldId);
+    if (!Number.isInteger(escrowHoldId) || escrowHoldId <= 0) {
+      return res.status(400).json({ error: 'Valid escrowHoldId is required.' });
+    }
+    const method = validatePayoutMethod(req.body?.method);
+    if (!method) {
+      return res.status(400).json({ error: 'Method must be ecocash, onemoney, innbucks, or bank.' });
+    }
+    const result = await prepareSellerPayout({
+      escrowHoldId,
+      staffUserId: req.dbUser!.id,
+      method,
+      destinationPhone: cleanText(req.body?.destinationPhone, 24),
+      destinationAccountNote: cleanText(req.body?.destinationAccountNote, 120),
+      evidenceNote: cleanText(req.body?.evidenceNote, 400),
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.status(201).json({ payout: result.payout });
+  } catch (err) {
+    console.error('Prepare seller payout error:', err);
+    res.status(500).json({ error: 'Could not prepare seller payout.' });
+  }
+});
+
+shopRouter.post('/admin/payouts/:id/approve', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const payoutId = Number(req.params.id);
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Invalid payout ID.' });
+    }
+    const result = await decideSellerPayout({
+      payoutId,
+      approverUserId: req.dbUser!.id,
+      decision: 'approve',
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.json({ payout: result.payout });
+  } catch (err) {
+    console.error('Approve seller payout error:', err);
+    res.status(500).json({ error: 'Could not approve seller payout.' });
+  }
+});
+
+shopRouter.post('/admin/payouts/:id/reject', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const payoutId = Number(req.params.id);
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Invalid payout ID.' });
+    }
+    const result = await decideSellerPayout({
+      payoutId,
+      approverUserId: req.dbUser!.id,
+      decision: 'reject',
+      rejectionReason: cleanText(req.body?.reason, 300),
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.json({ payout: result.payout });
+  } catch (err) {
+    console.error('Reject seller payout error:', err);
+    res.status(500).json({ error: 'Could not reject seller payout.' });
+  }
+});
+
+shopRouter.post('/admin/payouts/:id/confirm-sent', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({ error: 'Never enter or send a mobile money PIN.' });
+    }
+    const payoutId = Number(req.params.id);
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Invalid payout ID.' });
+    }
+    const result = await confirmSellerPayoutSent({
+      payoutId,
+      staffUserId: req.dbUser!.id,
+      providerReference: String(req.body?.providerReference || ''),
+      evidenceNote: cleanText(req.body?.evidenceNote, 400),
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.json({ payout: result.payout });
+  } catch (err) {
+    console.error('Confirm seller payout error:', err);
+    res.status(500).json({ error: 'Could not confirm seller payout.' });
+  }
+});
+
+shopRouter.get('/admin/payouts', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const statusFilter = cleanText(req.query.status, 32).toLowerCase();
+    const validStatus = ['pending_approval', 'approved', 'paid', 'rejected'].includes(statusFilter) ? statusFilter : '';
+    const rows = await db.execute(sql`
+      SELECT id, reference, escrow_hold_id, order_id, seller_user_id, amount_usd, currency,
+             method, destination_phone_masked, destination_account_note, provider_reference,
+             evidence_note, status, prepared_by_user_id, approved_by_user_id, confirmed_by_user_id,
+             rejection_reason, prepared_at, approved_at, paid_at
+      FROM seller_payouts
+      WHERE (${validStatus} = '' OR status = ${validStatus})
+      ORDER BY CASE WHEN status = 'pending_approval' THEN 0 WHEN status = 'approved' THEN 1 ELSE 2 END, prepared_at DESC
+      LIMIT 100
+    `);
+    res.json({ payouts: rows.rows || [] });
+  } catch (err) {
+    console.error('List admin payouts error:', err);
+    res.status(500).json({ error: 'Could not load payouts.' });
+  }
+});
+
+shopRouter.get('/seller/payouts', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db.execute(sql`
+      SELECT id, reference, order_id, amount_usd, currency, method,
+             destination_phone_masked, provider_reference, status, prepared_at, approved_at, paid_at
+      FROM seller_payouts
+      WHERE seller_user_id = ${req.dbUser!.id}
+      ORDER BY prepared_at DESC
+      LIMIT 50
+    `);
+    res.json({ payouts: rows.rows || [] });
+  } catch (err) {
+    console.error('List seller payouts error:', err);
+    res.status(500).json({ error: 'Could not load your payouts.' });
+  }
+});
+
+shopRouter.post('/admin/refunds/prepare', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({ error: 'Never enter or send a mobile money PIN.' });
+    }
+    const orderId = Number(req.body?.orderId);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Valid orderId is required.' });
+    }
+    const method = validateRefundMethod(req.body?.method);
+    if (!method) {
+      return res.status(400).json({ error: 'Method must be ecocash, onemoney, innbucks, bank, or paynow_manual.' });
+    }
+    const result = await prepareMarketplaceRefund({
+      orderId,
+      staffUserId: req.dbUser!.id,
+      reason: String(req.body?.reason || ''),
+      refundSource: validateRefundSource(req.body?.refundSource),
+      method,
+      amountUsd: req.body?.amountUsd !== undefined ? Number(req.body.amountUsd) : undefined,
+      destinationPhone: cleanText(req.body?.destinationPhone, 24),
+      evidenceNote: cleanText(req.body?.evidenceNote, 400),
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.status(201).json({ refund: result.refund });
+  } catch (err) {
+    console.error('Prepare marketplace refund error:', err);
+    res.status(500).json({ error: 'Could not prepare refund.' });
+  }
+});
+
+shopRouter.post('/admin/refunds/:id/approve', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const refundId = Number(req.params.id);
+    if (!Number.isInteger(refundId) || refundId <= 0) {
+      return res.status(400).json({ error: 'Invalid refund ID.' });
+    }
+    const result = await decideMarketplaceRefund({
+      refundId,
+      approverUserId: req.dbUser!.id,
+      decision: 'approve',
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.json({ refund: result.refund });
+  } catch (err) {
+    console.error('Approve marketplace refund error:', err);
+    res.status(500).json({ error: 'Could not approve refund.' });
+  }
+});
+
+shopRouter.post('/admin/refunds/:id/reject', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const refundId = Number(req.params.id);
+    if (!Number.isInteger(refundId) || refundId <= 0) {
+      return res.status(400).json({ error: 'Invalid refund ID.' });
+    }
+    const result = await decideMarketplaceRefund({
+      refundId,
+      approverUserId: req.dbUser!.id,
+      decision: 'reject',
+      rejectionReason: cleanText(req.body?.reason, 300),
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.json({ refund: result.refund });
+  } catch (err) {
+    console.error('Reject marketplace refund error:', err);
+    res.status(500).json({ error: 'Could not reject refund.' });
+  }
+});
+
+shopRouter.post('/admin/refunds/:id/confirm-sent', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({ error: 'Never enter or send a mobile money PIN.' });
+    }
+    const refundId = Number(req.params.id);
+    if (!Number.isInteger(refundId) || refundId <= 0) {
+      return res.status(400).json({ error: 'Invalid refund ID.' });
+    }
+    const result = await confirmMarketplaceRefundSent({
+      refundId,
+      staffUserId: req.dbUser!.id,
+      providerReference: String(req.body?.providerReference || ''),
+      evidenceNote: cleanText(req.body?.evidenceNote, 400),
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    res.json({ refund: result.refund });
+  } catch (err) {
+    console.error('Confirm marketplace refund error:', err);
+    res.status(500).json({ error: 'Could not confirm refund.' });
+  }
+});
+
+shopRouter.get('/admin/refunds', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const statusFilter = cleanText(req.query.status, 32).toLowerCase();
+    const validStatus = ['pending_approval', 'approved', 'paid', 'rejected'].includes(statusFilter) ? statusFilter : '';
+    const rows = await db.execute(sql`
+      SELECT id, reference, order_id, escrow_hold_id, buyer_user_id, amount_usd, currency,
+             reason, refund_source, method, destination_phone_masked, provider_reference,
+             evidence_note, status, prepared_by_user_id, approved_by_user_id, confirmed_by_user_id,
+             rejection_reason, prepared_at, approved_at, paid_at
+      FROM marketplace_refunds
+      WHERE (${validStatus} = '' OR status = ${validStatus})
+      ORDER BY CASE WHEN status = 'pending_approval' THEN 0 WHEN status = 'approved' THEN 1 ELSE 2 END, prepared_at DESC
+      LIMIT 100
+    `);
+    res.json({ refunds: rows.rows || [] });
+  } catch (err) {
+    console.error('List admin refunds error:', err);
+    res.status(500).json({ error: 'Could not load refunds.' });
+  }
+});
+
+shopRouter.get('/buyer/refunds', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db.execute(sql`
+      SELECT id, reference, order_id, amount_usd, currency, reason, refund_source,
+             method, destination_phone_masked, provider_reference, status, prepared_at, approved_at, paid_at
+      FROM marketplace_refunds
+      WHERE buyer_user_id = ${req.dbUser!.id}
+      ORDER BY prepared_at DESC
+      LIMIT 50
+    `);
+    res.json({ refunds: rows.rows || [] });
+  } catch (err) {
+    console.error('List buyer refunds error:', err);
+    res.status(500).json({ error: 'Could not load your refunds.' });
+  }
+});
+
+/** 17. Step 5: Marketplace Reconciliation Runs, Merchant Statement Import & Exception Queue */
+shopRouter.post('/admin/reconciliation/marketplace/run', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await runMarketplaceReconciliation({
+      runType: 'manual',
+      triggeredByUserId: req.dbUser!.id,
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('Run marketplace reconciliation error:', err);
+    res.status(500).json({ error: 'Could not run marketplace reconciliation.' });
+  }
+});
+
+shopRouter.post('/admin/reconciliation/statement', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    let rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+    if (!rows && typeof req.body?.csv === 'string') {
+      const parsed = parseStatementCsv(req.body.csv);
+      if (!parsed.ok) {
+        return res.status(400).json({ error: parsed.error });
+      }
+      rows = parsed.rows;
+    }
+    if (!rows) {
+      return res.status(400).json({ error: 'Provide either a csv string or a rows array.' });
+    }
+    const result = await reconcileMerchantStatement({
+      adminUserId: req.dbUser!.id,
+      rows: rows.map((r: any) => ({
+        reference: typeof r?.reference === 'string' ? r.reference.trim().slice(0, 120) : undefined,
+        providerReference: typeof r?.providerReference === 'string' ? r.providerReference.trim().slice(0, 120) : undefined,
+        amountUsd: Number(r?.amountUsd),
+        currency: typeof r?.currency === 'string' ? r.currency.trim().toUpperCase().slice(0, 12) : 'USD',
+        status: typeof r?.status === 'string' ? r.status.trim().toLowerCase().slice(0, 32) : 'paid',
+        timestamp: typeof r?.timestamp === 'string' ? r.timestamp.trim().slice(0, 64) : undefined,
+      })),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Import statement reconciliation error:', err);
+    res.status(500).json({ error: 'Could not reconcile merchant statement.' });
+  }
+});
+
+shopRouter.get('/admin/reconciliation/runs', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db.execute(sql`
+      SELECT id, reference, run_type, status, currency, discrepancy_count, high_severity_count,
+             summary_json, triggered_by_user_id, created_at
+      FROM reconciliation_runs
+      ORDER BY created_at DESC
+      LIMIT 50
+    `);
+    res.json({ runs: rows.rows || [] });
+  } catch (err) {
+    console.error('List reconciliation runs error:', err);
+    res.status(500).json({ error: 'Could not load reconciliation runs.' });
+  }
+});
+
+shopRouter.get('/admin/reconciliation/exceptions', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const statusRaw = cleanText(req.query.status, 16).toLowerCase();
+    const statusFilter = statusRaw === 'open' || statusRaw === 'resolved' ? statusRaw : '';
+    const sevRaw = cleanText(req.query.severity, 16).toLowerCase();
+    const severityFilter = ['high', 'medium', 'low'].includes(sevRaw) ? sevRaw : '';
+
+    const rows = await db.execute(sql`
+      SELECT id, reference, run_id, exception_code, severity, entity_type, entity_id,
+             order_reference, provider_reference, expected_usd, actual_usd, currency,
+             detail, status, resolved_by_user_id, resolution_note, created_at, resolved_at
+      FROM reconciliation_exceptions
+      WHERE (${statusFilter} = '' OR status = ${statusFilter})
+        AND (${severityFilter} = '' OR severity = ${severityFilter})
+      ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END,
+               CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+               created_at DESC
+      LIMIT 150
+    `);
+    res.json({ exceptions: rows.rows || [] });
+  } catch (err) {
+    console.error('List reconciliation exceptions error:', err);
+    res.status(500).json({ error: 'Could not load reconciliation exceptions.' });
+  }
+});
+
+shopRouter.post('/admin/reconciliation/exceptions/:id/resolve', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const exceptionId = Number(req.params.id);
+    if (!Number.isInteger(exceptionId) || exceptionId <= 0) {
+      return res.status(400).json({ error: 'Invalid exception ID.' });
+    }
+    const result = await resolveReconciliationException({
+      exceptionId,
+      adminUserId: req.dbUser!.id,
+      resolutionNote: String(req.body?.resolutionNote || ''),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json({ exception: result.exception });
+  } catch (err) {
+    console.error('Resolve reconciliation exception error:', err);
+    res.status(500).json({ error: 'Could not resolve reconciliation exception.' });
+  }
+});
+
+
+
+
+

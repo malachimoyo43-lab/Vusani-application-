@@ -73,7 +73,7 @@ test('Phase 05 (Claude M2): listing creation rejects unknown fields and order ca
   );
   assert.match(cancelBlock, /db\.transaction/);
   assert.match(cancelBlock, /inArray\(marketplaceOrders\.status,\s*\['new',\s*'awaiting_payment',\s*'paid',\s*'preparing'\]\)/);
-  assert.match(cancelBlock, /stock:\s*sql`\$\{marketplaceListings\.stock\} \+ \$\{updated\.quantity\}`/);
+  assert.match(cancelBlock, /restoreOrderStockTx\(tx,/);
 });
 
 test('Phase 07 & 08 (Claude H2): full-ledger SQL SUM balance, strict payout verification + audit logging, and Mukando invite linking', () => {

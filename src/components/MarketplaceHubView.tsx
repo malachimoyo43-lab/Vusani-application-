@@ -49,6 +49,8 @@ import { ProductDetailSheet, type MarketplaceProduct } from './ProductDetailShee
 import { AddProductSheet } from './AddProductSheet.tsx';
 import { ShopRailView, type ShopfrontStyle } from './ShopRailView.tsx';
 import { MyShopSellerView } from './MyShopSellerView.tsx';
+import { OrderEscrowSheet } from './OrderEscrowSheet.tsx';
+import { AdminOperationsConsole } from './AdminOperationsConsole.tsx';
 
 export type MarketplaceSubTab = 'listings' | 'orders' | 'payments' | string;
 
@@ -98,6 +100,7 @@ const CATEGORY_CHIPS: Array<CategoryNavItem<(typeof CATEGORIES)[number]>> = [
 ];
 
 const STATUS_LABELS: Record<string, string> = {
+  awaiting_payment: 'Awaiting payment',
   new: 'Paid',
   paid: 'Paid',
   preparing: 'Preparing',
@@ -107,6 +110,9 @@ const STATUS_LABELS: Record<string, string> = {
   on_the_way: 'On the way',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
+  expired: 'Expired',
+  refund_flagged: 'Refund review',
+  refunded: 'Refunded',
 };
 
 const ORDER_STEPS = ['paid', 'preparing', 'ready_for_pickup', 'picked_up', 'on_the_way', 'delivered'];
@@ -194,8 +200,26 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
   const [addOrigin, setAddOrigin] = useState<string>('50% 80%');
   const [editingProduct, setEditingProduct] = useState<ProductRow | null>(null);
 
-  // Admin internal rider status dispatch (Admin only)
-  const [adminBusyOrderId, setAdminBusyOrderId] = useState<number | null>(null);
+  // Selected order for escrow, Paynow Express, 6-digit handover codes & dispute sheet
+  const [escrowSheetOrder, setEscrowSheetOrder] = useState<{ order: OrderRow; role: 'buyer' | 'seller' } | null>(null);
+  const [buyerRefunds, setBuyerRefunds] = useState<Array<{
+    id: number;
+    reference: string;
+    order_id: number;
+    amount_usd: number;
+    status: string;
+    reason?: string;
+    method?: string;
+  }>>([]);
+  const [sellerPayouts, setSellerPayouts] = useState<Array<{
+    id: number;
+    reference: string;
+    order_id: number;
+    amount_usd: number;
+    status: string;
+    method?: string;
+    destination_phone_masked?: string;
+  }>>([]);
 
   const subtleBorder = 'var(--border)';
 
@@ -233,6 +257,14 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       setOrders(Array.isArray(res?.orders) ? res.orders : []);
       if (res?.sellerStats) setSellerStats(res.sellerStats);
       if (typeof res?.deliveryFeeUsd === 'number') setDeliveryFee(res.deliveryFeeUsd);
+      void apiFetch<{ refunds?: any[] }>('/api/buyer/refunds')
+        .then((r) => setBuyerRefunds(Array.isArray(r?.refunds) ? r.refunds : []))
+        .catch(() => setBuyerRefunds([]));
+      if (isSeller) {
+        void apiFetch<{ payouts?: any[] }>('/api/seller/payouts')
+          .then((p) => setSellerPayouts(Array.isArray(p?.payouts) ? p.payouts : []))
+          .catch(() => setSellerPayouts([]));
+      }
       try {
         window.localStorage.setItem('vusani_cache_marketplace', JSON.stringify(nextListings.slice(0, 40)));
       } catch {
@@ -254,7 +286,7 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       setSlowNotice(false);
       setLoading(false);
     }
-  }, []);
+  }, [isSeller]);
 
   // Auto-sync queued offline orders when connectivity returns
   useEffect(() => {
@@ -487,22 +519,6 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
       await loadMarketplace();
     } catch (err: any) {
       notify(err?.message || 'Could not update order.', 'error');
-    }
-  };
-
-  const handleAdminDispatch = async (orderId: number, nextStatus: 'picked_up' | 'on_the_way' | 'delivered') => {
-    setAdminBusyOrderId(orderId);
-    try {
-      await apiFetch(`/api/marketplace/orders/${orderId}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      notify(`Order #${orderId} marked ${STATUS_LABELS[nextStatus]}.`, 'success');
-      await loadMarketplace();
-    } catch (err: any) {
-      notify(err?.message || 'Dispatch update failed.', 'error');
-    } finally {
-      setAdminBusyOrderId(null);
     }
   };
 
@@ -887,9 +903,55 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                           );
                         })}
                       </div>
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
+                        <GhostButton
+                          compact
+                          onClick={() => setEscrowSheetOrder({ order: o, role: 'buyer' })}
+                        >
+                          {o.status === 'awaiting_payment'
+                            ? 'Pay now (USD)'
+                            : 'Delivery code & escrow'}
+                        </GhostButton>
+                      </div>
                     </div>
                   );
                 })}
+                </div>
+              )}
+
+              {buyerRefunds.length > 0 && (
+                <div className="pt-4 space-y-2" style={{ borderTop: '1px solid var(--border)' }}>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                    My refunds
+                  </p>
+                  {buyerRefunds.map((rf, idx) => (
+                    <div
+                      key={rf.id}
+                      className="py-2 flex items-center justify-between gap-2 text-[14px]"
+                      style={{
+                        borderBottom: idx < buyerRefunds.length - 1 ? '1px solid var(--border)' : 'none',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium truncate" style={{ color: c.text }}>
+                          Order #{rf.order_id} · {rf.reference}
+                        </p>
+                        {rf.reason && (
+                          <p className="text-[12px] truncate" style={{ color: c.grey }}>
+                            {rf.reason}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-semibold tabular-nums" style={{ color: c.text }}>
+                          {money(rf.amount_usd)} USD
+                        </p>
+                        <p className="text-[12px]" style={{ color: c.primary }}>
+                          {rf.status.replace(/_/g, ' ')}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </motion.div>
@@ -972,6 +1034,12 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
                             Vusani internal rider handles pickup and delivery.
                           </p>
                         )}
+                        <GhostButton
+                          compact
+                          onClick={() => setEscrowSheetOrder({ order: o, role: 'seller' })}
+                        >
+                          Pickup code & escrow
+                        </GhostButton>
                         <GhostButton compact onClick={() => navigate('/studios?tool=finance&sub=invoices')}>
                           Make Invoice
                         </GhostButton>
@@ -1020,57 +1088,57 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
               <p className="text-[13px] leading-[19px]" style={{ color: c.grey }}>
                 Example: Product $10.00 + Delivery $2.00 = $12.00 paid. Seller receives product money + $0.20 delivery bonus. Vusani keeps $1.80.
               </p>
+
+              <div className="pt-4 space-y-2" style={{ borderTop: '1px solid var(--border)' }}>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
+                  Payout history
+                </p>
+                {sellerPayouts.length === 0 ? (
+                  <p className="text-[14px]" style={{ color: c.grey }}>
+                    No payouts recorded yet. Completed deliveries appear here once verified.
+                  </p>
+                ) : (
+                  sellerPayouts.map((sp, idx) => (
+                    <div
+                      key={sp.id}
+                      className="py-2.5 flex items-center justify-between gap-2 text-[14px]"
+                      style={{
+                        borderBottom: idx < sellerPayouts.length - 1 ? '1px solid var(--border)' : 'none',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium truncate" style={{ color: c.text }}>
+                          Order #{sp.order_id} · {sp.reference}
+                        </p>
+                        <p className="text-[12px]" style={{ color: c.grey }}>
+                          {sp.method}
+                          {sp.destination_phone_masked ? ` · ${sp.destination_phone_masked}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-semibold tabular-nums" style={{ color: c.text }}>
+                          {money(sp.amount_usd)} USD
+                        </p>
+                        <p className="text-[12px]" style={{ color: sp.status === 'paid' ? c.grey : c.primary }}>
+                          {sp.status.replace(/_/g, ' ')}
+                        </p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </motion.div>
           )}
           </AnimatePresence>
         </div>
       )}
 
-      {/* =========================== ADMIN DISPATCH VIEW (Admin only) =========================== */}
+      {/* =========================== ADMIN OPERATIONS VIEW (Admin only) =========================== */}
       {isAdmin && (
-        <div className="space-y-4">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: c.grey }}>
-            Internal Rider Dispatch
-          </p>
-          {orders.length === 0 ? (
-            <EmptyState
-              icon={Package}
-              title="No active orders"
-              description="Orders awaiting rider dispatch will appear here."
-            />
-          ) : (
-            <div className="space-y-4">
-              {orders.map((o) => (
-                <div
-                  key={o.id}
-                  className="flex flex-wrap items-center justify-between gap-2 text-[12px]"
-                >
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-semibold truncate" style={{ color: c.text }}>
-                      #{o.id} · {o.listingTitle} × {o.quantity}
-                    </p>
-                    <p style={{ color: c.grey }}>
-                      Status: {STATUS_LABELS[o.status] || o.status}
-                      {o.deliveryAddress ? ` · ${o.deliveryAddress}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {(['picked_up', 'on_the_way', 'delivered'] as const).map((st) => (
-                      <GhostButton
-                        key={st}
-                        compact
-                        disabled={adminBusyOrderId === o.id}
-                        onClick={() => handleAdminDispatch(o.id, st)}
-                      >
-                        {STATUS_LABELS[st]}
-                      </GhostButton>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <AdminOperationsConsole
+          orders={orders}
+          onRefreshOrders={() => void loadMarketplace()}
+        />
       )}
 
       {/* ==================== PRODUCT DETAIL SHEET (Buyers only) ==================== */}
@@ -1217,6 +1285,16 @@ export const MarketplaceHubView: React.FC<{ initialTab?: MarketplaceSubTab }> = 
           setEditingProduct(null);
         }}
         onSaved={() => {
+          void loadMarketplace();
+        }}
+      />
+      {/* ==================== ORDER ESCROW, PAYNOW & CODE SHEET ==================== */}
+      <OrderEscrowSheet
+        order={escrowSheetOrder?.order || null}
+        role={escrowSheetOrder?.role || 'buyer'}
+        open={Boolean(escrowSheetOrder)}
+        onClose={() => setEscrowSheetOrder(null)}
+        onUpdated={() => {
           void loadMarketplace();
         }}
       />

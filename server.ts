@@ -16,6 +16,9 @@ import { verifyDatabaseIntegrity } from './src/db/migrationVerifier.ts';
 import { getSessionSecret } from './src/lib/session.ts';
 import { attachRequestId, logStructured } from './src/server/observability.ts';
 import { startScheduledReconciliationJob } from './src/server/reconciliationService.ts';
+import { startOrderExpiryJob } from './src/server/paymentService.ts';
+import { startEscrowReleaseJob } from './src/server/escrowService.ts';
+import { startMarketplaceReconciliationJob } from './src/server/marketplaceReconciliationService.ts';
 import {
   blockPrototypePollution,
   createRateLimiter,
@@ -237,6 +240,9 @@ async function startServer() {
   }
 
   startScheduledReconciliationJob();
+  startOrderExpiryJob();
+  startEscrowReleaseJob();
+  startMarketplaceReconciliationJob();
 
   app.listen(PORT, '0.0.0.0', () => {
     logStructured('info', 'Vusani Business Assistant server started', {

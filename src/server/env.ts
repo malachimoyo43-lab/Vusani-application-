@@ -40,6 +40,7 @@ export const env = {
   PAYNOW_INTEGRATION_ID: readEnv('PAYNOW_INTEGRATION_ID'),
   PAYNOW_INTEGRATION_KEY: readEnv('PAYNOW_INTEGRATION_KEY'),
   PAYNOW_RETURN_URL: readEnv('PAYNOW_RETURN_URL'),
+  PAYNOW_INNBUCKS_ENABLED: readEnv('PAYNOW_INNBUCKS_ENABLED') === 'true',
 
   // Payout Provider (EcoCash / Mukuru cashout API - server-only)
   PAYOUT_API_URL: readEnv('PAYOUT_API_URL'),
