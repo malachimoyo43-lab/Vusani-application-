@@ -22,6 +22,8 @@ export interface ReconciliationDiscrepancy {
     | 'PAYOUT_RECONCILIATION_REQUIRED'
     | 'DUPLICATE_LEDGER_REFERENCE'
     | 'STALE_PENDING_MUKANDO_CONTRIBUTION'
+    | 'MUKANDO_AMOUNT_MISMATCH'
+    | 'MUKANDO_CONTRIBUTION_REVERSED'
     | 'STALE_PENDING_WITHDRAWAL';
   severity: 'high' | 'medium' | 'low';
   reference: string;
@@ -71,6 +73,7 @@ export async function runFinancialReconciliationReport(opts?: {
     verifiedOrdersWithoutLedger,
     stalePendingOrders,
     stalePendingContributions,
+    flaggedMukandoContributions,
     stalePendingWithdrawals,
   ] = await Promise.all([
     db
@@ -159,6 +162,16 @@ export async function runFinancialReconciliationReport(opts?: {
       .limit(50),
     db
       .select({
+        reference: mukandoContributions.reference,
+        amountUsd: mukandoContributions.amountUsd,
+        status: mukandoContributions.status,
+        mismatchReason: mukandoContributions.mismatchReason,
+      })
+      .from(mukandoContributions)
+      .where(eq(mukandoContributions.reviewRequired, true))
+      .limit(50),
+    db
+      .select({
         id: withdrawals.id,
         amountUsd: withdrawals.amountUsd,
       })
@@ -203,6 +216,15 @@ export async function runFinancialReconciliationReport(opts?: {
       reference: row.reference || 'unknown-contribution',
       amountUsd: Number(row.amountUsd || 0),
       detail: `Mukando contribution has remained PENDING for more than ${staleMinutes} minutes.`,
+    });
+  }
+  for (const row of flaggedMukandoContributions) {
+    discrepancies.push({
+      code: row.status === 'REVERSED' ? 'MUKANDO_CONTRIBUTION_REVERSED' : 'MUKANDO_AMOUNT_MISMATCH',
+      severity: 'high',
+      reference: row.reference || 'unknown-contribution',
+      amountUsd: Number(row.amountUsd || 0),
+      detail: row.mismatchReason || `Mukando contribution flagged as ${row.status} and requires staff review.`,
     });
   }
   for (const row of stalePendingWithdrawals) {

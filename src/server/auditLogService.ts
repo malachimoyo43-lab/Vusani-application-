@@ -15,6 +15,7 @@ export interface AuditEventInput {
   entityType: string;
   entityId: string | number;
   reference?: string;
+  currency?: string;
   details?: Record<string, unknown>;
 }
 

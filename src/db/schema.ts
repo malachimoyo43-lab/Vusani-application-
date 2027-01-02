@@ -691,6 +691,9 @@ export const mukandoGroupMembers = pgTable(
     memberUserId: integer('member_user_id').references(() => users.id, { onDelete: 'set null' }),
     memberRef: text('member_ref').notNull(),
     role: text('role').notNull().default('member'),
+    membershipStatus: text('membership_status').notNull().default('active'), // active | pending_leave | removed
+    missedCount: integer('missed_count').notNull().default(0),
+    pendingRemovalReview: boolean('pending_removal_review').notNull().default(false),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [uniqueIndex('mukando_group_member_ref_idx').on(t.groupId, t.memberRef)]
@@ -705,9 +708,10 @@ export const walletLedger = pgTable(
       .notNull(),
     groupId: text('group_id'),
     cycleNumber: integer('cycle_number'),
-    type: text('type').notNull(), // CONTRIBUTION | PAYOUT | FEE | REFUND
+    type: text('type').notNull(), // CONTRIBUTION | PAYOUT | FEE | REFUND | REVERSAL
     direction: text('direction').notNull(), // CREDIT | DEBIT
     amountUsd: real('amount_usd').notNull(),
+    currency: text('currency').notNull().default('USD'),
     reference: text('reference').notNull(),
     metadataJson: jsonb('metadata_json').notNull().default({}),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -725,13 +729,22 @@ export const mukandoContributions = pgTable(
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
     amountUsd: real('amount_usd').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    receivedAmountUsd: real('received_amount_usd'),
+    providerCurrency: text('provider_currency').default('USD'),
+    providerReference: text('provider_reference').default(''),
+    mismatchReason: text('mismatch_reason').default(''),
+    isLate: boolean('is_late').notNull().default(false),
+    reviewRequired: boolean('review_required').notNull().default(false),
+    reversedAt: timestamp('reversed_at'),
     reference: text('reference').unique(),
-    status: text('status').notNull().default('PENDING'), // PENDING | PAID | FAILED
+    status: text('status').notNull().default('PENDING'), // PENDING | PAID | FAILED | AMOUNT_MISMATCH | REVERSED | MISSED
     method: text('method').notNull().default('ecocash'),
     phone: text('phone').default(''),
     pollUrl: text('poll_url').default(''),
     paidAt: timestamp('paid_at'),
     idempotencyKey: text('idempotency_key').unique(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [uniqueIndex('mukando_contrib_unique_idx').on(t.groupId, t.cycleNumber, t.memberUserId)]
@@ -748,17 +761,113 @@ export const mukandoPayouts = pgTable(
       .notNull(),
     amountUsd: real('amount_usd').notNull(),
     grossAmountUsd: real('gross_amount_usd').notNull().default(0),
-    feeUsd: real('fee_usd').notNull().default(0.02),
+    feeUsd: real('fee_usd').notNull().default(0),
+    currency: text('currency').notNull().default('USD'),
+    payoutType: text('payout_type').notNull().default('round'), // round | late_batch
+    shortfallApplied: boolean('shortfall_applied').notNull().default(false),
+    isFrozen: boolean('is_frozen').notNull().default(false),
+    freezeReason: text('freeze_reason').default(''),
+    preparedByUserId: integer('prepared_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    approvedByUserId: integer('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    dueWindowAt: timestamp('due_window_at'),
+    paidAt: timestamp('paid_at'),
     reference: text('reference').unique(),
     receiverPhone: text('receiver_phone').default(''),
     providerReference: text('provider_reference').default(''),
     attempts: integer('attempts').notNull().default(0),
     lastError: text('last_error').default(''),
-    status: text('status').notNull().default('QUEUED'), // QUEUED | SENDING | SENT | FAILED
+    status: text('status').notNull().default('QUEUED'), // QUEUED | SENDING | SENT | FAILED | FROZEN | RECONCILIATION_REQUIRED
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [uniqueIndex('mukando_payout_unique_idx').on(t.groupId, t.cycleNumber)]
+);
+
+export interface MukandoRoundMemberSnapshot {
+  memberId: number;
+  memberUserId: number | null;
+  memberRef: string;
+  role: string;
+  position: number;
+}
+
+export const mukandoRounds = pgTable(
+  'mukando_rounds',
+  {
+    id: serial('id').primaryKey(),
+    groupId: text('group_id').notNull(),
+    cycleNumber: integer('cycle_number').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    amountUsd: real('amount_usd').notNull(),
+    membersSnapshotJson: jsonb('members_snapshot_json')
+      .$type<MukandoRoundMemberSnapshot[]>()
+      .notNull()
+      .default([]),
+    recipientUserId: integer('recipient_user_id').references(() => users.id, { onDelete: 'set null' }),
+    recipientRef: text('recipient_ref').notNull().default(''),
+    deadlineAt: timestamp('deadline_at').notNull(),
+    status: text('status').notNull().default('open'), // open | complete | shortfall | closed | frozen
+    expectedCount: integer('expected_count').notNull().default(0),
+    paidCount: integer('paid_count').notNull().default(0),
+    collectedUsd: real('collected_usd').notNull().default(0),
+    shortfallUsd: real('shortfall_usd').notNull().default(0),
+    missedMemberIdsJson: jsonb('missed_member_ids_json').$type<number[]>().notNull().default([]),
+    isFrozen: boolean('is_frozen').notNull().default(false),
+    freezeReason: text('freeze_reason').default(''),
+    closedAt: timestamp('closed_at'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('mukando_round_group_cycle_idx').on(t.groupId, t.cycleNumber)]
+);
+
+export const mukandoLateBatches = pgTable(
+  'mukando_late_batches',
+  {
+    id: serial('id').primaryKey(),
+    groupId: text('group_id').notNull(),
+    originalCycleNumber: integer('original_cycle_number').notNull(),
+    recipientUserId: integer('recipient_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    recipientRef: text('recipient_ref').notNull().default(''),
+    currency: text('currency').notNull().default('USD'),
+    contributionIdsJson: jsonb('contribution_ids_json').$type<number[]>().notNull().default([]),
+    grossAmountUsd: real('gross_amount_usd').notNull().default(0),
+    feeUsd: real('fee_usd').notNull().default(0),
+    netAmountUsd: real('net_amount_usd').notNull().default(0),
+    oldestPaidAt: timestamp('oldest_paid_at').notNull(),
+    dueWindowAt: timestamp('due_window_at').notNull(),
+    status: text('status').notNull().default('ACCUMULATING'), // ACCUMULATING | READY_NEXT_WINDOW | QUEUED_PAYOUT | PAID | FROZEN
+    linkedPayoutId: integer('linked_payout_id'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('mukando_late_batch_lookup_idx').on(t.groupId, t.originalCycleNumber, t.recipientUserId),
+  ]
+);
+
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: serial('id').primaryKey(),
+    actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    actorRole: text('actor_role').notNull().default('system'),
+    action: text('action').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    reference: text('reference').default(''),
+    currency: text('currency').notNull().default('USD'),
+    detailsJson: jsonb('details_json').notNull().default({}),
+    prevHash: text('prev_hash').notNull(),
+    eventHash: text('event_hash').notNull().unique(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('idx_audit_events_entity').on(t.entityType, t.entityId),
+    index('idx_audit_events_created').on(t.createdAt),
+  ]
 );
 
 export const blockedUsers = pgTable(

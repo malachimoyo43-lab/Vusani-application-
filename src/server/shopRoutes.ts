@@ -734,8 +734,14 @@ shopRouter.post('/credits/spend', requireAuth, async (req: AuthRequest, res: Res
   }
 });
 
-/** 13. Atomic Mukando Cycle Contributions & Payouts (unique constraints stop double payout) */
+/** 13. Atomic Mukando Cycle Contributions & Payouts (USD only, no cut, unique constraints stop double payout) */
 shopRouter.post('/mukando/contributions', requireAuth, requireVerifiedAccount, async (req: AuthRequest, res: Response) => {
+  if (hasForbiddenPinField(req.body)) {
+    return res.status(400).json({ error: 'Never enter or send a mobile money PIN to Vusani.' });
+  }
+  if (req.body?.currency && String(req.body.currency).trim().toUpperCase() !== 'USD') {
+    return res.status(400).json({ error: 'Mukando accepts USD only in v1.' });
+  }
   const groupId = cleanText(req.body?.groupId, 80);
   const groupIdNum = Number(groupId);
   const cycleNumber = Math.floor(Number(req.body?.cycleNumber || 1));
@@ -765,8 +771,8 @@ shopRouter.post('/mukando/contributions', requireAuth, requireVerifiedAccount, a
     const amountUsd = roundMoney(Number(groupRow.contribution_usd || 0));
     const reference = `VUSANI-${Date.now()}-${req.dbUser!.id}`;
     const ins = await db.execute(sql`
-      INSERT INTO mukando_contributions (group_id, cycle_number, member_user_id, amount_usd, reference, status, idempotency_key)
-      VALUES (${String(groupRow.id)}, ${cycleNumber}, ${req.dbUser!.id}, ${amountUsd}, ${reference}, 'PENDING', ${idempotencyKey})
+      INSERT INTO mukando_contributions (group_id, cycle_number, member_user_id, amount_usd, currency, reference, status, idempotency_key)
+      VALUES (${String(groupRow.id)}, ${cycleNumber}, ${req.dbUser!.id}, ${amountUsd}, 'USD', ${reference}, 'PENDING', ${idempotencyKey})
       ON CONFLICT (group_id, cycle_number, member_user_id) DO NOTHING
       RETURNING *
     `);
@@ -804,20 +810,20 @@ shopRouter.post('/mukando/payouts', requireAuth, requireAdmin, async (req: AuthR
     const expectedCount = Number((memberAgg.rows?.[0] as any)?.expected_count || 0);
     const paidCount = Number((paidAgg.rows?.[0] as any)?.paid_count || 0);
     const poolTotal = roundMoney(Number((paidAgg.rows?.[0] as any)?.pool_total || 0));
-    if (expectedCount < 2 || paidCount < expectedCount || poolTotal <= 0.02) {
+    if (expectedCount < 2 || paidCount < expectedCount || poolTotal <= 0) {
       return res.status(409).json({
         error: `Group round incomplete (${paidCount}/${expectedCount} paid). Cannot queue payout yet.`,
       });
     }
-    const feeUsd = 0.02;
-    const netAmountUsd = roundMoney(poolTotal - feeUsd);
+    const feeUsd = 0;
+    const netAmountUsd = roundMoney(poolTotal);
     const recipientUserId = Number(req.body?.recipientUserId || req.dbUser!.id);
     const payoutRef = `VUSPAY-${groupId}-${cycleNumber}-${Date.now()}`;
     const ins = await db.execute(sql`
       INSERT INTO mukando_payouts (
-        group_id, cycle_number, recipient_user_id, gross_amount_usd, fee_usd, amount_usd, reference, status
+        group_id, cycle_number, recipient_user_id, gross_amount_usd, fee_usd, amount_usd, currency, reference, status
       )
-      VALUES (${groupId}, ${cycleNumber}, ${recipientUserId}, ${poolTotal}, ${feeUsd}, ${netAmountUsd}, ${payoutRef}, 'QUEUED')
+      VALUES (${groupId}, ${cycleNumber}, ${recipientUserId}, ${poolTotal}, ${feeUsd}, ${netAmountUsd}, 'USD', ${payoutRef}, 'QUEUED')
       ON CONFLICT (group_id, cycle_number) DO NOTHING
       RETURNING *
     `);

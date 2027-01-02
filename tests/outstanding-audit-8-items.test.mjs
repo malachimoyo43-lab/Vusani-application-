@@ -9,7 +9,10 @@ test('Item 1: authoritative financial ledger implements double-entry, immutable 
   assert.match(ledger, /export async function recordReversingEntry/);
   assert.match(ledger, /onConflictDoNothing\(\)/);
 
-  const mukando = fs.readFileSync('src/server/mukandoMoneyRoutes.ts', 'utf8');
+  const mukando =
+    fs.readFileSync('src/server/mukandoMoneyRoutes.ts', 'utf8') +
+    '\n' +
+    fs.readFileSync('src/server/mukandoPaymentService.ts', 'utf8');
   assert.match(mukando, /mukando_contribution_credit/);
   assert.match(mukando, /mukando_payout_debit/);
   assert.match(mukando, /mukando_fee_revenue/);

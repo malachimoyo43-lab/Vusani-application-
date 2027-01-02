@@ -5,7 +5,7 @@ export const MUKANDO_GROUPS_KEY = 'vusani_mukando_groups';
 export const MUKANDO_PAYMENTS_KEY = 'vusani_mukando_payments';
 export const EMERGENCY_FUND_KEY = 'vusani_emergency_fund';
 
-export const MUKANDO_SAFETY_FEE_RATE = 0.0002; // 0.02% Vusani Safety Fee ($0.02 per $100)
+export const MUKANDO_SAFETY_FEE_RATE = 0; // Launch rule: No Vusani cut on Mukando ($0.00 fee)
 
 export interface MukandoGroup {
   id: string;
@@ -105,11 +105,11 @@ export function contributeToMukando(
       date: new Date().toISOString(),
     });
 
-    // When every member has contributed, Vusani automatically pays out the full pool minus 0.02% safety fee!
+    // When every member has contributed, record payout preview with $0.00 Vusani fee.
     if (updatedPaid.length >= g.members.length) {
       const gross = newPool;
-      const feeUsd = Number(Math.max(0.01, gross * MUKANDO_SAFETY_FEE_RATE).toFixed(2));
-      const netUsd = Number((gross - feeUsd).toFixed(2));
+      const feeUsd = 0;
+      const netUsd = Number(gross.toFixed(2));
       const recipient = g.members[g.payoutIndex % g.members.length];
       autoPaidOut = { recipient, netUsd, feeUsd };
       return {

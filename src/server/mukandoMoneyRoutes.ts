@@ -7,7 +7,9 @@ import {
   mukandoContributions,
   mukandoGroupMembers,
   mukandoGroups,
+  mukandoLateBatches,
   mukandoPayouts,
+  mukandoRounds,
   walletLedger,
 } from '../db/schema.ts';
 import {
@@ -19,6 +21,19 @@ import {
 import { env } from './env.ts';
 import { recordDoubleEntry } from './ledger.ts';
 import {
+  MUKANDO_CURRENCY,
+  MUKANDO_VUSANI_FEE_USD,
+  closeMukandoRound,
+  computeNextPayoutWindow,
+  decideRemoveMukandoMember,
+  filterContributionsForViewer,
+  getOrCreateRoundSnapshotTx,
+  settleMukandoContributionStrict,
+  validateMukandoCurrency,
+  type SettleMukandoOutcome,
+} from './mukandoPaymentService.ts';
+import { hasForbiddenPinField } from './paymentService.ts';
+import {
   isPaynowPaidStatus,
   isValidPaymentReference,
   normalizeZimPhone,
@@ -27,11 +42,10 @@ import {
   roundMoneyUsd,
   signPaynowFields,
   verifyExactUsdAmount,
-  verifyPaymentAmount,
   verifyPaynowSignature,
 } from './paynow.ts';
 
-export const MUKANDO_PAYOUT_FEE_USD = 0.02;
+export const MUKANDO_PAYOUT_FEE_USD = MUKANDO_VUSANI_FEE_USD;
 
 const ALLOWED_PAY_METHODS = new Set(['ecocash', 'onemoney', 'innbucks', 'paynow']);
 
@@ -66,7 +80,7 @@ async function loadGroupForMember(groupIdNum: number, userId: number) {
 }
 
 /**
- * Computes round completeness strictly from PAID contributions & group members.
+ * Computes round completeness strictly from PAID contributions & locked round snapshot (when present).
  */
 async function computeRoundStatus(groupIdStr: string, cycleNumber: number, tx: typeof db = db) {
   const groupIdNum = Number(groupIdStr);
@@ -82,6 +96,12 @@ async function computeRoundStatus(groupIdStr: string, cycleNumber: number, tx: t
         .orderBy(mukandoGroupMembers.id)
     : [];
 
+  const [snapshot] = await tx
+    .select()
+    .from(mukandoRounds)
+    .where(and(eq(mukandoRounds.groupId, groupIdStr), eq(mukandoRounds.cycleNumber, cycleNumber)))
+    .limit(1);
+
   const paidRows = await tx
     .select({
       memberUserId: mukandoContributions.memberUserId,
@@ -96,172 +116,62 @@ async function computeRoundStatus(groupIdStr: string, cycleNumber: number, tx: t
       )
     );
 
-  const expectedMembers = members.length;
+  const activeMembers = members.filter((m) => (m.membershipStatus || 'active') !== 'removed');
+  const expectedMembers = snapshot ? snapshot.expectedCount : activeMembers.length;
   const paidCount = paidRows.length;
   const poolTotalUsd = roundMoneyUsd(
     paidRows.reduce((sum, r) => sum + Number(r.amountUsd || 0), 0)
   );
+  const isFrozen = Boolean(snapshot?.isFrozen);
   const roundComplete = Boolean(
-    group && expectedMembers >= 2 && paidCount >= expectedMembers && poolTotalUsd > MUKANDO_PAYOUT_FEE_USD
+    group && !isFrozen && expectedMembers >= 2 && paidCount >= expectedMembers && poolTotalUsd > 0
   );
 
-  let nextRecipientUserId: number | null = null;
-  if (group && members.length > 0) {
-    const pick = members[(cycleNumber - 1) % members.length];
+  let nextRecipientUserId: number | null = snapshot?.recipientUserId ?? null;
+  if (!nextRecipientUserId && group && activeMembers.length > 0) {
+    const pick = activeMembers[(cycleNumber - 1) % activeMembers.length];
     nextRecipientUserId = pick?.memberUserId || group.ownerUserId;
   }
 
   return {
     group,
     members,
+    snapshot: snapshot || null,
     expectedMembers,
     paidCount,
     poolTotalUsd,
     roundComplete,
+    isFrozen,
     nextRecipientUserId,
   };
 }
 
 /**
- * Atomically settles a PAID Paynow Mukando contribution into wallet_ledger (idempotent).
- * Automatically queues 1 payout row once every member in the group round has paid.
+ * Atomically settles a Paynow Mukando contribution using hardened rules:
+ * USD-only, exact integer-cent match, mismatch hold/freeze, reversal freeze + offsetting ledger row,
+ * round snapshot check, late-batch routing to original recipient, $0 Vusani fee, NO auto-payout.
  */
 export async function settleMukandoContribution(params: {
   reference: string;
   paidAmountUsd?: number;
+  currency?: string;
   providerStatus: string;
+  providerReference?: string;
   rawPayload?: Record<string, unknown>;
+  now?: Date;
 }): Promise<{
-  outcome: 'not_found' | 'duplicate' | 'amount_mismatch' | 'failed' | 'paid' | 'ignored';
+  outcome: SettleMukandoOutcome;
+  isLate?: boolean;
+  frozen?: boolean;
   payoutQueued?: boolean;
+  lateBatchId?: number | null;
 }> {
-  const reference = params.reference.trim();
   const normalizedStatus = params.providerStatus.trim().toLowerCase();
-
-  const [existing] = await db
-    .select()
-    .from(mukandoContributions)
-    .where(eq(mukandoContributions.reference, reference))
-    .limit(1);
-
-  if (!existing) {
-    return { outcome: 'not_found' };
-  }
-
-  if (existing.status === 'PAID') {
-    return { outcome: 'duplicate' };
-  }
-
-  if (normalizedStatus === 'cancelled' || normalizedStatus === 'failed') {
-    await db
-      .update(mukandoContributions)
-      .set({ status: 'FAILED' })
-      .where(
-        and(
-          eq(mukandoContributions.id, existing.id),
-          eq(mukandoContributions.status, 'PENDING')
-        )
-      );
-    return { outcome: 'failed' };
-  }
-
   if (!isPaynowPaidStatus(normalizedStatus)) {
-    return { outcome: 'ignored' };
+    // Delegate all non-paid statuses (failed, cancelled, reversed, awaiting, etc.) to strict handler.
+    return settleMukandoContributionStrict(params);
   }
-
-  if (
-    typeof params.paidAmountUsd !== 'number' ||
-    !Number.isFinite(params.paidAmountUsd) ||
-    !verifyExactUsdAmount(params.paidAmountUsd, existing.amountUsd)
-  ) {
-    return { outcome: 'amount_mismatch' };
-  }
-
-  return db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(mukandoContributions)
-      .set({
-        status: 'PAID',
-        paidAt: new Date(),
-      })
-      .where(
-        and(
-          eq(mukandoContributions.id, existing.id),
-          eq(mukandoContributions.status, 'PENDING')
-        )
-      )
-      .returning();
-
-    if (!updated) {
-      return { outcome: 'duplicate' as const };
-    }
-
-    await tx
-      .insert(walletLedger)
-      .values({
-        userId: updated.memberUserId,
-        groupId: updated.groupId,
-        cycleNumber: updated.cycleNumber,
-        type: 'CONTRIBUTION',
-        direction: 'CREDIT',
-        amountUsd: roundMoneyUsd(updated.amountUsd),
-        reference: updated.reference || reference,
-        metadataJson: {
-          source: 'paynow_webhook',
-          method: updated.method,
-          providerStatus: normalizedStatus,
-        },
-      })
-      .onConflictDoNothing();
-
-    await recordDoubleEntry(tx, {
-      userId: updated.memberUserId,
-      reference: updated.reference || reference,
-      creditEntryType: 'mukando_contribution_credit',
-      debitEntryType: 'mukando_contribution_clearing',
-      amountUsd: roundMoneyUsd(updated.amountUsd),
-      description: `Mukando group ${updated.groupId} cycle ${updated.cycleNumber} contribution`,
-      metadata: {
-        groupId: updated.groupId,
-        cycleNumber: updated.cycleNumber,
-        source: 'paynow_webhook',
-        method: updated.method,
-      },
-    });
-
-    // Check whether all group members have paid this cycle; if so, queue one payout atomically.
-    const round = await computeRoundStatus(
-      updated.groupId,
-      updated.cycleNumber,
-      tx as unknown as typeof db
-    );
-
-    let payoutQueued = false;
-    if (round.roundComplete && round.nextRecipientUserId) {
-      const feeUsd = MUKANDO_PAYOUT_FEE_USD;
-      const netAmountUsd = roundMoneyUsd(round.poolTotalUsd - feeUsd);
-      if (netAmountUsd > 0) {
-        const payoutRef = `VUSPAY-${updated.groupId}-${updated.cycleNumber}-${Date.now()}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
-        const [queued] = await tx
-          .insert(mukandoPayouts)
-          .values({
-            groupId: updated.groupId,
-            cycleNumber: updated.cycleNumber,
-            recipientUserId: round.nextRecipientUserId,
-            amountUsd: netAmountUsd,
-            grossAmountUsd: round.poolTotalUsd,
-            feeUsd,
-            reference: payoutRef,
-            status: 'QUEUED',
-          })
-          .onConflictDoNothing()
-          .returning();
-        payoutQueued = Boolean(queued);
-      }
-    }
-
-    return { outcome: 'paid' as const, payoutQueued };
-  });
+  return settleMukandoContributionStrict(params);
 }
 
 const router = Router();
@@ -285,6 +195,17 @@ router.post(
       : 'ecocash';
     const cleanPhone = normalizeZimPhone(req.body?.phone);
 
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({
+        error: 'Never enter or send your mobile money PIN. Approve the prompt directly on your phone.',
+      });
+    }
+
+    const currencyCheck = validateMukandoCurrency(req.body?.currency);
+    if (!currencyCheck.ok) {
+      return res.status(400).json({ error: currencyCheck.error });
+    }
+
     if (!Number.isInteger(groupIdNum) || groupIdNum <= 0 || !Number.isInteger(cycleNumber) || cycleNumber <= 0) {
       return res.status(400).json({ error: 'Valid groupId and cycleNumber are required.' });
     }
@@ -306,8 +227,26 @@ router.post(
       }
 
       const groupIdStr = String(access.group.id);
-      // Authoritative contribution amount comes from the DB group, never from client input.
-      const amountUsd = roundMoneyUsd(access.group.contributionUsd);
+      // Ensure round snapshot exists so membership changes only affect NEXT cycle.
+      const snap = await db.transaction((tx) =>
+        getOrCreateRoundSnapshotTx(tx, access.group.id, cycleNumber)
+      );
+      const memberRecord = access.members.find((m) => m.memberUserId === user.id);
+      const inSnapshot = Boolean(
+        snap?.round?.membersSnapshotJson?.some((m) => m.memberUserId === user.id)
+      );
+      if (
+        memberRecord &&
+        (memberRecord.membershipStatus || 'active') === 'removed' &&
+        !inSnapshot
+      ) {
+        return res.status(403).json({
+          error: 'You have been removed from future rounds of this Mukando group.',
+        });
+      }
+
+      // Authoritative contribution amount comes from the locked snapshot (or DB group), never client input.
+      const amountUsd = roundMoneyUsd(snap?.round?.amountUsd ?? access.group.contributionUsd);
 
       const [existing] = await db
         .select()
@@ -329,12 +268,20 @@ router.post(
         });
       }
 
-      // Never overwrite an active PENDING contribution's reference — a late webhook for the old prompt would return 404!
-      if (existing && existing.status === 'PENDING' && existing.pollUrl) {
+      if (existing && (existing.status === 'AMOUNT_MISMATCH' || existing.status === 'REVERSED')) {
         return res.status(409).json({
-          error: 'A payment prompt is already pending for this Mukando round. Complete or check it before starting a new one.',
+          error: 'This round contribution is under review. Do not retry until support clears it.',
           reference: existing.reference,
-          pollUrl: existing.pollUrl,
+          status: existing.status,
+        });
+      }
+
+      // Timeout recheck original: retry NEVER replaces ANY active PENDING contribution (even empty pollUrl).
+      if (existing && existing.status === 'PENDING') {
+        return res.status(409).json({
+          error: 'A payment prompt is already pending for this Mukando round. Recheck its status instead of starting a new one.',
+          reference: existing.reference,
+          pollUrl: existing.pollUrl || null,
           status: 'PENDING',
         });
       }
@@ -360,15 +307,17 @@ router.post(
           .set({
             reference,
             amountUsd,
+            currency: MUKANDO_CURRENCY,
             status: 'PENDING',
             method: payMethod,
             phone: cleanPhone,
             pollUrl: '',
+            updatedAt: new Date(),
           })
           .where(
             and(
               eq(mukandoContributions.id, existing.id),
-              or(eq(mukandoContributions.status, 'FAILED'), and(eq(mukandoContributions.status, 'PENDING'), eq(mukandoContributions.pollUrl, '')))
+              or(eq(mukandoContributions.status, 'FAILED'), eq(mukandoContributions.status, 'MISSED'))
             )
           )
           .returning({ id: mukandoContributions.id });
@@ -388,6 +337,7 @@ router.post(
             cycleNumber,
             memberUserId: user.id,
             amountUsd,
+            currency: MUKANDO_CURRENCY,
             reference,
             status: 'PENDING',
             method: payMethod,
@@ -479,6 +429,7 @@ router.post(
 
       return res.status(gatewayConfigured ? 201 : 202).json({
         reference,
+        currency: MUKANDO_CURRENCY,
         status: 'PENDING',
         amount: amountUsd,
         cycleNumber,
@@ -571,7 +522,9 @@ router.post(
       const settled = await settleMukandoContribution({
         reference,
         paidAmountUsd,
+        currency: fields.currency || 'USD',
         providerStatus: pnStatus,
+        providerReference: fields.paynowreference,
         rawPayload: fields,
       });
 
@@ -579,12 +532,21 @@ router.post(
         return res.json({
           paid: true,
           status: 'PAID',
-          payoutQueued: Boolean(settled.payoutQueued),
+          currency: MUKANDO_CURRENCY,
+          isLate: Boolean(settled.isLate),
+          lateBatchId: settled.lateBatchId ?? null,
+          payoutQueued: false,
           reference,
         });
       }
+      if (settled.outcome === 'currency_mismatch') {
+        return res.status(400).json({ paid: false, status: 'AMOUNT_MISMATCH', error: 'Unsupported payment currency. USD only in v1.' });
+      }
       if (settled.outcome === 'amount_mismatch') {
-        return res.status(400).json({ paid: false, status: 'PENDING', error: 'Reported payment amount did not match.' });
+        return res.status(400).json({ paid: false, status: 'AMOUNT_MISMATCH', error: 'Reported payment amount did not match. Held for staff review.' });
+      }
+      if (settled.outcome === 'reversed') {
+        return res.json({ paid: false, status: 'REVERSED', frozen: true, error: 'Payment was reversed. Round and payout are frozen for review.' });
       }
       if (settled.outcome === 'failed') {
         return res.json({ paid: false, status: 'FAILED', error: 'Payment was cancelled or failed. No money moved.' });
@@ -623,10 +585,6 @@ router.post(
       const paidAmountUsd = amountRaw !== undefined ? Number(amountRaw) : undefined;
       const currencyRaw = body.currency !== undefined ? String(body.currency).trim().toUpperCase() : 'USD';
 
-      if (currencyRaw && currencyRaw !== 'USD') {
-        return res.status(400).send('Unsupported currency');
-      }
-
       if (!isValidPaymentReference(reference)) {
         return res.status(400).send('Invalid reference');
       }
@@ -634,12 +592,17 @@ router.post(
       const result = await settleMukandoContribution({
         reference,
         paidAmountUsd,
+        currency: currencyRaw,
         providerStatus,
+        providerReference: body.paynowreference !== undefined ? String(body.paynowreference) : undefined,
         rawPayload: body,
       });
 
       if (result.outcome === 'not_found') {
         return res.status(404).end();
+      }
+      if (result.outcome === 'currency_mismatch') {
+        return res.status(400).send('Unsupported currency');
       }
       if (result.outcome === 'amount_mismatch') {
         return res.status(400).end();
@@ -686,13 +649,16 @@ router.get(
       const availablePoolUsd = roundMoneyUsd(Math.max(0, totalInUsd - totalOutUsd));
 
       const round = await computeRoundStatus(groupIdStr, cycleNumber);
-      const contributions = await db
+      const allContributions = await db
         .select({
           id: mukandoContributions.id,
           memberUserId: mukandoContributions.memberUserId,
           amountUsd: mukandoContributions.amountUsd,
+          currency: mukandoContributions.currency,
           reference: mukandoContributions.reference,
           status: mukandoContributions.status,
+          isLate: mukandoContributions.isLate,
+          reviewRequired: mukandoContributions.reviewRequired,
           paidAt: mukandoContributions.paidAt,
         })
         .from(mukandoContributions)
@@ -703,6 +669,37 @@ router.get(
           )
         );
 
+      const viewerId = req.dbUser!.id;
+      const isAdmin = req.dbUser!.role === 'admin';
+      // Privacy rule: non-admins see ONLY their own contribution details + aggregate group progress.
+      const contributions = filterContributionsForViewer(allContributions, viewerId, isAdmin);
+
+      const lateBatches = await db
+        .select({
+          id: mukandoLateBatches.id,
+          recipientUserId: mukandoLateBatches.recipientUserId,
+          grossAmountUsd: mukandoLateBatches.grossAmountUsd,
+          feeUsd: mukandoLateBatches.feeUsd,
+          netAmountUsd: mukandoLateBatches.netAmountUsd,
+          dueWindowAt: mukandoLateBatches.dueWindowAt,
+          status: mukandoLateBatches.status,
+        })
+        .from(mukandoLateBatches)
+        .where(
+          and(
+            eq(mukandoLateBatches.groupId, groupIdStr),
+            eq(mukandoLateBatches.originalCycleNumber, cycleNumber)
+          )
+        );
+      const visibleLateBatches = isAdmin
+        ? lateBatches
+        : lateBatches.filter((b) => b.recipientUserId === viewerId);
+      const lateBatchPendingUsd = roundMoneyUsd(
+        visibleLateBatches
+          .filter((b) => ['ACCUMULATING', 'READY_NEXT_WINDOW', 'QUEUED_PAYOUT'].includes(b.status))
+          .reduce((sum, b) => sum + Number(b.netAmountUsd || 0), 0)
+      );
+
       const payouts = await db
         .select({
           id: mukandoPayouts.id,
@@ -710,9 +707,13 @@ router.get(
           grossAmountUsd: mukandoPayouts.grossAmountUsd,
           feeUsd: mukandoPayouts.feeUsd,
           amountUsd: mukandoPayouts.amountUsd,
+          currency: mukandoPayouts.currency,
+          shortfallApplied: mukandoPayouts.shortfallApplied,
+          isFrozen: mukandoPayouts.isFrozen,
           status: mukandoPayouts.status,
           reference: mukandoPayouts.reference,
           providerReference: mukandoPayouts.providerReference,
+          dueWindowAt: mukandoPayouts.dueWindowAt,
           createdAt: mukandoPayouts.createdAt,
         })
         .from(mukandoPayouts)
@@ -723,9 +724,31 @@ router.get(
           )
         );
 
+      const safePayouts = payouts.map((p) =>
+        isAdmin || p.recipientUserId === viewerId
+          ? p
+          : {
+              id: p.id,
+              grossAmountUsd: p.grossAmountUsd,
+              feeUsd: p.feeUsd,
+              amountUsd: p.amountUsd,
+              currency: p.currency,
+              shortfallApplied: p.shortfallApplied,
+              isFrozen: p.isFrozen,
+              status: p.status,
+              dueWindowAt: p.dueWindowAt,
+              createdAt: p.createdAt,
+            }
+      );
+
       return res.json({
         groupId: groupIdStr,
         cycleNumber,
+        currency: MUKANDO_CURRENCY,
+        roundStatus: round.snapshot?.status || 'open',
+        deadlineAt: round.snapshot?.deadlineAt || null,
+        shortfallUsd: round.snapshot ? roundMoneyUsd(Number(round.snapshot.shortfallUsd || 0)) : 0,
+        isFrozen: round.isFrozen,
         expectedMembers: round.expectedMembers,
         paidMembers: round.paidCount,
         roundComplete: round.roundComplete,
@@ -733,9 +756,11 @@ router.get(
         totalOutUsd,
         availablePoolUsd,
         feeUsd: MUKANDO_PAYOUT_FEE_USD,
-        nextRecipientUserId: round.nextRecipientUserId,
+        nextRecipientUserId: isAdmin || round.nextRecipientUserId === viewerId ? round.nextRecipientUserId : null,
+        lateBatchPendingUsd,
+        nextPayoutWindowDate: visibleLateBatches[0]?.dueWindowAt || computeNextPayoutWindow().toISOString(),
         contributions,
-        payouts,
+        payouts: safePayouts,
       });
     } catch (err) {
       console.error('Load Mukando pool error:', err);
@@ -766,14 +791,22 @@ router.post(
       if (!round.group) {
         return res.status(404).json({ error: 'Mukando group not found.' });
       }
-      if (!round.roundComplete || !round.nextRecipientUserId) {
+      if (round.isFrozen) {
         return res.status(409).json({
-          error: `Group round incomplete (${round.paidCount}/${round.expectedMembers} paid). Cannot queue payout yet.`,
+          error: 'This Mukando round is frozen due to a reversal or dispute. Cannot queue payout.',
+        });
+      }
+      const isClosedShortfall =
+        Boolean(round.snapshot && ['shortfall', 'closed'].includes(round.snapshot.status)) &&
+        round.poolTotalUsd > 0;
+      if ((!round.roundComplete && !isClosedShortfall) || !round.nextRecipientUserId) {
+        return res.status(409).json({
+          error: `Group round incomplete (${round.paidCount}/${round.expectedMembers} paid). Close the round first for a shortfall payout or wait until all members pay.`,
         });
       }
 
-      const feeUsd = MUKANDO_PAYOUT_FEE_USD;
-      const netAmountUsd = roundMoneyUsd(round.poolTotalUsd - feeUsd);
+      const feeUsd = MUKANDO_PAYOUT_FEE_USD; // $0.00 Vusani fee
+      const netAmountUsd = roundMoneyUsd(round.poolTotalUsd);
       const payoutRef = `VUSPAY-${groupIdStr}-${cycleNumber}-${Date.now()}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
       const [queued] = await db
@@ -785,6 +818,10 @@ router.post(
           grossAmountUsd: round.poolTotalUsd,
           feeUsd,
           amountUsd: netAmountUsd,
+          currency: MUKANDO_CURRENCY,
+          payoutType: 'round',
+          shortfallApplied: isClosedShortfall && !round.roundComplete,
+          dueWindowAt: computeNextPayoutWindow(),
           reference: payoutRef,
           receiverPhone,
           status: 'QUEUED',
@@ -842,18 +879,32 @@ router.post(
         return res.status(409).json({ error: 'Payout not found or already sending/sent.' });
       }
 
-      // Re-verify group round completeness before sending real money
-      const round = await computeRoundStatus(sending.groupId, sending.cycleNumber);
-      if (!round.roundComplete) {
+      if (sending.isFrozen) {
         await db
           .update(mukandoPayouts)
           .set({
-            status: 'FAILED',
-            lastError: 'Group round completeness check failed before dispatch.',
+            status: 'FROZEN',
+            lastError: 'Payout is frozen due to reversal or review.',
             updatedAt: new Date(),
           })
           .where(eq(mukandoPayouts.id, sending.id));
-        return res.status(409).json({ error: 'Group round is not complete; payout stopped.' });
+        return res.status(409).json({ error: 'Payout is frozen; dispatch stopped.' });
+      }
+
+      // Re-verify group round completeness (or closed shortfall) before sending real money
+      const round = await computeRoundStatus(sending.groupId, sending.cycleNumber);
+      if (round.isFrozen || (!round.roundComplete && !sending.shortfallApplied)) {
+        await db
+          .update(mukandoPayouts)
+          .set({
+            status: round.isFrozen ? 'FROZEN' : 'FAILED',
+            lastError: round.isFrozen
+              ? 'Round is frozen; dispatch stopped.'
+              : 'Group round completeness check failed before dispatch.',
+            updatedAt: new Date(),
+          })
+          .where(eq(mukandoPayouts.id, sending.id));
+        return res.status(409).json({ error: 'Group round is not eligible for payout; stopped.' });
       }
 
       const receiverPhone = normalizeZimPhone(req.body?.receiverPhone || sending.receiverPhone);
@@ -1052,31 +1103,33 @@ router.post(
         }
 
         const payoutRef = sending.reference || `VUSPAY-${sending.id}`;
-        await tx
-          .insert(walletLedger)
-          .values([
-            {
-              userId: sending.recipientUserId,
-              groupId: sending.groupId,
-              cycleNumber: sending.cycleNumber,
-              type: 'PAYOUT',
-              direction: 'DEBIT',
-              amountUsd: roundMoneyUsd(sending.amountUsd),
-              reference: payoutRef,
-              metadataJson: { providerReference: providerRef, receiverPhone },
-            },
-            {
-              userId: sending.recipientUserId,
-              groupId: sending.groupId,
-              cycleNumber: sending.cycleNumber,
-              type: 'FEE',
-              direction: 'DEBIT',
-              amountUsd: roundMoneyUsd(sending.feeUsd),
-              reference: payoutRef,
-              metadataJson: { feeType: 'mukando_payout_fee', providerReference: providerRef },
-            },
-          ])
-          .onConflictDoNothing();
+        const ledgerRows: Array<typeof walletLedger.$inferInsert> = [
+          {
+            userId: sending.recipientUserId,
+            groupId: sending.groupId,
+            cycleNumber: sending.cycleNumber,
+            type: 'PAYOUT',
+            direction: 'DEBIT',
+            amountUsd: roundMoneyUsd(sending.amountUsd),
+            currency: MUKANDO_CURRENCY,
+            reference: payoutRef,
+            metadataJson: { providerReference: providerRef, receiverPhone },
+          },
+        ];
+        if (roundMoneyUsd(sending.feeUsd) > 0) {
+          ledgerRows.push({
+            userId: sending.recipientUserId,
+            groupId: sending.groupId,
+            cycleNumber: sending.cycleNumber,
+            type: 'FEE',
+            direction: 'DEBIT',
+            amountUsd: roundMoneyUsd(sending.feeUsd),
+            currency: MUKANDO_CURRENCY,
+            reference: payoutRef,
+            metadataJson: { feeType: 'mukando_payout_fee', providerReference: providerRef },
+          });
+        }
+        await tx.insert(walletLedger).values(ledgerRows).onConflictDoNothing();
 
         await recordDoubleEntry(tx, {
           userId: sending.recipientUserId,
@@ -1179,31 +1232,33 @@ router.post(
 
         if (resolution === 'SENT') {
           const payoutRef = updated.reference || `VUSPAY-${updated.id}`;
-          await tx
-            .insert(walletLedger)
-            .values([
-              {
-                userId: updated.recipientUserId,
-                groupId: updated.groupId,
-                cycleNumber: updated.cycleNumber,
-                type: 'PAYOUT',
-                direction: 'DEBIT',
-                amountUsd: roundMoneyUsd(updated.amountUsd),
-                reference: payoutRef,
-                metadataJson: { providerReference: providerRef, reconciledBy: req.dbUser!.id, note },
-              },
-              {
-                userId: updated.recipientUserId,
-                groupId: updated.groupId,
-                cycleNumber: updated.cycleNumber,
-                type: 'FEE',
-                direction: 'DEBIT',
-                amountUsd: roundMoneyUsd(updated.feeUsd),
-                reference: payoutRef,
-                metadataJson: { feeType: 'mukando_payout_fee', providerReference: providerRef, reconciledBy: req.dbUser!.id },
-              },
-            ])
-            .onConflictDoNothing();
+          const recRows: Array<typeof walletLedger.$inferInsert> = [
+            {
+              userId: updated.recipientUserId,
+              groupId: updated.groupId,
+              cycleNumber: updated.cycleNumber,
+              type: 'PAYOUT',
+              direction: 'DEBIT',
+              amountUsd: roundMoneyUsd(updated.amountUsd),
+              currency: MUKANDO_CURRENCY,
+              reference: payoutRef,
+              metadataJson: { providerReference: providerRef, reconciledBy: req.dbUser!.id, note },
+            },
+          ];
+          if (roundMoneyUsd(updated.feeUsd) > 0) {
+            recRows.push({
+              userId: updated.recipientUserId,
+              groupId: updated.groupId,
+              cycleNumber: updated.cycleNumber,
+              type: 'FEE',
+              direction: 'DEBIT',
+              amountUsd: roundMoneyUsd(updated.feeUsd),
+              currency: MUKANDO_CURRENCY,
+              reference: payoutRef,
+              metadataJson: { feeType: 'mukando_payout_fee', providerReference: providerRef, reconciledBy: req.dbUser!.id },
+            });
+          }
+          await tx.insert(walletLedger).values(recRows).onConflictDoNothing();
 
           await recordDoubleEntry(tx, {
             userId: updated.recipientUserId,
@@ -1302,6 +1357,116 @@ router.get('/wallet/ledger', requireAuth, async (req: AuthRequest, res: Response
     return res.status(500).json({ error: 'Unable to load wallet ledger.' });
   }
 });
+
+/**
+ * POST /api/mukando/rounds/:groupId/:cycle/close (Admin only)
+ * Closes a round, marks unpaid snapshot members as MISSED, computes shortfall = collected only,
+ * and flags missed members for admin removal review.
+ */
+router.post(
+  '/mukando/rounds/:groupId/:cycle/close',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const groupIdNum = Number(req.params.groupId);
+    const cycleNumber = Math.floor(Number(req.params.cycle));
+    if (!Number.isInteger(groupIdNum) || groupIdNum <= 0 || !Number.isInteger(cycleNumber) || cycleNumber <= 0) {
+      return res.status(400).json({ error: 'Valid groupId and cycle are required.' });
+    }
+    try {
+      const result = await closeMukandoRound({
+        groupIdNum,
+        cycleNumber,
+        adminUserId: req.dbUser!.id,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({ ok: true, round: result.round, summary: result.summary });
+    } catch (err) {
+      console.error('Close Mukando round error:', err);
+      return res.status(500).json({ error: 'Could not close Mukando round.' });
+    }
+  }
+);
+
+/**
+ * GET /api/mukando/groups/:groupId/late-batches
+ * Original recipient sees their own pending late batches (amount & next due window date);
+ * admins see all batches for the group.
+ */
+router.get(
+  '/mukando/groups/:groupId/late-batches',
+  requireAuth,
+  requireVerifiedAccount,
+  async (req: AuthRequest, res: Response) => {
+    const groupIdNum = Number(req.params.groupId);
+    if (!Number.isInteger(groupIdNum) || groupIdNum <= 0) {
+      return res.status(400).json({ error: 'Invalid groupId.' });
+    }
+    try {
+      const isAdmin = req.dbUser!.role === 'admin';
+      const viewerId = req.dbUser!.id;
+      if (!isAdmin) {
+        const access = await loadGroupForMember(groupIdNum, viewerId);
+        if (!access) return res.status(404).json({ error: 'Mukando group not found.' });
+        if (!access.isMember) return res.status(403).json({ error: 'Not a member of this group.' });
+      }
+      const groupIdStr = String(groupIdNum);
+      const rows = await db
+        .select()
+        .from(mukandoLateBatches)
+        .where(
+          isAdmin
+            ? eq(mukandoLateBatches.groupId, groupIdStr)
+            : and(eq(mukandoLateBatches.groupId, groupIdStr), eq(mukandoLateBatches.recipientUserId, viewerId))
+        )
+        .orderBy(desc(mukandoLateBatches.createdAt));
+
+      return res.json({
+        currency: MUKANDO_CURRENCY,
+        batches: rows,
+        nextPayoutWindowDate: computeNextPayoutWindow().toISOString(),
+      });
+    } catch (err) {
+      console.error('Load Mukando late batches error:', err);
+      return res.status(500).json({ error: 'Unable to load late Mukando batches.' });
+    }
+  }
+);
+
+/**
+ * POST /api/mukando/groups/:groupId/members/:memberId/remove (Admin only)
+ * Removes a member starting NEXT cycle only; never erases past missed obligations.
+ */
+router.post(
+  '/mukando/groups/:groupId/members/:memberId/remove',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const groupIdNum = Number(req.params.groupId);
+    const memberId = Number(req.params.memberId);
+    const note = String(req.body?.note || '').trim();
+    if (!Number.isInteger(groupIdNum) || groupIdNum <= 0 || !Number.isInteger(memberId) || memberId <= 0) {
+      return res.status(400).json({ error: 'Valid groupId and memberId are required.' });
+    }
+    try {
+      const result = await decideRemoveMukandoMember({
+        groupIdNum,
+        memberId,
+        adminUserId: req.dbUser!.id,
+        note,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({ ok: true, member: result.member });
+    } catch (err) {
+      console.error('Remove Mukando member error:', err);
+      return res.status(500).json({ error: 'Could not remove member.' });
+    }
+  }
+);
 
 export { router as mukandoMoneyRouter };
 export default router;

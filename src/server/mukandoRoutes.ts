@@ -6,7 +6,9 @@ import {
   mukandoContributions,
   mukandoGroupMembers,
   mukandoGroups,
+  mukandoLateBatches,
   mukandoPayouts,
+  mukandoRounds,
   platformSettings,
   walletLedger,
 } from '../db/schema.ts';
@@ -15,6 +17,12 @@ import {
   requireVerifiedAccount,
   type AuthRequest,
 } from '../middleware/auth.ts';
+import {
+  MUKANDO_CURRENCY,
+  MUKANDO_VUSANI_FEE_USD,
+  computeNextPayoutWindow,
+  validateMukandoCurrency,
+} from './mukandoPaymentService.ts';
 
 const ALLOWED_CYCLES = new Set(['weekly', 'monthly']);
 const MAX_MEMBERS = 50;
@@ -72,6 +80,8 @@ router.get('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: Re
               memberUserId: mukandoGroupMembers.memberUserId,
               memberRef: mukandoGroupMembers.memberRef,
               role: mukandoGroupMembers.role,
+              membershipStatus: mukandoGroupMembers.membershipStatus,
+              missedCount: mukandoGroupMembers.missedCount,
               isCurrentUser: eq(mukandoGroupMembers.memberUserId, dbUserId),
             })
             .from(mukandoGroupMembers)
@@ -128,15 +138,52 @@ router.get('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: Re
             .orderBy(desc(mukandoPayouts.cycleNumber))
         : [];
 
+    const roundRows =
+      groupIdStrs.length > 0
+        ? await db
+            .select()
+            .from(mukandoRounds)
+            .where(inArray(mukandoRounds.groupId, groupIdStrs))
+        : [];
+
+    const lateBatchRows =
+      groupIdStrs.length > 0
+        ? await db
+            .select({
+              id: mukandoLateBatches.id,
+              groupId: mukandoLateBatches.groupId,
+              originalCycleNumber: mukandoLateBatches.originalCycleNumber,
+              recipientUserId: mukandoLateBatches.recipientUserId,
+              grossAmountUsd: mukandoLateBatches.grossAmountUsd,
+              feeUsd: mukandoLateBatches.feeUsd,
+              netAmountUsd: mukandoLateBatches.netAmountUsd,
+              dueWindowAt: mukandoLateBatches.dueWindowAt,
+              status: mukandoLateBatches.status,
+            })
+            .from(mukandoLateBatches)
+            .where(inArray(mukandoLateBatches.groupId, groupIdStrs))
+        : [];
+
+    const nextPayoutWindowDate = computeNextPayoutWindow().toISOString();
+
     const membersByGroup = new Map<
       number,
-      Array<{ ref: string; role: string; isCurrentUser: boolean; memberUserId: number | null }>
+      Array<{
+        ref: string;
+        role: string;
+        membershipStatus: string;
+        missedCount: number;
+        isCurrentUser: boolean;
+        memberUserId: number | null;
+      }>
     >();
     for (const row of memberRows) {
       const list = membersByGroup.get(row.groupId) || [];
       list.push({
         ref: row.memberRef,
         role: row.role,
+        membershipStatus: row.membershipStatus || 'active',
+        missedCount: Number(row.missedCount || 0),
         isCurrentUser: Boolean(row.isCurrentUser),
         memberUserId: row.memberUserId,
       });
@@ -154,6 +201,9 @@ router.get('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: Re
         let currentRound = 1;
         while (sentCycles.has(currentRound)) currentRound += 1;
 
+        const roundSnapshot = roundRows.find(
+          (r) => r.groupId === gKey && r.cycleNumber === currentRound
+        );
         const roundContribs = contribRows.filter(
           (c) => c.groupId === gKey && c.cycleNumber === currentRound
         );
@@ -173,23 +223,53 @@ router.get('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: Re
           )
         );
         const nextMember = members.length > 0 ? members[(currentRound - 1) % members.length] : null;
+        const myLateBatches = lateBatchRows.filter(
+          (b) =>
+            b.groupId === gKey &&
+            b.recipientUserId === dbUserId &&
+            ['ACCUMULATING', 'READY_NEXT_WINDOW', 'QUEUED_PAYOUT'].includes(b.status)
+        );
+        const lateBatchPendingUsd = roundMoney(
+          myLateBatches.reduce((sum, b) => sum + Number(b.netAmountUsd || 0), 0)
+        );
 
+        // Strict privacy: members see own contribution/ref & aggregate group progress only.
         return {
           id: g.id,
           name: g.name,
+          currency: MUKANDO_CURRENCY,
+          feeUsd: MUKANDO_VUSANI_FEE_USD,
           contribution: g.contributionUsd,
           cycle: g.cycle,
           status: g.status,
           isOwner: g.ownerUserId === dbUserId,
           currentRound,
+          roundStatus: roundSnapshot?.status || 'open',
+          deadlineAt: roundSnapshot?.deadlineAt || null,
+          shortfallUsd: roundSnapshot ? roundMoney(Number(roundSnapshot.shortfallUsd || 0)) : 0,
+          isFrozen: Boolean(roundSnapshot?.isFrozen),
           poolHeldUsd,
           paidCount,
-          expectedMembers: members.length,
+          expectedMembers: roundSnapshot?.expectedCount || members.length,
           myStatus: myContrib?.status || 'NONE',
           myReference: myContrib?.reference || null,
-          nextRecipient: nextMember?.ref || 'Owner',
+          nextRecipient: roundSnapshot?.recipientRef || nextMember?.ref || 'Owner',
+          lateBatchPendingUsd,
+          nextPayoutWindowDate: myLateBatches[0]?.dueWindowAt || nextPayoutWindowDate,
           members: members.map(({ memberUserId: _hidden, ...pub }) => pub),
-          payouts: gPayouts,
+          payouts: gPayouts.map((p) => ({
+            id: p.id,
+            groupId: p.groupId,
+            cycleNumber: p.cycleNumber,
+            grossAmountUsd: p.grossAmountUsd,
+            feeUsd: p.feeUsd,
+            amountUsd: p.amountUsd,
+            status: p.status,
+            createdAt: p.createdAt,
+            ...(p.recipientUserId === dbUserId || req.dbUser!.role === 'admin'
+              ? { providerReference: p.providerReference }
+              : {}),
+          })),
           createdAt: g.createdAt,
         };
       }),
@@ -206,7 +286,12 @@ router.get('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: Re
 router.post('/groups', ...requireVerifiedMember, async (req: AuthRequest, res: Response) => {
   const dbUserId = req.dbUser!.id;
   const userId = req.authUser?.id || req.dbUser!.uid;
-  const { name, contribution, cycle, members } = req.body ?? {};
+  const { name, contribution, cycle, members, currency } = req.body ?? {};
+
+  const currencyCheck = validateMukandoCurrency(currency);
+  if (!currencyCheck.ok) {
+    return res.status(400).json({ error: currencyCheck.error });
+  }
 
   const trimmedName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
   const contributionNum =
@@ -579,7 +664,7 @@ router.post('/groups/:groupId/leave', ...requireVerifiedMember, async (req: Auth
     const groupIdStr = String(groupIdNum);
     const outcome = await db.transaction(async (tx): Promise<
       | { ok: false; status: number; error: string }
-      | { ok: true; closedGroup: boolean }
+      | { ok: true; closedGroup: boolean; effectiveNextCycle?: boolean }
     > => {
       const [group] = await tx
         .select()
@@ -680,6 +765,21 @@ router.post('/groups/:groupId/leave', ...requireVerifiedMember, async (req: Auth
         return { ok: true, closedGroup: true };
       }
 
+      // If an open round snapshot already exists, defer member leave to the NEXT cycle.
+      const [activeSnapshot] = await tx
+        .select({ id: mukandoRounds.id, status: mukandoRounds.status })
+        .from(mukandoRounds)
+        .where(and(eq(mukandoRounds.groupId, groupIdStr), eq(mukandoRounds.cycleNumber, currentRound)))
+        .limit(1);
+
+      if (activeSnapshot && activeSnapshot.status === 'open' && !isOwner && membership) {
+        await tx
+          .update(mukandoGroupMembers)
+          .set({ membershipStatus: 'pending_leave' })
+          .where(eq(mukandoGroupMembers.id, membership.id));
+        return { ok: true, closedGroup: false, effectiveNextCycle: true };
+      }
+
       await tx
         .delete(mukandoGroupMembers)
         .where(
@@ -688,7 +788,7 @@ router.post('/groups/:groupId/leave', ...requireVerifiedMember, async (req: Auth
             eq(mukandoGroupMembers.memberUserId, dbUserId)
           )
         );
-      return { ok: true, closedGroup: false };
+      return { ok: true, closedGroup: false, effectiveNextCycle: false };
     });
 
     if (!outcome.ok) {
@@ -696,7 +796,8 @@ router.post('/groups/:groupId/leave', ...requireVerifiedMember, async (req: Auth
     }
     return res.json({
       ok: true,
-      left: true,
+      left: !outcome.effectiveNextCycle,
+      effectiveNextCycle: Boolean(outcome.effectiveNextCycle),
       closedGroup: outcome.closedGroup,
     });
   } catch (err) {

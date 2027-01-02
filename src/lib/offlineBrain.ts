@@ -220,7 +220,7 @@ const TOPIC_MODULES: TopicModule[] = [
       `3. Agree on payout order and rules on Day 1 before putting the first dollar in.`,
     ],
     pro: (c) => [
-      `1. Rotating Savings Discipline: Formalize group Mukando schedules with transparent payout order and automated ledger tracking inside Vusani Ecosystem (0.02% safety fee).`,
+      `1. Rotating Savings Discipline: Formalize group Mukando schedules with transparent payout order and ledger tracking inside Vusani Ecosystem (no Vusani fee).`,
       `2. Working Capital Reserve: Target 4–6 weeks of operating expenses inside an Emergency Fund to avoid predatory informal interest rates.`,
     ],
   },

@@ -318,7 +318,12 @@ export async function ensureMarketplaceSchema(): Promise<void> {
     sql`
       ALTER TABLE mukando_payouts
         ADD COLUMN IF NOT EXISTS gross_amount_usd real NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS fee_usd real NOT NULL DEFAULT 0.02,
+        ADD COLUMN IF NOT EXISTS fee_usd real NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'USD',
+        ADD COLUMN IF NOT EXISTS payout_type text NOT NULL DEFAULT 'round',
+        ADD COLUMN IF NOT EXISTS shortfall_applied boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS is_frozen boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS freeze_reason text DEFAULT '',
         ADD COLUMN IF NOT EXISTS reference text,
         ADD COLUMN IF NOT EXISTS receiver_phone text DEFAULT '',
         ADD COLUMN IF NOT EXISTS provider_reference text DEFAULT '',

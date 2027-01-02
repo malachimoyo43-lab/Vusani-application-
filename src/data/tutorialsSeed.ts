@@ -704,7 +704,7 @@ export const SEED_TUTORIALS: RichTutorial[] = [
     ],
     example: {
       heading: '8-member weekly pool',
-      detail: '8 members × $25/week = $200 gross pool (≈ ZiG 5,400). With Vusani 0.02% fee ($0.04), net payout = $199.96.',
+      detail: '8 members × $25/week = $200 USD gross pool. With no Vusani fee ($0.00), pool payout = $200.00 (recipient bears any network transfer fee).',
     },
     commonMistake: 'Starting a group with verbal promises only and no written deadline rules.',
     quiz: makeQuiz(

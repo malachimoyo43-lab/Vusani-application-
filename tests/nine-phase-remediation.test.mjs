@@ -8,7 +8,7 @@ const read = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
 
 test('Phase 3: pending Mukando contribution references are never overwritten while active, APP_URL is required, timeouts & USD webhook check exist, and admin reconcile is audited', () => {
   const money = read('src/server/mukandoMoneyRoutes.ts');
-  assert.match(money, /if \(existing && existing\.status === 'PENDING' && existing\.pollUrl\)/);
+  assert.match(money, /if \(existing && existing\.status === 'PENDING'\)/);
   assert.match(money, /crypto\.randomBytes\(6\)\.toString\('hex'\)\.toUpperCase\(\)/);
   assert.doesNotMatch(money, /req\.protocol\}:\/\/\$\{req\.get\('host'\)/);
   assert.match(money, /AbortSignal\.timeout\(15000\)/);

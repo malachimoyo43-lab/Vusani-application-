@@ -27,7 +27,6 @@ import { HoldToConfirmButton } from '../components/HoldToConfirmButton.tsx';
 import {
   addEmergencyDeposit,
   getEmergencyFund,
-  MUKANDO_SAFETY_FEE_RATE,
   ZIM_MENTORS,
   ZIM_PRICE_BENCHMARKS,
 } from '../lib/ecosystem.ts';
@@ -407,7 +406,7 @@ export const EcosystemScreen: React.FC = () => {
                       Start a Mukando Group
                     </h2>
                     <p className="text-[13px] leading-relaxed" style={{ color: c.grey }}>
-                      Track rounds and payout order clearly. 0.02% Vusani fee ($100 pool = $0.02 fee, $99.98 net payout).
+                      Track rounds, USD contributions, and payout order clearly. No Vusani fee ($0.00 cut).
                     </p>
                   </div>
                   <div className="space-y-1">
@@ -487,8 +486,8 @@ export const EcosystemScreen: React.FC = () => {
                 ) : (
                   groups.map((g) => {
                     const fullPool = g.contribution * Math.max(1, g.expectedMembers);
-                    const feePreview = fullPool > 0.02 ? 0.02 : Number(Math.max(0.01, fullPool * MUKANDO_SAFETY_FEE_RATE).toFixed(2));
-                    const netPayout = Math.max(0, fullPool - feePreview);
+                    const feePreview = 0;
+                    const netPayout = Math.max(0, fullPool);
                     const paidYou = g.myStatus === 'PAID';
                     const pendingYou = g.myStatus === 'PENDING';
                     const showPayForm = payGroupId === g.id;
