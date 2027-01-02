@@ -23,6 +23,8 @@ import { recordDoubleEntry, recordFinancialEntry } from './ledger.ts';
 import { processAdminRefundDecision, reconcilePendingRefund } from './refundService.ts';
 import { startCheckout } from './checkout.ts';
 import { settleMukandoContribution } from './mukandoMoneyRoutes.ts';
+import { validateMukandoCurrency } from './mukandoPaymentService.ts';
+import { computeVideoUnlockSplit, getUserWalletSnapshot } from './walletService.ts';
 import {
   ORDER_RESERVATION_MINUTES,
   applyMarketplacePaymentVerification,
@@ -6756,9 +6758,10 @@ apiRouter.post('/paynow', requireAuth, async (req: AuthRequest, res: Response) =
       });
     }
 
-    const price = Number(video.priceUsd.toFixed(2));
-    const sellerEarnings = Number((price * 0.9).toFixed(2));
-    const orphanShare = Number((price - sellerEarnings).toFixed(2));
+    const vidSplit = computeVideoUnlockSplit(video.priceUsd);
+    const price = vidSplit.grossAmountUsd;
+    const sellerEarnings = vidSplit.creatorNetUsd;
+    const orphanShare = vidSplit.platformFeeUsd;
     const reference = `VUSVID-${video.id}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     const baseAppUrl = env.APP_URL || `${req.protocol}://${req.get('host')}`;
@@ -6948,7 +6951,7 @@ apiRouter.post('/paynow/poll', requireAuth, async (req: AuthRequest, res: Respon
         status: 'paid',
         duplicate: result.outcome === 'already_paid',
         sellerEarningsUsd: sale.sellerEarningsUsd,
-        message: `Payment verified! Seller earned $${sale.sellerEarningsUsd.toFixed(2)} (90%) and $${sale.orphanShareUsd.toFixed(2)} (10%) went to Vusani Orphans.`,
+        message: `Payment verified! Creator earned $${sale.sellerEarningsUsd.toFixed(2)} (95% net, 5% platform fee $${sale.orphanShareUsd.toFixed(2)}).`,
       });
     }
 
@@ -7146,27 +7149,17 @@ apiRouter.post('/videos/:id/comments', requireAuth, async (req: AuthRequest, res
 apiRouter.get('/wallet', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
-    const [freshUser] = await db
-      .select({ realBalanceUsd: users.realBalanceUsd })
-      .from(users)
-      .where(eq(users.id, user.id))
-      .limit(1);
-
-    const history = await db
-      .select()
-      .from(withdrawals)
-      .where(eq(withdrawals.userId, user.id))
-      .orderBy(desc(withdrawals.createdAt));
-
-    const [orphanSetting] = await db
-      .select()
-      .from(platformSettings)
-      .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
-      .limit(1);
+    const [snapshot, [orphanSetting]] = await Promise.all([
+      getUserWalletSnapshot(user.id),
+      db
+        .select()
+        .from(platformSettings)
+        .where(eq(platformSettings.key, 'orphan_fund_total_usd'))
+        .limit(1),
+    ]);
 
     res.json({
-      realBalanceUsd: Number(freshUser?.realBalanceUsd || 0),
-      withdrawals: history,
+      ...snapshot,
       orphanFundUsd: Number((orphanSetting?.value as any)?.totalUsd || 0),
     });
   } catch (error) {
@@ -7360,6 +7353,15 @@ apiRouter.get('/withdrawals', requireAuth, async (req: AuthRequest, res: Respons
 apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({
+        error: 'Never enter or send your mobile money PIN.',
+      });
+    }
+    const currCheck = validateMukandoCurrency(req.body?.currency);
+    if (!currCheck.ok) {
+      return res.status(400).json({ error: currCheck.error });
+    }
     const rawAmount = Number(req.body?.amount);
     const cleanPhone = String(req.body?.phone || '')
       .replace(/[^\d+]/g, '')
@@ -7455,22 +7457,20 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
         };
       }
 
-      const [debited] = await tx
-        .update(users)
-        .set({
-          realBalanceUsd: sql`ROUND((${users.realBalanceUsd} - ${cleanAmount})::numeric, 2)::real`,
-        })
-        .where(and(eq(users.id, user.id), sql`${users.realBalanceUsd} >= ${cleanAmount}`))
-        .returning({ realBalanceUsd: users.realBalanceUsd });
+      // Lock user row to serialize concurrent withdrawals, then check authoritative formula Available balance.
+      await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, user.id))
+        .for('update')
+        .limit(1);
 
-      if (!debited) {
-        const [curr] = await tx
-          .select({ realBalanceUsd: users.realBalanceUsd })
-          .from(users)
-          .where(eq(users.id, user.id))
-          .limit(1);
+      const walletSnap = await getUserWalletSnapshot(user.id);
+      if (walletSnap.availableUsd + 0.0001 < cleanAmount) {
         const body = {
-          error: `You only have $${Number(curr?.realBalanceUsd || 0).toFixed(2)}. You cannot withdraw more than you earned.`,
+          error: walletSnap.debtUsd > 0
+            ? `Available balance is $0.00 USD (Debt: $${walletSnap.debtUsd.toFixed(2)} USD must clear first).`
+            : `You only have $${walletSnap.availableUsd.toFixed(2)} USD available.`,
         };
         await tx
           .update(idempotencyKeys)
@@ -7490,12 +7490,24 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
         };
       }
 
+      const [debited] = await tx
+        .update(users)
+        .set({
+          realBalanceUsd: sql`GREATEST(0, ROUND((${users.realBalanceUsd} - ${cleanAmount})::numeric, 2))::real`,
+        })
+        .where(eq(users.id, user.id))
+        .returning({ realBalanceUsd: users.realBalanceUsd });
+
       const reference = `VUSWDR-${user.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
       const [created] = await tx
         .insert(withdrawals)
         .values({
           userId: user.id,
           amountUsd: cleanAmount,
+          grossAmountUsd: cleanAmount,
+          feeUsd: 0,
+          netAmountUsd: cleanAmount,
+          currency: 'USD',
           phone: cleanPhone,
           method: cleanMethod,
           status: 'pending',
@@ -7511,12 +7523,14 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
         type: 'WITHDRAWAL',
         direction: 'DEBIT',
         amountUsd: cleanAmount,
+        currency: 'USD',
         reference,
         metadataJson: {
           source: 'withdrawal_request',
           withdrawalId: created.id,
           method: cleanMethod,
           phone: cleanPhone,
+          feeBearer: 'recipient',
         },
       });
 
@@ -7533,10 +7547,13 @@ apiRouter.post('/withdrawals', requireAuth, async (req: AuthRequest, res: Respon
         },
       });
 
+      const nextAvailableUsd = Number(Math.max(0, walletSnap.availableUsd - cleanAmount).toFixed(2));
       const body = {
         withdrawal: created,
-        realBalanceUsd: Number(debited.realBalanceUsd),
-        message: `Withdraw request for $${cleanAmount.toFixed(2)} to ${cleanPhone} sent! Vusani team will send via ${cleanMethod} soon.`,
+        realBalanceUsd: Number(debited?.realBalanceUsd ?? nextAvailableUsd),
+        availableUsd: nextAvailableUsd,
+        currency: 'USD',
+        message: `Withdrawal request for $${cleanAmount.toFixed(2)} USD submitted (recipient bears network transfer fee). Vusani staff will review and confirm transfer ref.`,
       };
 
       await tx
@@ -7938,151 +7955,13 @@ apiRouter.patch('/admin/tutorials/:id', requireAuth, requireAdmin, async (req: A
   }
 });
 
-apiRouter.post('/tutorials/paynow', requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const buyer = req.dbUser!;
-    const tutorialId = Number(req.body?.tutorialId);
-    if (!Number.isInteger(tutorialId) || tutorialId <= 0) {
-      return res.status(400).json({ success: false, error: 'Valid tutorialId is required.' });
-    }
-
-    const [tut] = await db.select().from(tutorials).where(eq(tutorials.id, tutorialId)).limit(1);
-    if (!tut || tut.type !== 'paid' || tut.priceUsd < 1) {
-      return res.status(400).json({ success: false, error: 'This tutorial is already free.' });
-    }
-
-    const integrationId = env.PAYNOW_INTEGRATION_ID;
-    const integrationKey = env.PAYNOW_INTEGRATION_KEY;
-    if (!integrationId || !integrationKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'Payment failed — Paynow merchant keys (PAYNOW_INTEGRATION_ID & PAYNOW_INTEGRATION_KEY) are not configured on the server. No money moved.',
-      });
-    }
-
-    const payMethod = ['ecocash', 'onemoney', 'innbucks', 'paynow'].includes(String(req.body?.method))
-      ? String(req.body.method)
-      : 'ecocash';
-    const cleanPhone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
-    if (payMethod !== 'paynow' && cleanPhone.length < 9) {
-      return res.status(400).json({
-        success: false,
-        error: 'Enter a valid Zimbabwe mobile number (e.g. 0771234567) for EcoCash/OneMoney payment.',
-      });
-    }
-
-    const price = Number(tut.priceUsd.toFixed(2));
-    const sellerEarnings = Number((price * 0.9).toFixed(2));
-    const orphanShare = Number((price - sellerEarnings).toFixed(2));
-    const reference = `VUSTUT-${tut.id}-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-
-    const baseAppUrl = env.APP_URL || `${req.protocol}://${req.get('host')}`;
-    const returnUrl = env.PAYNOW_RETURN_URL || `${baseAppUrl}/#/tutorials`;
-    const resultUrl = `${baseAppUrl}/api/paynow/result`;
-
-    const isMobileExpress = payMethod === 'ecocash' || payMethod === 'onemoney' || payMethod === 'innbucks';
-    const endpoint = isMobileExpress
-      ? 'https://www.paynow.co.zw/interface/remotetransaction'
-      : 'https://www.paynow.co.zw/interface/initiatetransaction';
-
-    const payloadFields: Record<string, string> = {
-      id: integrationId,
-      reference,
-      amount: price.toFixed(2),
-      additionalinfo: `Vusani Tutorial: ${tut.title.slice(0, 80)}`,
-      returnurl: returnUrl,
-      resulturl: resultUrl,
-      authemail: buyer.email.includes('@') ? buyer.email : 'buyer@vusani.local',
-      status: 'Message',
-      ...(isMobileExpress ? { phone: cleanPhone, method: payMethod } : {}),
-    };
-    // Create pending tutorial sale BEFORE contacting Paynow so fast callbacks find the record.
-    const [pendingSale] = await db
-      .insert(tutorialSales)
-      .values({
-        tutorialId: tut.id,
-        buyerUserId: buyer.id,
-        sellerUserId: tut.sellerUserId,
-        reference,
-        method: payMethod,
-        phone: cleanPhone,
-        amountUsd: price,
-        sellerEarningsUsd: sellerEarnings,
-        orphanShareUsd: orphanShare,
-        pollUrl: '',
-        status: 'pending',
-      })
-      .returning();
-
-    if (!pendingSale) {
-      return res.status(500).json({
-        success: false,
-        error: 'Unable to create tutorial payment order.',
-      });
-    }
-
-    const hash = signPaynowFields(payloadFields, integrationKey);
-    const bodyParams = new URLSearchParams({ ...payloadFields, hash });
-
-    let parsed: Record<string, string>;
-    try {
-      const pnRes = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: bodyParams.toString(),
-        signal: AbortSignal.timeout(15000),
-      });
-      const rawText = await pnRes.text();
-      parsed = parsePaynowFormResponse(rawText);
-    } catch (fetchErr) {
-      // Ambiguous network error or timeout: keep order pending for reconciliation.
-      console.error('Paynow tutorial initiation ambiguous failure (kept pending):', fetchErr);
-      return res.status(504).json({
-        success: false,
-        status: 'pending_reconciliation',
-        reference,
-        error: 'Paynow response timed out or was ambiguous. Your order remains pending for reconciliation.',
-      });
-    }
-
-    if ((parsed.status || '').toLowerCase() !== 'ok') {
-      await db
-        .update(tutorialSales)
-        .set({ status: 'failed' })
-        .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
-      return res.status(400).json({
-        success: false,
-        error: parsed.error || 'Payment failed - Paynow rejected transaction. No money moved.',
-      });
-    }
-
-    if (!parsed.pollurl || !parseSafePaynowPollUrl(parsed.pollurl)) {
-      await db
-        .update(tutorialSales)
-        .set({ status: 'failed' })
-        .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
-      return res.status(502).json({
-        success: false,
-        error: 'Paynow did not return a valid polling URL.',
-      });
-    }
-
-    await db
-      .update(tutorialSales)
-      .set({ pollUrl: parsed.pollurl })
-      .where(and(eq(tutorialSales.reference, reference), eq(tutorialSales.status, 'pending')));
-
-    res.json({
-      success: true,
-      reference,
-      browserUrl: parsed.browserurl ? parseSafePaynowPollUrl(parsed.browserurl)?.toString() || null : null,
-      instructions: parsed.instructions || `Approve the $${price.toFixed(2)} prompt on your phone, then click Check Payment Status.`,
-    });
-  } catch (error) {
-    console.error('Tutorial paynow error:', error);
-    res.status(500).json({ success: false, error: 'Payment failed - no money moved.' });
-  }
+apiRouter.post('/tutorials/paynow', requireAuth, async (_req: AuthRequest, res: Response) => {
+  return res.status(410).json({
+    success: false,
+    error: 'New tutorial sales are disabled in v1. Existing tutorials and legacy earnings remain preserved.',
+  });
 });
+
 
 apiRouter.post('/tutorials/paynow/poll', requireAuth, async (req: AuthRequest, res: Response) => {
   try {

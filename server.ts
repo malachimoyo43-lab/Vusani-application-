@@ -8,6 +8,7 @@ import { apiRouter } from './src/server/routes.ts';
 import { shopRouter } from './src/server/shopRoutes.ts';
 import { mukandoRouter } from './src/server/mukandoRoutes.ts';
 import { mukandoMoneyRouter } from './src/server/mukandoMoneyRoutes.ts';
+import { walletRouter } from './src/server/walletRoutes.ts';
 import { jobsRouter } from './src/server/jobsRoutes.ts';
 import { apiGate } from './src/server/apiGate.ts';
 import { ensureMarketplaceSchema } from './src/db/ensureMarketplace.ts';
@@ -195,6 +196,7 @@ async function startServer() {
 
   app.use('/api/mukando', mukandoRouter);
   app.use('/api', mukandoMoneyRouter);
+  app.use('/api', walletRouter);
   app.use('/api', jobsRouter);
   app.use('/api', shopRouter);
   app.use('/api', apiRouter);

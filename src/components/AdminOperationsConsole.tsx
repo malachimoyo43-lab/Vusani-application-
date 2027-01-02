@@ -4,6 +4,11 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { apiFetch } from '../lib/api.ts';
 import { GhostButton, Input, PrimaryButton } from './DesignSystem.tsx';
+import {
+  AdminMukandoPayoutsPanel,
+  AdminPayoutNumbersPanel,
+  AdminWalletControlPanel,
+} from './AdminStep23Panels.tsx';
 
 export interface AdminOrderRow {
   id: number;
@@ -14,13 +19,24 @@ export interface AdminOrderRow {
   status: string;
 }
 
-type AdminSection = 'dispatch' | 'payments' | 'disputes' | 'payouts' | 'reconciliation';
+type AdminSection =
+  | 'dispatch'
+  | 'payments'
+  | 'disputes'
+  | 'payouts'
+  | 'reconciliation'
+  | 'mukando'
+  | 'numbers'
+  | 'wallet';
 
 const SECTIONS: Array<{ id: AdminSection; label: string }> = [
   { id: 'dispatch', label: 'Dispatch' },
   { id: 'payments', label: 'Payments' },
   { id: 'disputes', label: 'Disputes' },
   { id: 'payouts', label: 'Payouts' },
+  { id: 'mukando', label: 'Mukando' },
+  { id: 'numbers', label: 'Numbers' },
+  { id: 'wallet', label: 'Wallet' },
   { id: 'reconciliation', label: 'Reconcile' },
 ];
 
@@ -1067,6 +1083,10 @@ export const AdminOperationsConsole: React.FC<{
           )}
         </div>
       )}
+
+      {section === 'mukando' && <AdminMukandoPayoutsPanel />}
+      {section === 'numbers' && <AdminPayoutNumbersPanel />}
+      {section === 'wallet' && <AdminWalletControlPanel />}
     </div>
   );
 };

@@ -32,6 +32,17 @@ import {
   validateMukandoCurrency,
   type SettleMukandoOutcome,
 } from './mukandoPaymentService.ts';
+import {
+  approveMukandoPayout,
+  confirmMukandoPayoutPaid,
+  listMukandoPayoutsForAdmin,
+  prepareMukandoLateBatchPayout,
+  prepareMukandoRoundPayout,
+  recordMukandoPayoutFailure,
+  reviewPayoutAccount,
+  submitPayoutAccountRequest,
+} from './mukandoPayoutService.ts';
+import { payoutAccounts } from '../db/schema.ts';
 import { hasForbiddenPinField } from './paymentService.ts';
 import {
   isPaynowPaidStatus,
@@ -1464,6 +1475,295 @@ router.post(
     } catch (err) {
       console.error('Remove Mukando member error:', err);
       return res.status(500).json({ error: 'Could not remove member.' });
+    }
+  }
+);
+
+// --- Step 2: Verified Payout Numbers & Manual Maker-Checker Mukando Payouts ---
+
+router.get('/payout-account', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const [account] = await db
+      .select({
+        id: payoutAccounts.id,
+        currency: payoutAccounts.currency,
+        method: payoutAccounts.method,
+        phoneMasked: payoutAccounts.phoneMasked,
+        status: payoutAccounts.status,
+        pendingMethod: payoutAccounts.pendingMethod,
+        pendingPhoneMasked: payoutAccounts.pendingPhoneMasked,
+        pendingNote: payoutAccounts.pendingNote,
+        reviewNote: payoutAccounts.reviewNote,
+        requestedAt: payoutAccounts.requestedAt,
+        reviewedAt: payoutAccounts.reviewedAt,
+      })
+      .from(payoutAccounts)
+      .where(eq(payoutAccounts.userId, req.dbUser!.id))
+      .limit(1);
+    return res.json({ currency: MUKANDO_CURRENCY, payoutAccount: account || null });
+  } catch (err) {
+    console.error('Load payout account error:', err);
+    return res.status(500).json({ error: 'Could not load payout account.' });
+  }
+});
+
+router.post(
+  '/payout-account',
+  requireAuth,
+  requireVerifiedAccount,
+  async (req: AuthRequest, res: Response) => {
+    if (hasForbiddenPinField(req.body)) {
+      return res.status(400).json({
+        error: 'Never enter or send your mobile money PIN.',
+      });
+    }
+    try {
+      const result = await submitPayoutAccountRequest({
+        userId: req.dbUser!.id,
+        method: req.body?.method,
+        phone: req.body?.phone,
+        currency: req.body?.currency,
+        note: req.body?.note,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(result.isChangeRequest ? 200 : 201).json({
+        ok: true,
+        isChangeRequest: result.isChangeRequest,
+        payoutAccount: {
+          id: result.account.id,
+          currency: result.account.currency,
+          method: result.account.method,
+          phoneMasked: result.account.phoneMasked,
+          status: result.account.status,
+          pendingMethod: result.account.pendingMethod,
+          pendingPhoneMasked: result.account.pendingPhoneMasked,
+          reviewNote: result.account.reviewNote,
+        },
+        message: result.isChangeRequest
+          ? 'Payout number change submitted for staff review. Your current verified number remains active.'
+          : 'Payout number submitted for staff verification.',
+      });
+    } catch (err) {
+      console.error('Submit payout account error:', err);
+      return res.status(500).json({ error: 'Could not save payout number.' });
+    }
+  }
+);
+
+router.get('/admin/payout-accounts', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db
+      .select({
+        id: payoutAccounts.id,
+        userId: payoutAccounts.userId,
+        currency: payoutAccounts.currency,
+        method: payoutAccounts.method,
+        phoneMasked: payoutAccounts.phoneMasked,
+        status: payoutAccounts.status,
+        pendingMethod: payoutAccounts.pendingMethod,
+        pendingPhoneMasked: payoutAccounts.pendingPhoneMasked,
+        pendingNote: payoutAccounts.pendingNote,
+        reviewedByUserId: payoutAccounts.reviewedByUserId,
+        reviewedAt: payoutAccounts.reviewedAt,
+        reviewNote: payoutAccounts.reviewNote,
+        requestedAt: payoutAccounts.requestedAt,
+      })
+      .from(payoutAccounts)
+      .orderBy(desc(payoutAccounts.requestedAt))
+      .limit(150);
+    return res.json({ currency: MUKANDO_CURRENCY, payoutAccounts: rows });
+  } catch (err) {
+    console.error('List admin payout accounts error:', err);
+    return res.status(500).json({ error: 'Could not load payout accounts.' });
+  }
+});
+
+router.post(
+  '/admin/payout-accounts/:id/review',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const accountId = Number(req.params.id);
+    const decision = String(req.body?.decision || '').trim().toLowerCase();
+    if (!Number.isInteger(accountId) || accountId <= 0) {
+      return res.status(400).json({ error: 'Valid payout account ID is required.' });
+    }
+    if (decision !== 'approve' && decision !== 'reject') {
+      return res.status(400).json({ error: 'Decision must be approve or reject.' });
+    }
+    try {
+      const result = await reviewPayoutAccount({
+        accountId,
+        adminUserId: req.dbUser!.id,
+        decision,
+        note: req.body?.note,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({ ok: true, payoutAccount: result.account });
+    } catch (err) {
+      console.error('Review payout account error:', err);
+      return res.status(500).json({ error: 'Could not review payout account.' });
+    }
+  }
+);
+
+router.get('/admin/mukando/payouts', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [payouts, lateBatches] = await Promise.all([
+      listMukandoPayoutsForAdmin(),
+      db.select().from(mukandoLateBatches).orderBy(desc(mukandoLateBatches.createdAt)).limit(100),
+    ]);
+    return res.json({
+      currency: MUKANDO_CURRENCY,
+      nextPayoutWindowDate: computeNextPayoutWindow().toISOString(),
+      payouts,
+      lateBatches,
+    });
+  } catch (err) {
+    console.error('List admin Mukando payouts error:', err);
+    return res.status(500).json({ error: 'Could not load Mukando payouts.' });
+  }
+});
+
+router.post(
+  '/admin/mukando/payouts/prepare',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const currCheck = validateMukandoCurrency(req.body?.currency);
+    if (!currCheck.ok) return res.status(400).json({ error: currCheck.error });
+    try {
+      const result = await prepareMukandoRoundPayout({
+        groupId: String(req.body?.groupId || ''),
+        cycleNumber: Number(req.body?.cycleNumber || 0),
+        preparerUserId: req.dbUser!.id,
+        transferFeeUsd: req.body?.transferFeeUsd !== undefined ? Number(req.body.transferFeeUsd) : 0,
+        note: req.body?.note,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(201).json({ ok: true, payout: result.payout, breakdown: result.breakdown });
+    } catch (err) {
+      console.error('Prepare Mukando payout error:', err);
+      return res.status(500).json({ error: 'Could not prepare Mukando payout.' });
+    }
+  }
+);
+
+router.post(
+  '/admin/mukando/late-batches/:batchId/prepare',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const batchId = Number(req.params.batchId);
+    if (!Number.isInteger(batchId) || batchId <= 0) {
+      return res.status(400).json({ error: 'Valid batchId is required.' });
+    }
+    const currCheck = validateMukandoCurrency(req.body?.currency);
+    if (!currCheck.ok) return res.status(400).json({ error: currCheck.error });
+    try {
+      const result = await prepareMukandoLateBatchPayout({
+        batchId,
+        preparerUserId: req.dbUser!.id,
+        transferFeeUsd: req.body?.transferFeeUsd !== undefined ? Number(req.body.transferFeeUsd) : 0,
+        note: req.body?.note,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(201).json({ ok: true, payout: result.payout, breakdown: result.breakdown });
+    } catch (err) {
+      console.error('Prepare late batch payout error:', err);
+      return res.status(500).json({ error: 'Could not prepare late batch payout.' });
+    }
+  }
+);
+
+router.post(
+  '/admin/mukando/payouts/:id/approve',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const payoutId = Number(req.params.id);
+    const decision = String(req.body?.decision || '').trim().toLowerCase();
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Valid payout ID is required.' });
+    }
+    if (decision !== 'approve' && decision !== 'reject') {
+      return res.status(400).json({ error: 'Decision must be approve or reject.' });
+    }
+    try {
+      const result = await approveMukandoPayout({
+        payoutId,
+        approverUserId: req.dbUser!.id,
+        decision,
+        reason: req.body?.reason,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({ ok: true, payout: result.payout });
+    } catch (err) {
+      console.error('Approve Mukando payout error:', err);
+      return res.status(500).json({ error: 'Could not review Mukando payout.' });
+    }
+  }
+);
+
+router.post(
+  '/admin/mukando/payouts/:id/confirm-paid',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const payoutId = Number(req.params.id);
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Valid payout ID is required.' });
+    }
+    try {
+      const result = await confirmMukandoPayoutPaid({
+        payoutId,
+        confirmerUserId: req.dbUser!.id,
+        providerReference: String(req.body?.providerReference || ''),
+        evidenceNote: String(req.body?.evidenceNote || ''),
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({ ok: true, payout: result.payout });
+    } catch (err) {
+      console.error('Confirm Mukando payout paid error:', err);
+      return res.status(500).json({ error: 'Could not confirm Mukando payout.' });
+    }
+  }
+);
+
+router.post(
+  '/admin/mukando/payouts/:id/fail',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const payoutId = Number(req.params.id);
+    if (!Number.isInteger(payoutId) || payoutId <= 0) {
+      return res.status(400).json({ error: 'Valid payout ID is required.' });
+    }
+    try {
+      const result = await recordMukandoPayoutFailure({
+        payoutId,
+        adminUserId: req.dbUser!.id,
+        reason: String(req.body?.reason || ''),
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({ ok: true, payout: result.payout });
+    } catch (err) {
+      console.error('Record Mukando payout failure error:', err);
+      return res.status(500).json({ error: 'Could not record payout failure.' });
     }
   }
 );

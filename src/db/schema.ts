@@ -313,35 +313,55 @@ export const marketplaceListings = pgTable('marketplace_listings', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const marketplaceOrders = pgTable('marketplace_orders', {
-  id: serial('id').primaryKey(),
-  buyerUserId: integer('buyer_user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  sellerUserId: integer('seller_user_id'),
-  listingId: integer('listing_id')
-    .references(() => marketplaceListings.id, { onDelete: 'cascade' })
-    .notNull(),
-  orderType: text('order_type').notNull().default('order'), // enquiry | order
-  quantity: integer('quantity').notNull().default(1),
-  amountUsd: real('amount_usd').notNull().default(0),
-  deliveryFeeUsd: real('delivery_fee_usd').notNull().default(2),
-  sellerDeliveryBonusUsd: real('seller_delivery_bonus_usd').notNull().default(0.2),
-  vusaniDeliveryKeepUsd: real('vusani_delivery_keep_usd').notNull().default(1.8),
-  totalUsd: real('total_usd').notNull(),
-  buyerLat: real('buyer_lat'),
-  buyerLng: real('buyer_lng'),
-  deliveryAddress: text('delivery_address').default(''),
-  note: text('note').default(''),
-  status: text('status').notNull().default('paid'), // paid | preparing | ready_for_pickup | picked_up | on_the_way | delivered | cancelled
-  paymentMethod: text('payment_method').default(''),
-  paymentRef: text('payment_ref').default(''),
-  proofOfPaymentUrl: text('proof_of_payment_url').default(''),
-  idempotencyKey: text('idempotency_key'),
-  selectedSize: text('selected_size').default(''),
-  selectedColour: text('selected_colour').default(''),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const marketplaceOrders = pgTable(
+  'marketplace_orders',
+  {
+    id: serial('id').primaryKey(),
+    buyerUserId: integer('buyer_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    sellerUserId: integer('seller_user_id'),
+    listingId: integer('listing_id')
+      .references(() => marketplaceListings.id, { onDelete: 'cascade' })
+      .notNull(),
+    orderType: text('order_type').notNull().default('order'), // enquiry | order
+    quantity: integer('quantity').notNull().default(1),
+    amountUsd: real('amount_usd').notNull().default(0),
+    deliveryFeeUsd: real('delivery_fee_usd').notNull().default(2),
+    sellerDeliveryBonusUsd: real('seller_delivery_bonus_usd').notNull().default(0.2),
+    vusaniDeliveryKeepUsd: real('vusani_delivery_keep_usd').notNull().default(1.8),
+    totalUsd: real('total_usd').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    buyerLat: real('buyer_lat'),
+    buyerLng: real('buyer_lng'),
+    deliveryAddress: text('delivery_address').default(''),
+    note: text('note').default(''),
+    status: text('status').notNull().default('paid'), // awaiting_payment | paid | preparing | ready_for_pickup | picked_up | on_the_way | delivered | cancelled | expired | refund_flagged
+    paymentMethod: text('payment_method').default(''),
+    paymentRef: text('payment_ref').default(''),
+    proofOfPaymentUrl: text('proof_of_payment_url').default(''),
+    pollUrl: text('poll_url').default(''),
+    providerReference: text('provider_reference'),
+    expiresAt: timestamp('expires_at'),
+    paidAt: timestamp('paid_at'),
+    payoutFrozen: boolean('payout_frozen').notNull().default(false),
+    freezeReason: text('freeze_reason').default(''),
+    needsStaffReview: boolean('needs_staff_review').notNull().default(false),
+    refundFlaggedAt: timestamp('refund_flagged_at'),
+    idempotencyKey: text('idempotency_key'),
+    selectedSize: text('selected_size').default(''),
+    selectedColour: text('selected_colour').default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_orders_provider_ref_unique')
+      .on(t.providerReference)
+      .where(sql`${t.providerReference} IS NOT NULL`),
+    uniqueIndex('idx_orders_payment_ref_unique')
+      .on(t.paymentRef)
+      .where(sql`${t.paymentRef} IS NOT NULL AND ${t.paymentRef} <> ''`),
+  ]
+);
 
 export const deliveryTracking = pgTable('delivery_tracking', {
   id: serial('id').primaryKey(),
@@ -594,11 +614,24 @@ export const withdrawals = pgTable('withdrawals', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   amountUsd: real('amount_usd').notNull(),
+  grossAmountUsd: real('gross_amount_usd').notNull().default(0),
+  feeUsd: real('fee_usd').notNull().default(0),
+  netAmountUsd: real('net_amount_usd').notNull().default(0),
+  currency: text('currency').notNull().default('USD'),
   phone: text('phone').notNull(),
   method: text('method').notNull().default('EcoCash'), // EcoCash | OneMoney | InnBucks
-  status: text('status').notNull().default('pending'), // pending | approved | paid | rejected
+  status: text('status').notNull().default('pending'), // pending | approved | paid | sent | rejected
   reference: text('reference').notNull().unique(),
   providerReference: text('provider_reference'),
+  evidenceNote: text('evidence_note').default(''),
+  rejectionReason: text('rejection_reason').default(''),
+  preparedByUserId: integer('prepared_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  approvedByUserId: integer('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  confirmedByUserId: integer('confirmed_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  preparedAt: timestamp('prepared_at'),
+  approvedAt: timestamp('approved_at'),
+  paidAt: timestamp('paid_at'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -761,14 +794,25 @@ export const mukandoPayouts = pgTable(
       .notNull(),
     amountUsd: real('amount_usd').notNull(),
     grossAmountUsd: real('gross_amount_usd').notNull().default(0),
-    feeUsd: real('fee_usd').notNull().default(0),
+    feeUsd: real('fee_usd').notNull().default(0), // Vusani cut (always 0 in v1)
+    transferFeeUsd: real('transfer_fee_usd').notNull().default(0), // IMT/network fee borne by recipient
+    netAmountUsd: real('net_amount_usd').notNull().default(0),
     currency: text('currency').notNull().default('USD'),
     payoutType: text('payout_type').notNull().default('round'), // round | late_batch
+    lateBatchId: integer('late_batch_id'),
     shortfallApplied: boolean('shortfall_applied').notNull().default(false),
     isFrozen: boolean('is_frozen').notNull().default(false),
     freezeReason: text('freeze_reason').default(''),
+    destinationMethod: text('destination_method').default('ecocash'),
+    destinationPhoneMasked: text('destination_phone_masked').default(''),
+    evidenceNote: text('evidence_note').default(''),
+    rejectionReason: text('rejection_reason').default(''),
+    failureReason: text('failure_reason').default(''),
     preparedByUserId: integer('prepared_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
     approvedByUserId: integer('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    confirmedByUserId: integer('confirmed_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    preparedAt: timestamp('prepared_at'),
+    approvedAt: timestamp('approved_at'),
     dueWindowAt: timestamp('due_window_at'),
     paidAt: timestamp('paid_at'),
     reference: text('reference').unique(),
@@ -776,12 +820,89 @@ export const mukandoPayouts = pgTable(
     providerReference: text('provider_reference').default(''),
     attempts: integer('attempts').notNull().default(0),
     lastError: text('last_error').default(''),
-    status: text('status').notNull().default('QUEUED'), // QUEUED | SENDING | SENT | FAILED | FROZEN | RECONCILIATION_REQUIRED
+    status: text('status').notNull().default('QUEUED'), // QUEUED | PENDING_APPROVAL | APPROVED | PAID | SENDING | SENT | FAILED | REJECTED | FROZEN | RECONCILIATION_REQUIRED
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (t) => [uniqueIndex('mukando_payout_unique_idx').on(t.groupId, t.cycleNumber)]
+  (t) => [
+    uniqueIndex('mukando_round_payout_unique_idx')
+      .on(t.groupId, t.cycleNumber)
+      .where(sql`${t.payoutType} = 'round'`),
+    uniqueIndex('mukando_payout_late_batch_unique_idx')
+      .on(t.lateBatchId)
+      .where(sql`${t.lateBatchId} IS NOT NULL`),
+  ]
 );
+
+export const payoutAccounts = pgTable('payout_accounts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  currency: text('currency').notNull().default('USD'),
+  method: text('method').notNull().default('ecocash'), // ecocash | onemoney | innbucks
+  phone: text('phone').notNull(),
+  phoneMasked: text('phone_masked').notNull(),
+  status: text('status').notNull().default('pending_verification'), // pending_verification | verified | pending_change | rejected
+  pendingMethod: text('pending_method'),
+  pendingPhone: text('pending_phone'),
+  pendingPhoneMasked: text('pending_phone_masked'),
+  pendingNote: text('pending_note').default(''),
+  requestedAt: timestamp('requested_at').defaultNow().notNull(),
+  reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  reviewedAt: timestamp('reviewed_at'),
+  reviewNote: text('review_note').default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const walletTransactions = pgTable(
+  'wallet_transactions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    currency: text('currency').notNull().default('USD'),
+    entryType: text('entry_type').notNull(), // seller_sale_net | platform_fee_5pct | delivery_earning | video_sale_net | legacy_opening_balance | legacy_video_sale | legacy_tutorial_sale | refund_debit | video_refund_debit | withdrawal_pending | withdrawal_paid | withdrawal_released | mukando_in | mukando_out | purchase | employer_job_fee | correction_offset
+    direction: text('direction').notNull(), // CREDIT | DEBIT | INFO
+    amountUsd: real('amount_usd').notNull(),
+    grossAmountUsd: real('gross_amount_usd').notNull().default(0),
+    feeAmountUsd: real('fee_amount_usd').notNull().default(0),
+    netAmountUsd: real('net_amount_usd').notNull().default(0),
+    status: text('status').notNull().default('available'), // available | pending | paid_out | rejected | reversed | info
+    source: text('source').notNull(),
+    reference: text('reference').notNull(),
+    originalEntryId: integer('original_entry_id'),
+    reason: text('reason').default(''),
+    actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    isLegacy: boolean('is_legacy').notNull().default(false),
+    metadataJson: jsonb('metadata_json').notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('wallet_tx_ref_type_idx').on(t.reference, t.entryType),
+    index('wallet_tx_user_created_idx').on(t.userId, t.createdAt),
+  ]
+);
+
+export const dailyReconciliationSignoffs = pgTable('daily_reconciliation_signoffs', {
+  id: serial('id').primaryKey(),
+  reconciliationDate: text('reconciliation_date').notNull().unique(), // YYYY-MM-DD
+  currency: text('currency').notNull().default('USD'),
+  totalAvailableUsd: real('total_available_usd').notNull().default(0),
+  totalPendingUsd: real('total_pending_usd').notNull().default(0),
+  totalPaidOutUsd: real('total_paid_out_usd').notNull().default(0),
+  totalDebtUsd: real('total_debt_usd').notNull().default(0),
+  legacyVarianceUsd: real('legacy_variance_usd').notNull().default(0),
+  status: text('status').notNull().default('signed_off'), // signed_off | flagged
+  note: text('note').default(''),
+  signedOffByUserId: integer('signed_off_by_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  signedOffAt: timestamp('signed_off_at').defaultNow().notNull(),
+});
 
 export interface MukandoRoundMemberSnapshot {
   memberId: number;
@@ -1026,6 +1147,274 @@ export const financialLedger = pgTable(
   (table) => [
     uniqueIndex('financial_ledger_reference_type_idx').on(table.reference, table.entryType),
     index('financial_ledger_user_created_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+export const marketplacePaymentAttempts = pgTable(
+  'marketplace_payment_attempts',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id').references(() => marketplaceOrders.id, { onDelete: 'set null' }),
+    buyerUserId: integer('buyer_user_id').references(() => users.id, { onDelete: 'set null' }),
+    reference: text('reference').notNull().unique(),
+    providerReference: text('provider_reference'),
+    method: text('method').notNull(),
+    phoneMasked: text('phone_masked').default(''),
+    expectedAmountUsd: real('expected_amount_usd').notNull().default(0),
+    receivedAmountUsd: real('received_amount_usd'),
+    currency: text('currency').notNull().default('USD'),
+    status: text('status').notNull(), // pending | paid | failed | delayed | unmatched | amount_mismatch | reversed
+    pollUrl: text('poll_url').default(''),
+    instructions: text('instructions').default(''),
+    reason: text('reason').default(''),
+    rawStatus: text('raw_status').default(''),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('idx_payment_attempts_provider_ref_unique')
+      .on(t.providerReference)
+      .where(sql`${t.providerReference} IS NOT NULL AND ${t.providerReference} <> ''`),
+  ]
+);
+
+export const manualPaymentClaims = pgTable('manual_payment_claims', {
+  id: serial('id').primaryKey(),
+  reference: text('reference').notNull().unique(),
+  orderId: integer('order_id')
+    .references(() => marketplaceOrders.id, { onDelete: 'cascade' })
+    .notNull(),
+  providerReference: text('provider_reference').notNull().unique(),
+  amountUsd: real('amount_usd').notNull(),
+  currency: text('currency').notNull().default('USD'),
+  evidenceNote: text('evidence_note').notNull(),
+  preparedByUserId: integer('prepared_by_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  approvedByUserId: integer('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  status: text('status').notNull().default('pending_approval'), // pending_approval | approved | rejected
+  rejectionReason: text('rejection_reason').default(''),
+  preparedAt: timestamp('prepared_at').notNull().defaultNow(),
+  decidedAt: timestamp('decided_at'),
+});
+
+export const escrowHolds = pgTable('escrow_holds', {
+  id: serial('id').primaryKey(),
+  orderId: integer('order_id')
+    .references(() => marketplaceOrders.id, { onDelete: 'restrict' })
+    .notNull()
+    .unique(),
+  buyerUserId: integer('buyer_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  sellerUserId: integer('seller_user_id')
+    .references(() => users.id, { onDelete: 'restrict' })
+    .notNull(),
+  reference: text('reference').notNull().unique(),
+  currency: text('currency').notNull().default('USD'),
+  amountUsd: real('amount_usd').notNull(),
+  deliveryFeeUsd: real('delivery_fee_usd').notNull().default(0),
+  sellerDeliveryBonusUsd: real('seller_delivery_bonus_usd').notNull().default(0),
+  vusaniDeliveryKeepUsd: real('vusani_delivery_keep_usd').notNull().default(0),
+  totalUsd: real('total_usd').notNull(),
+  status: text('status').notNull().default('held'), // held | released | frozen | refund_pending | refunded
+  pickupVerifiedAt: timestamp('pickup_verified_at'),
+  pickupVerifiedByUserId: integer('pickup_verified_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  deliveryVerifiedAt: timestamp('delivery_verified_at'),
+  deliveryVerifiedByUserId: integer('delivery_verified_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  buyerConfirmedAt: timestamp('buyer_confirmed_at'),
+  inspectionEndsAt: timestamp('inspection_ends_at'),
+  releasedAt: timestamp('released_at'),
+  releaseReference: text('release_reference').unique(),
+  frozenReason: text('frozen_reason').default(''),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const orderHandoverCodes = pgTable(
+  'order_handover_codes',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .references(() => marketplaceOrders.id, { onDelete: 'cascade' })
+      .notNull(),
+    escrowHoldId: integer('escrow_hold_id')
+      .references(() => escrowHolds.id, { onDelete: 'cascade' })
+      .notNull(),
+    codeType: text('code_type').notNull(), // pickup | delivery
+    holderUserId: integer('holder_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    codeSalt: text('code_salt').notNull(),
+    codeHash: text('code_hash').notNull(),
+    codeCiphertext: text('code_ciphertext').default(''),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    expiresAt: timestamp('expires_at').notNull(),
+    lockedAt: timestamp('locked_at'),
+    consumedAt: timestamp('consumed_at'),
+    verifiedByUserId: integer('verified_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    invalidatedAt: timestamp('invalidated_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('idx_handover_codes_active_unique')
+      .on(t.orderId, t.codeType)
+      .where(sql`${t.consumedAt} IS NULL AND ${t.invalidatedAt} IS NULL`),
+  ]
+);
+
+export const marketplaceDisputes = pgTable(
+  'marketplace_disputes',
+  {
+    id: serial('id').primaryKey(),
+    reference: text('reference').notNull().unique(),
+    orderId: integer('order_id')
+      .references(() => marketplaceOrders.id, { onDelete: 'restrict' })
+      .notNull(),
+    escrowHoldId: integer('escrow_hold_id')
+      .references(() => escrowHolds.id, { onDelete: 'restrict' })
+      .notNull(),
+    openedByUserId: integer('opened_by_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    reason: text('reason').notNull(),
+    evidenceNote: text('evidence_note').default(''),
+    status: text('status').notNull().default('open'), // open | resolved_release | resolved_refund | dismissed
+    resolvedByUserId: integer('resolved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    resolutionNote: text('resolution_note').default(''),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at'),
+  },
+  (t) => [
+    uniqueIndex('idx_disputes_one_open_per_order')
+      .on(t.orderId)
+      .where(sql`${t.status} = 'open'`),
+  ]
+);
+
+export const sellerPayouts = pgTable(
+  'seller_payouts',
+  {
+    id: serial('id').primaryKey(),
+    reference: text('reference').notNull().unique(),
+    escrowHoldId: integer('escrow_hold_id')
+      .references(() => escrowHolds.id, { onDelete: 'restrict' })
+      .notNull(),
+    orderId: integer('order_id')
+      .references(() => marketplaceOrders.id, { onDelete: 'restrict' })
+      .notNull(),
+    sellerUserId: integer('seller_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    amountUsd: real('amount_usd').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    method: text('method').notNull(), // ecocash | onemoney | innbucks | bank
+    destinationPhoneMasked: text('destination_phone_masked').default(''),
+    destinationAccountNote: text('destination_account_note').default(''),
+    providerReference: text('provider_reference'),
+    evidenceNote: text('evidence_note').default(''),
+    status: text('status').notNull().default('pending_approval'), // pending_approval | approved | paid | rejected
+    preparedByUserId: integer('prepared_by_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    approvedByUserId: integer('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    confirmedByUserId: integer('confirmed_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    rejectionReason: text('rejection_reason').default(''),
+    preparedAt: timestamp('prepared_at').notNull().defaultNow(),
+    approvedAt: timestamp('approved_at'),
+    paidAt: timestamp('paid_at'),
+  },
+  (t) => [
+    uniqueIndex('idx_seller_payouts_active_escrow_unique')
+      .on(t.escrowHoldId)
+      .where(sql`${t.status} IN ('pending_approval', 'approved', 'paid')`),
+    uniqueIndex('idx_seller_payouts_provider_ref_unique')
+      .on(t.providerReference)
+      .where(sql`${t.providerReference} IS NOT NULL AND ${t.providerReference} <> ''`),
+  ]
+);
+
+export const marketplaceRefunds = pgTable(
+  'marketplace_refunds',
+  {
+    id: serial('id').primaryKey(),
+    reference: text('reference').notNull().unique(),
+    orderId: integer('order_id')
+      .references(() => marketplaceOrders.id, { onDelete: 'restrict' })
+      .notNull(),
+    escrowHoldId: integer('escrow_hold_id').references(() => escrowHolds.id, { onDelete: 'restrict' }),
+    buyerUserId: integer('buyer_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    amountUsd: real('amount_usd').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    reason: text('reason').notNull(),
+    refundSource: text('refund_source').notNull().default('escrow'), // escrow | late_payment | dispute | cancellation
+    method: text('method').notNull(), // ecocash | onemoney | innbucks | bank | paynow_manual
+    destinationPhoneMasked: text('destination_phone_masked').default(''),
+    providerReference: text('provider_reference'),
+    evidenceNote: text('evidence_note').default(''),
+    status: text('status').notNull().default('pending_approval'), // pending_approval | approved | paid | rejected
+    preparedByUserId: integer('prepared_by_user_id')
+      .references(() => users.id, { onDelete: 'restrict' })
+      .notNull(),
+    approvedByUserId: integer('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    confirmedByUserId: integer('confirmed_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    rejectionReason: text('rejection_reason').default(''),
+    preparedAt: timestamp('prepared_at').notNull().defaultNow(),
+    approvedAt: timestamp('approved_at'),
+    paidAt: timestamp('paid_at'),
+  },
+  (t) => [
+    uniqueIndex('idx_marketplace_refunds_active_order_unique')
+      .on(t.orderId)
+      .where(sql`${t.status} IN ('pending_approval', 'approved', 'paid')`),
+    uniqueIndex('idx_marketplace_refunds_provider_ref_unique')
+      .on(t.providerReference)
+      .where(sql`${t.providerReference} IS NOT NULL AND ${t.providerReference} <> ''`),
+  ]
+);
+
+export const reconciliationRuns = pgTable('reconciliation_runs', {
+  id: serial('id').primaryKey(),
+  reference: text('reference').notNull().unique(),
+  runType: text('run_type').notNull(), // scheduled | manual | statement_import
+  status: text('status').notNull(), // HEALTHY | REVIEW_REQUIRED | DISCREPANCIES_FOUND
+  currency: text('currency').notNull().default('USD'),
+  discrepancyCount: integer('discrepancy_count').notNull().default(0),
+  highSeverityCount: integer('high_severity_count').notNull().default(0),
+  summaryJson: jsonb('summary_json').notNull().default({}),
+  triggeredByUserId: integer('triggered_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+export const reconciliationExceptions = pgTable(
+  'reconciliation_exceptions',
+  {
+    id: serial('id').primaryKey(),
+    reference: text('reference').notNull().unique(),
+    runId: integer('run_id').references(() => reconciliationRuns.id, { onDelete: 'set null' }),
+    exceptionCode: text('exception_code').notNull(),
+    severity: text('severity').notNull(), // high | medium | low
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    orderReference: text('order_reference').default(''),
+    providerReference: text('provider_reference').default(''),
+    expectedUsd: real('expected_usd'),
+    actualUsd: real('actual_usd'),
+    currency: text('currency').notNull().default('USD'),
+    detail: text('detail').notNull(),
+    status: text('status').notNull().default('open'), // open | resolved
+    resolvedByUserId: integer('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    resolutionNote: text('resolution_note').default(''),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at'),
+  },
+  (t) => [
+    uniqueIndex('idx_recon_exceptions_open_dedup')
+      .on(t.exceptionCode, t.entityType, t.entityId, sql`COALESCE(${t.providerReference}, '')`)
+      .where(sql`${t.status} = 'open'`),
   ]
 );
 
